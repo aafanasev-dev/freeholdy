@@ -783,6 +783,12 @@ fhcli plugin-add nextcloud mycloud  # install one as project "mycloud"</code></p
         </div>
 
         <div class="card">
+          <h3>📨 kafka <span class="badge">interactive · TCP 5432</span></h3>
+          <p>An Apache Kafka 4 broker (single node, KRaft) at <code>&lt;project&gt;.&lt;domain&gt;:5432</code>. Add it as many times as you like: each project is its own broker with its own data folder (<code>data/kafka/&lt;project&gt;</code>, kept when the project is deleted). Clients connect with <code>SASL_SSL</code> and <code>SCRAM-SHA-512</code> on the shared TLS port. nginx routes them by hostname and terminates TLS with the Let's Encrypt certificate, so no truststore is needed. The install asks for the admin user, its password and the JVM heap. Open TCP 5432 in your firewall.</p>
+          <p><code>docker exec -it freeholdy_&lt;project&gt;_broker /home/ctl.sh add shop</code> creates a user <code>shop</code> with a random password. It may use only topics, consumer groups and transactional ids that start with <code>shop.</code>. The credentials and a ready-to-use client config are saved to <code>/home/projects/shop.json</code>, which is kept on the host in <code>data/kafka-projects/&lt;project&gt;</code>. <code>ctl.sh list</code> shows the users, and <code>ctl.sh remove shop</code> removes one (add <code>--delete-topics</code> to delete its topics too).</p>
+        </div>
+
+        <div class="card">
           <h3>🖼️ imgstore</h3>
           <p>Token-gated image storage — upload via a web UI, share via public links with custom names or auto sha256 URLs.</p>
         </div>

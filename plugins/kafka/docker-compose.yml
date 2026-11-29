@@ -1,0 +1,95 @@
+# Kafka — one single-node (KRaft, broker+controller) broker per project, reachable at
+# {project}.{BASE_DOMAIN}:{STREAM_SNI_PORT}.
+#
+# Proxying: the label `freeholdy.proxy: tcp` makes freeholdy serve this service through
+# nginx's `stream` module instead of an HTTP vhost (port 80 keeps answering only the
+# Let's Encrypt challenge, there is no 443 site). nginx-stream.json (written by
+# install.sh) selects SNI only: the shared public port (default 5432) routes by hostname
+# to a per-project TLS terminator using the LE cert for {project}.{BASE_DOMAIN}, which
+# forwards plaintext to the EXTERNAL listener below. Clients therefore speak SASL_SSL and
+# need no truststore. There is no dedicated-port mode: Kafka hands clients its advertised
+# address, which must be the entry point they came through, and one container port can
+# advertise only one.
+#
+# Listeners (server.properties, rendered by install.sh):
+#   INTERNAL  localhost:9092  PLAINTEXT  inter-broker + admin tools; reachable only from
+#                                        inside this container (User:ANONYMOUS = super user)
+#   CONTROLLER localhost:9093 PLAINTEXT  KRaft quorum (this node only)
+#   EXTERNAL  0.0.0.0:9094    SASL_PLAINTEXT (SCRAM-SHA-512), advertised as
+#                                        {project}.{BASE_DOMAIN}:{SNI port} — what nginx proxies to
+#
+# Ports: 127.0.0.1::9094 is loopback-pinned and ephemeral; freeholdy's override appends
+# the real allocated 127.0.0.1:{local_port}:9094 binding that nginx proxies to. Nothing is
+# ever published on a public interface by docker itself.
+#
+# Data: the named volume `data` is a bind of ${KAFKA_DATA_DIR} = {DATA_DIR}/kafka/{project}
+# (owned by the image's uid 1000), so every instance has its own folder and freeholdy's
+# volume features keep working on it. It lives outside the project dir on purpose —
+# version snapshots copy that dir and git deploys wipe it.
+#
+# Startup: the entrypoint formats the log dir on the first start (`--ignore-formatted`
+# makes later starts a no-op) and runs the broker on /fh/server.properties — the image's
+# env-to-properties generator is bypassed entirely. The admin SCRAM user is (re)set by
+# install.sh's post phase over the INTERNAL listener. ($$ escapes compose interpolation.)
+#
+# App users: ./ctl.sh is mounted as /home/ctl.sh. `ctl.sh add NAME` creates a SCRAM user
+# allowed only on topics/groups/transactional ids prefixed "NAME." and saves credentials
+# to /home/projects/NAME.json. /home/projects is the named volume `projects`, a bind of
+# ${KAFKA_PROJECTS_DIR} = {DATA_DIR}/kafka-projects/{project}. FH_KAFKA_* tell it the
+# public address.
+#
+# Variables (written to .env by install.sh's pre phase): KAFKA_CLUSTER_ID, KAFKA_HEAP_OPTS,
+# KAFKA_DATA_DIR, KAFKA_PROJECTS_DIR, KAFKA_HOST, KAFKA_PORT, KAFKA_ADMIN_USER,
+# KAFKA_ADMIN_PASSWORD.
+
+services:
+  broker:
+    image: apache/kafka:4.2.0
+    ports:
+      - "127.0.0.1::9094"
+    labels:
+      freeholdy.proxy: tcp
+    environment:
+      - KAFKA_CLUSTER_ID=${KAFKA_CLUSTER_ID}
+      - KAFKA_HEAP_OPTS=${KAFKA_HEAP_OPTS:--Xmx512m -Xms512m}
+      - FH_KAFKA_HOST=${KAFKA_HOST:-}
+      - FH_KAFKA_PORT=${KAFKA_PORT:-}
+      - FH_KAFKA_ADMIN_USER=${KAFKA_ADMIN_USER:-admin}
+    volumes:
+      - data:/var/lib/kafka/data
+      - projects:/home/projects
+      - ./server.properties:/fh/server.properties:ro
+      - ./ctl.sh:/home/ctl.sh:ro
+    # The image declares VOLUMEs for these two paths, which this setup never uses; tmpfs
+    # over them stops docker from minting two empty anonymous volumes per container
+    # (they would clutter the project's volume list and backups).
+    tmpfs:
+      - /etc/kafka/secrets
+      - /mnt/shared/config
+    entrypoint:
+      - bash
+      - -c
+      - >-
+        /opt/kafka/bin/kafka-storage.sh format --ignore-formatted
+        -t "$$KAFKA_CLUSTER_ID" -c /fh/server.properties &&
+        exec /opt/kafka/bin/kafka-server-start.sh /fh/server.properties
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/9092' 2>/dev/null"]
+      interval: 10s
+      timeout: 3s
+      retries: 18
+      start_period: 20s
+
+volumes:
+  data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${KAFKA_DATA_DIR}
+  projects:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${KAFKA_PROJECTS_DIR}
