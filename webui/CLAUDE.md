@@ -267,7 +267,7 @@ The UI assumes these endpoints and is the place this contract is exercised from 
   `WS /projects/{name}/services/{service}/exec` (compose) bridge an interactive `docker exec -it`
   shell. `ExecTerminal` renders an xterm.js terminal (`@xterm/xterm` + `@xterm/addon-fit`): auth
   frame first, then `stdin`/`stdout`/`resize` frames; closing the modal closes the socket (which
-  kills the exec server-side). An optional `?cmd=` query overrides the default shell.
+  kills the exec server-side). An optional `?cmd=` query overrides the default shell (bash when the image has it). A custom key handler gives terminal-style Ctrl+Shift+C copy / Ctrl+Shift+V paste (the latter by letting the native paste event through); Tab, arrows and Ctrl+R reach the shell unchanged.
 - **Install streams over a WebSocket:** `POST /plugins/{name}/add` returns a `ws_path`; the client
   connects to `WS /plugins/{plugin}/install/{project}` and `InstallPane` streams the build log live
   (interactive plugins also drive `install.sh` via an input row). The `exit` frame reports the build

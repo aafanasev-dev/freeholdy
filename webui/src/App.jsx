@@ -666,6 +666,32 @@ const ExecTerminal = ({ token, project, service, label, onClose }) => {
     term.open(mountRef.current);
     fit.fit();
 
+    // Terminal-style clipboard keys. Everything else (Tab, arrows, Ctrl+R, Ctrl+C…) goes
+    // to the shell as usual — xterm cancels the keydowns it turns into input, so Tab
+    // doesn't move focus and Ctrl+R doesn't reload the page.
+    term.attachCustomKeyEventHandler((ev) => {
+      if (ev.type !== "keydown" || !ev.ctrlKey || !ev.shiftKey || ev.altKey || ev.metaKey) return true;
+      if (ev.code === "KeyC") {
+        // Ctrl+Shift+C would open the browser's element inspector.
+        ev.preventDefault();
+        if (term.hasSelection()) {
+          const text = term.getSelection();
+          // navigator.clipboard needs a secure context; on plain http fall back to a
+          // copy command, which xterm's own copy handler fills with the selection.
+          if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).catch(() => document.execCommand("copy"));
+          else document.execCommand("copy");
+        }
+        return false;
+      }
+      if (ev.code === "KeyV") {
+        // Don't let xterm send ^V, and don't preventDefault: the browser's native paste
+        // then lands on xterm's textarea, which pastes it (bracketed-paste aware) without
+        // a clipboard permission prompt.
+        return false;
+      }
+      return true;
+    });
+
     const wsPath = service
       ? `/projects/${project}/services/${service}/exec`
       : `/projects/${project}/exec`;
@@ -714,6 +740,10 @@ const ExecTerminal = ({ token, project, service, label, onClose }) => {
         <Tag status={status} />
       </div>
       <div ref={mountRef} style={{ height: "420px", background: "#0B0F1A", borderRadius: "14px", padding: "8px 10px", overflow: "hidden" }} />
+      <div style={{ marginTop: "8px", color: C.muted, fontFamily: C.ff, fontSize: "11px" }}
+           title="Ctrl+W, Ctrl+T and Ctrl+N belong to the browser and never reach the shell — use Alt+Backspace to delete a word.">
+        Ctrl+Shift+C copy · Ctrl+Shift+V paste · Tab complete · ↑↓ history · Ctrl+R search
+      </div>
     </Modal>
   );
 };

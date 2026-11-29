@@ -227,6 +227,22 @@ async def run_session(
             docker_service.finish_external_job(job_key, proc.returncode, aborted=True)
 
 
+# The shell an exec opens when the client names none. Plain `sh` is dash on Debian/Ubuntu
+# images, which has no line editing at all (no history, Tab completion or Ctrl+R), so
+# prefer bash, then busybox ash (history + completion), and only then fall back to sh.
+DEFAULT_EXEC_SHELL = [
+    "sh", "-c",
+    "if command -v bash >/dev/null 2>&1; then exec bash; "
+    "elif command -v ash >/dev/null 2>&1; then exec ash; else exec sh; fi",
+]
+# TERM: colours and correct readline key handling in xterm.js. PROMPT_COMMAND: bash
+# appends each command to ~/.bash_history as it runs — closing the web UI's exec modal
+# kills the `docker exec` client, so history written only at exit could be lost, and the
+# next exec into the same container would start with an empty history. (An image's own
+# .bashrc that sets PROMPT_COMMAND wins; bash still saves on SIGHUP then.)
+EXEC_ENV = ["-e", "TERM=xterm-256color", "-e", "PROMPT_COMMAND=history -a"]
+
+
 async def run_exec_session(
     websocket: WebSocket,
     container_name: str,
@@ -236,7 +252,8 @@ async def run_exec_session(
 ) -> None:
     """Bridge an already-accepted+authenticated websocket to an interactive `docker exec
     -it` shell on a pty. Handles the running-container check, the per-key session lock,
-    and the ready/exit/close frames. `command` (optional) overrides the default shell.
+    and the ready/exit/close frames. `command` (optional) overrides the default shell
+    (DEFAULT_EXEC_SHELL: bash if the image has it, else ash, else sh).
 
     Shared by the dockerfile and compose exec WebSocket routes.
     """
@@ -250,7 +267,8 @@ async def run_exec_session(
         # cwd is irrelevant to `docker exec`; fall back if the project dir is missing.
         if not os.path.isdir(cwd):
             cwd = os.path.abspath(os.sep)
-        cmd = ["docker", "exec", "-it", container_name] + (shlex.split(command) or ["sh"])
+        cmd = (["docker", "exec", "-it", *EXEC_ENV, container_name]
+               + (shlex.split(command) or DEFAULT_EXEC_SHELL))
         await websocket.send_json({"type": "ready"})
         exit_code = await run_session(
             websocket, cmd, cwd=cwd, env=dict(os.environ),
