@@ -333,9 +333,11 @@
     <a href="#update-survives" class="sub">What survives</a>
     <a href="#update-recovery" class="sub">If it fails</a>
     <a href="#the-venv" class="sub">The Python environment</a>
+    <a href="#base-domain">Changing the base domain</a>
     <a href="#deploying-apps">Deploying apps</a>
     <a href="#deploy-folder" class="sub">From a folder</a>
     <a href="#deploy-git" class="sub">From git</a>
+    <a href="#deploy-image" class="sub">From a prebuilt image</a>
     <a href="#deploy-plugins" class="sub">From plugins</a>
     <a href="#plugin-catalog">Plugin catalog</a>
     <a href="#versions-rollback">Versions &amp; rollback</a>
@@ -345,6 +347,7 @@
     <a href="#env-apply" class="sub">Applying changes</a>
     <a href="#env-first-start" class="sub">The first start</a>
     <a href="#logs-shell">Logs &amp; shell</a>
+    <a href="#volumes">Volumes &amp; data</a>
     <a href="#api">API</a>
     <a href="#api-endpoints" class="sub">Endpoints</a>
     <a href="#api-streaming" class="sub">Streaming logs</a>
@@ -365,7 +368,7 @@
           <code>{name}.your_domain.com</code> subdomain — with HTTPS wired up automatically.
         </p>
         <p>
-          You push code (a folder, a git URL, or a pre-packaged plugin); freeholdy auto-detects
+          You push code (a folder, a git URL, a prebuilt image, or a pre-packaged plugin); freeholdy auto-detects
           whether it's a single-container <code>Dockerfile</code> project or a multi-container
           <code>docker-compose.yml</code> stack (compose wins when both are present), builds it,
           runs it, and wires up the reverse proxy and SSL certificate. No per-project nginx or
@@ -385,7 +388,9 @@
             The web UI's project list. Each card is one project — a
             <code>dockerfile</code> project has a single container row; a <code>compose</code>
             project lists every service, with the internal ones marked
-            <code>unproxied</code> (no subdomain, no port of their own).
+            <code>unproxied</code> (no subdomain, no port of their own). Admins can drag a
+            card by its <code>⠿</code> handle to reorder the list; the order is saved on the
+            server, so every browser sees the same arrangement.
           </figcaption>
         </figure>
       </section>
@@ -521,6 +526,11 @@ cp cli/.env.example cli/.env   # set TOKEN and BASE_DOMAIN</code></pre>
           — only freeholdy itself is updated.
         </p>
         <p>
+          The update hands the checkout back to the service user, but it does not descend into
+          <code>data/</code> or <code>projects/</code>. Files that containers own under their
+          own uids, such as a postgresql cluster's data folder (uid 999), keep their owner.
+        </p>
+        <p>
           Existing API tokens keep working, so your web UI login link stays valid.
           <code>update.sh</code> mints a temporary token for its own API calls and revokes it when
           it exits, leaving no new credential behind.
@@ -574,6 +584,47 @@ sudo systemctl start freeholdy</code></pre>
         </div>
       </section>
 
+      <section id="base-domain">
+        <h1>Changing the base domain</h1>
+        <p class="lead">
+          You can move a running server to a new base domain without reinstalling. One
+          server-wide job moves the API, your projects and the web UI.
+        </p>
+        <p>
+          <strong>First, point DNS at the server:</strong> <code>api.new-domain.com</code> and a
+          wildcard <code>*.new-domain.com</code> must resolve to this box before you start. Then:
+        </p>
+        <pre><code>fhcli base-domain                          # show the current base domain
+fhcli base-domain new-domain.com           # move everything to it
+fhcli base-domain new-domain.com --no-reconfigure          # leave your own projects where they are
+fhcli base-domain new-domain.com --reassign-custom-domains # also drop custom domains</code></pre>
+        <p>
+          In the web UI, admins click the domain in the top bar. The UI follows the job and,
+          once it finishes, takes you to <code>ui.new-domain.com</code> still logged in.
+          <code>fhcli</code> rewrites <code>BASE_DOMAIN</code> in <code>cli/.env</code> when it succeeds.
+        </p>
+        <p>What the job does, in order:</p>
+        <ol>
+          <li><strong>Preflight</strong>: issues the Let's Encrypt certificate for
+              <code>api.new-domain.com</code>. This proves the new DNS reaches the server.
+              <strong>If it fails, nothing has changed</strong> and the old domain keeps working.</li>
+          <li><strong>Switch</strong>: the API moves to <code>api.new-domain.com</code>, and the
+              old <code>api.</code> host stops answering. The server's <code>.env</code> and the
+              certificate renewal list are updated.</li>
+          <li><strong>Projects</strong>: every auto-assigned subdomain is re-based onto the new
+              domain, and nginx and certificates are redone. Custom domains are kept unless you
+              pass <code>--reassign-custom-domains</code>. <code>--no-reconfigure</code> skips
+              your projects. The web UI and this guide always move.</li>
+          <li><strong>Web UI</strong>: rebuilt as a new version, because the API address is
+              baked into its bundle.</li>
+        </ol>
+        <div class="note">
+          Some apps store their domain in their own configuration at install time, for example
+          nextcloud and mailserver. freeholdy re-proxies them at the new address but does not
+          change their internal settings, so check those apps afterwards.
+        </div>
+      </section>
+
       <section id="deploying-apps">
         <h1>Deploying apps</h1>
         <p>
@@ -585,12 +636,20 @@ sudo systemctl start freeholdy</code></pre>
         <h2 id="deploy-folder">From a folder</h2>
         <pre><code>fhcli deploy myapp ./myapp</code></pre>
         <p>
-          Uploads the folder, auto-detects the manifest — a <code>Dockerfile</code> (it must
-          <code>EXPOSE</code> a port) or a <code>docker-compose.yml</code> — builds it, runs it,
-          and wires up nginx + SSL at <code>myapp.your_domain.com</code>. Compose stacks get one
-          subdomain per exposed service (<code>{service}.myapp.your_domain.com</code>). Re-run
-          the command to redeploy.
+          Uploads the folder, auto-detects the manifest — a <code>Dockerfile</code> or a
+          <code>docker-compose.yml</code> — builds it, runs it, and wires up nginx + SSL at
+          <code>myapp.your_domain.com</code>. A Dockerfile is served at the port it
+          <code>EXPOSE</code>s. Compose stacks get one subdomain per exposed service
+          (<code>{service}.myapp.your_domain.com</code>). Re-run the command to redeploy.
         </p>
+        <p>
+          <strong>Headless workers.</strong> A Dockerfile with <strong>no</strong>
+          <code>EXPOSE</code> deploys as a background worker, such as a Telegram bot or a queue
+          consumer. It runs, restarts with the server and reaches the internet as usual, but it
+          gets no subdomain, nginx vhost or certificate. Add an <code>EXPOSE</code> later and
+          redeploy, and it gets a URL.
+        </p>
+        <pre><code>fhcli deploy mybot ./mybot     # Dockerfile without EXPOSE → headless</code></pre>
 
         <figure>
           <img src="assets/webui-deploy-folder.jpg" width="1568" height="420"
@@ -627,6 +686,41 @@ fhcli deploy mysite git@github.com:owner/repo.git --branch dev</code></pre>
             sidebar prints the server's public key for private repos.
           </figcaption>
         </figure>
+
+        <h2 id="deploy-image">From a prebuilt image</h2>
+        <p>
+          If the image is built somewhere else (CI, your laptop), ship the image instead of the
+          source. Nothing is built on the server: it loads the image as a new version of an
+          ordinary single-container project.
+        </p>
+        <pre><code>fhcli deploy myapp ./myapp.tar                        # lists the ports the image EXPOSEs, deploys nothing
+fhcli deploy myapp ./myapp.tar --port 8000            # serve container port 8000 at myapp.your_domain.com
+fhcli deploy myapp --image myapp:latest --port 8000   # runs `docker save` locally, then the same
+fhcli deploy mybot --image mybot:latest --headless    # a worker with no URL</code></pre>
+        <p>
+          The archive is <code>docker save</code> output (<code>.tar</code> or
+          <code>.tar.gz</code>), uploaded in chunks. An image has no Dockerfile to read the
+          port from, so <strong>you choose it</strong> with <code>--port</code>, or pass
+          <code>--headless</code> for no URL. WebSocket support is guessed from the image's
+          history and labels. Override the guess with <code>--websocket</code> /
+          <code>--no-websocket</code>. <code>--env FILE</code> works as for any deploy.
+        </p>
+        <ul>
+          <li>Build for the server's CPU (<code>docker build --platform linux/amd64 …</code>).
+              An image for another architecture, or an archive with more than one image, is
+              rejected before anything is deployed.</li>
+          <li>The image's own tags (<code>myapp:latest</code>) are <strong>not</strong> left on
+              the server, only <code>freeholdy_myapp:vN</code>. Uploading an archive tagged
+              <code>postgres:16</code> therefore never changes what other projects run.</li>
+          <li>Versions, rollback, restart, environment, volumes and backups all work as usual.
+              <code>redeploy</code> does not, because there is no git origin to rebuild from.
+              A later folder or git deploy simply builds again.</li>
+        </ul>
+        <p>
+          In the web UI, use the <em>image archive</em> tab of <strong>Deploy</strong>. Upload
+          the file, then pick one of the exposed ports, another port, or <em>none</em>
+          (headless), and deploy.
+        </p>
 
         <h2 id="deploy-plugins">From plugins</h2>
         <pre><code>fhcli plugins                       # list available plugins
@@ -685,6 +779,7 @@ fhcli plugin-add nextcloud mycloud  # install one as project "mycloud"</code></p
         <div class="card">
           <h3>🐘 postgresql <span class="badge">interactive · TCP 5432 / own port</span></h3>
           <p>A PostgreSQL 17 server at <code>&lt;project&gt;.&lt;domain&gt;</code>. Add it as many times as you like: each project is its own server with its own data folder (<code>data/postgresql/&lt;project&gt;</code>, kept when the project is deleted). The install asks for the database, user, password and connection mode. <b>sni</b> uses the shared port 5432 with Let's Encrypt TLS and needs psql/libpq 17+ with <code>sslnegotiation=direct</code>. <b>port</b> gives the server a dedicated public port and works with any client (<code>sslmode=require</code>). <b>both</b> enables both. Open the port(s) in your firewall.</p>
+          <p>One server can hold the databases of many apps. <code>docker exec -it freeholdy_&lt;project&gt;_db /home/ctl.sh add shop</code> creates a database and a user, both named <code>shop</code>, with a random password. The user can connect only to its own database. The credentials and ready-to-use connection URLs are saved to <code>/home/projects/shop.json</code>, which is kept on the host in <code>data/postgresql-projects/&lt;project&gt;</code>. <code>ctl.sh list</code> shows the users, and <code>ctl.sh remove shop</code> drops the database for good.</p>
         </div>
 
         <div class="card">
@@ -977,6 +1072,39 @@ fhcli exec mystack -s api               # one compose service</code></pre>
         </figure>
       </section>
 
+      <section id="volumes">
+        <h1>Volumes &amp; data</h1>
+        <p class="lead">
+          An app's data lives in docker volumes. freeholdy finds them by looking at the
+          project's containers and its compose file, so there is nothing to register.
+        </p>
+        <pre><code>fhcli volumes myapp                                  # each volume, its size, who mounts it
+fhcli volume-download myapp db-data -o db-data.tar   # tar it out, in chunks
+fhcli volume-upload myapp db-data db-data.tar        # REPLACE its contents with that tar</code></pre>
+        <ul>
+          <li><strong>Download</strong> is read-only. The server tars the volume and you fetch it
+              in pieces, so large volumes are fine.</li>
+          <li><strong>Upload replaces</strong> what is in the volume. It runs as a job: stop the
+              containers, wipe and extract, start them again. Follow it like a deploy. It never
+              runs at the same time as a deploy of the same project.</li>
+          <li><strong>Redeploys keep your data.</strong> Every new version, rollback and restart
+              inherits the previous container's volumes, including the anonymous ones an image's
+              <code>VOLUME</code> instruction creates.</li>
+          <li>Guest tokens may list, download and upload the volumes of the projects in their
+              scope.</li>
+        </ul>
+        <div class="note">
+          <code>fhcli remove</code> deletes the project's volumes <strong>by default</strong>.
+          Pass <code>--keep-volumes</code> to leave them on disk. A project deployed later under
+          the same name picks them straight back up. Volumes marked <code>external: true</code>
+          in a compose file are never removed.
+        </div>
+        <p>
+          For a complete copy of a project (image, volumes, environment and files) use
+          <a href="#backups">backups</a> instead.
+        </p>
+      </section>
+
       <section id="api">
         <h1>API</h1>
         <p class="lead">
@@ -1024,13 +1152,19 @@ curl "$BASE/projects/myapp/status" -H "Authorization: Bearer $TOKEN"</code></pre
               <tr class="group"><td colspan="3">System</td></tr>
               <tr><td class="method">GET</td><td class="path"><code>/health</code></td><td>Liveness check — no auth.</td></tr>
               <tr><td class="method">GET</td><td class="path"><code>/version</code></td><td>Server version — no auth.</td></tr>
+              <tr><td class="method">GET</td><td class="path"><code>/system/domain</code></td><td>The server's base domain. Admin only.</td></tr>
+              <tr><td class="method">POST</td><td class="path"><code>/system/domain</code></td><td><code>{"domain","reconfigure_projects"?,"reassign_custom_domains"?}</code> — start the <a href="#base-domain">base-domain change</a> job. Admin only.</td></tr>
+              <tr><td class="method">GET</td><td class="path"><code>/system/domain/status</code></td><td>Progress and log of that job. Admin only.</td></tr>
 
               <tr class="group"><td colspan="3">Projects &amp; deploys</td></tr>
               <tr><td class="method">GET</td><td class="path"><code>/projects/</code></td><td>Every project with its container / service status.</td></tr>
-              <tr><td class="method">DELETE</td><td class="path"><code>/projects/{name}</code></td><td>Full teardown — containers, images, versions, nginx config, files, DB row.</td></tr>
+              <tr><td class="method">PUT</td><td class="path"><code>/projects/order</code></td><td><code>{"names":[…]}</code> — the manual card order. Admin only.</td></tr>
+              <tr><td class="method">DELETE</td><td class="path"><code>/projects/{name}</code></td><td>Full teardown — containers, images, versions, nginx config, files, DB row, and volumes (<code>?delete_volumes=false</code> keeps them).</td></tr>
+              <tr><td class="method">POST</td><td class="path"><code>/projects/{name}/redeploy</code></td><td>Re-clone the project's stored git origin and deploy it. Open to guest tokens.</td></tr>
               <tr><td class="method">POST</td><td class="path"><code>/projects/{name}/upload</code></td><td>Multipart deploy. <strong>Auto-creates</strong> the project on first use.</td></tr>
               <tr><td class="method">POST</td><td class="path"><code>/projects/{name}/upload/chunk</code></td><td>One raw piece of a staged zip (<code>?upload_id=&amp;offset=</code>).</td></tr>
-              <tr><td class="method">POST</td><td class="path"><code>/projects/{name}/upload/complete</code></td><td>Unzip → detect manifest → provision → build + run. Optional <code>env</code> (dotenv text) is stored first, so it reaches the first start.</td></tr>
+              <tr><td class="method">POST</td><td class="path"><code>/projects/{name}/upload/complete</code></td><td>Unzip → detect manifest → provision → build + run. Optional <code>env</code> (dotenv text) is stored first, so it reaches the first start. For an image archive: <code>{"kind":"image","container_port":N}</code> or <code>"headless":true</code>.</td></tr>
+              <tr><td class="method">POST</td><td class="path"><code>/projects/{name}/upload/inspect-image</code></td><td>Read a staged <code>docker save</code> archive: exposed ports, WebSocket hint, tags, platform.</td></tr>
               <tr><td class="method">DELETE</td><td class="path"><code>/projects/{name}/upload/{id}</code></td><td>Abort a chunked upload and discard its staged data.</td></tr>
               <tr><td class="method">POST</td><td class="path"><code>/git/add</code></td><td><code>{"name","git_url","branch"?,"env"?}</code> — clone + deploy. Same name redeploys.</td></tr>
               <tr><td class="method">GET</td><td class="path"><code>/git/key</code></td><td>The server's GitHub SSH public key, for private repos (created on first call).</td></tr>
@@ -1040,8 +1174,8 @@ curl "$BASE/projects/myapp/status" -H "Authorization: Bearer $TOKEN"</code></pre
               <tr><td class="method">POST</td><td class="path"><code>/projects/{name}/stop</code></td><td>Stop the running container.</td></tr>
               <tr><td class="method">POST</td><td class="path"><code>/projects/{name}/restart</code></td><td>Recreate the container(s) from their current images — no rebuild. Works for both modes; this is what applies edited environment variables.</td></tr>
               <tr><td class="method">POST</td><td class="path"><code>/projects/{name}/abort</code></td><td>Abort the docker job currently in flight.</td></tr>
-              <tr><td class="method">POST</td><td class="path"><code>/projects/{name}/ssl</code></td><td>Re-run certbot for the project's domains.</td></tr>
-              <tr><td class="method">POST</td><td class="path"><code>/projects/{name}/domain</code></td><td><code>{"custom_domain":"app.acme.com"}</code> — send <code>null</code> to revert to the subdomain.</td></tr>
+              <tr><td class="method">POST</td><td class="path"><code>/projects/{name}/ssl</code></td><td>Re-run certbot for the project's domains. 400 for a headless project.</td></tr>
+              <tr><td class="method">POST</td><td class="path"><code>/projects/{name}/domain</code></td><td><code>{"custom_domain":"app.acme.com"}</code> — send <code>null</code> to revert to the subdomain. 400 for a headless project.</td></tr>
 
               <tr class="group"><td colspan="3">Lifecycle — compose stacks</td></tr>
               <tr><td class="method">GET</td><td class="path"><code>/projects/{name}/compose/status</code></td><td>Stack state plus the last compose job's log.</td></tr>
@@ -1073,6 +1207,21 @@ curl "$BASE/projects/myapp/status" -H "Authorization: Bearer $TOKEN"</code></pre
               <tr><td class="method">GET</td><td class="path"><code>/projects/{name}/logs?tail=N</code></td><td>The last N lines the container printed (compose: the whole stack, interleaved). Default 200.</td></tr>
               <tr><td class="method">GET</td><td class="path"><code>/projects/{name}/services/{svc}/logs</code></td><td>The same for one compose service.</td></tr>
 
+              <tr class="group"><td colspan="3">Volumes</td></tr>
+              <tr><td class="method">GET</td><td class="path"><code>/projects/{name}/volumes</code></td><td>The project's docker volumes, with sizes and the services that mount them.</td></tr>
+              <tr><td class="method">POST</td><td class="path"><code>/projects/{name}/volumes/{vol}/download</code></td><td>Tar the volume on the server; returns a download id.</td></tr>
+              <tr><td class="method">GET</td><td class="path"><code>/projects/{name}/volumes/{vol}/download/{id}</code></td><td>Raw pieces of that tar (<code>?offset=&amp;length=</code>).</td></tr>
+              <tr><td class="method">DELETE</td><td class="path"><code>/projects/{name}/volumes/{vol}/download/{id}</code></td><td>Discard the staged tar.</td></tr>
+              <tr><td class="method">POST</td><td class="path"><code>/projects/{name}/volumes/{vol}/upload/chunk</code></td><td>One raw piece of a tar to restore (<code>?upload_id=&amp;offset=</code>).</td></tr>
+              <tr><td class="method">POST</td><td class="path"><code>/projects/{name}/volumes/{vol}/upload/complete</code></td><td>Replace the volume's contents with it — a job; returns a <code>ws_path</code>.</td></tr>
+
+              <tr class="group"><td colspan="3">Tokens</td></tr>
+              <tr><td class="method">GET</td><td class="path"><code>/tokens/me</code></td><td>The calling token's role and project scope. Any token.</td></tr>
+              <tr><td class="method">GET</td><td class="path"><code>/tokens</code></td><td>Every token (never the secrets). Admin only.</td></tr>
+              <tr><td class="method">POST</td><td class="path"><code>/tokens</code></td><td><code>{"name","role"?,"projects"?}</code> — mint one; the plaintext is in this response only. Admin only.</td></tr>
+              <tr><td class="method">PUT</td><td class="path"><code>/tokens/{id}/projects</code></td><td>Re-scope a guest token, same secret. Admin only.</td></tr>
+              <tr><td class="method">DELETE</td><td class="path"><code>/tokens/{id}</code></td><td>Revoke it. Refuses the caller's own token. Admin only.</td></tr>
+
               <tr class="group"><td colspan="3">Plugins</td></tr>
               <tr><td class="method">GET</td><td class="path"><code>/plugins/</code></td><td>The plugin catalog, with descriptions and deploy modes.</td></tr>
               <tr><td class="method">POST</td><td class="path"><code>/plugins/{plugin}/add</code></td><td><code>{"project_name":"mycloud"}</code> — install it; returns a <code>ws_path</code>.</td></tr>
@@ -1099,7 +1248,8 @@ curl "$BASE/projects/myapp/status" -H "Authorization: Bearer $TOKEN"</code></pre
               <tr><th>Socket</th><th>What it streams</th></tr>
             </thead>
             <tbody>
-              <tr><td class="path"><code>WS /projects/{name}/deploy</code></td><td>Build + run log — uploads, git deploys, and rollbacks all land here.</td></tr>
+              <tr><td class="path"><code>WS /projects/{name}/deploy</code></td><td>Build + run log — uploads, git deploys, and rollbacks all land here, as do volume restores and backup imports.</td></tr>
+              <tr><td class="path"><code>WS /projects/{name}/backup</code></td><td>Log of a backup being taken.</td></tr>
               <tr><td class="path"><code>WS /projects/{name}/exec</code></td><td>Interactive shell in the container (<code>?cmd=</code> overrides the default shell).</td></tr>
               <tr><td class="path"><code>WS /projects/{name}/services/{svc}/exec</code></td><td>Interactive shell in one compose service.</td></tr>
               <tr><td class="path"><code>WS /plugins/{plugin}/install/{project}</code></td><td>Plugin install log — interactive plugins prompt over this same socket.</td></tr>
@@ -1108,7 +1258,8 @@ curl "$BASE/projects/myapp/status" -H "Authorization: Bearer $TOKEN"</code></pre
           </table>
         </div>
         <p>
-          Close codes: <code>4401</code> auth failed, <code>4404</code> not found,
+          Close codes: <code>4401</code> auth failed, <code>4403</code> valid token without
+          permission, <code>4404</code> not found,
           <code>4409</code> busy. Disconnecting never kills a build — the job keeps running on the
           server, and reconnecting re-streams it.
         </p>
@@ -1207,7 +1358,8 @@ fhcli redeploy myapp</code></pre>
                   <code>abort</code> · <code>versions</code> · <code>rollback</code> ·
                   read and write the <code>.env</code> · <code>backup</code> ·
                   <code>backups</code> · <code>backup-download</code> ·
-                  <code>backup-delete</code>
+                  <code>backup-delete</code> · <code>volumes</code> ·
+                  <code>volume-download</code> · <code>volume-upload</code>
                 </td>
                 <td>
                   every project outside its scope (not even listed) · uploading files ·
@@ -1216,7 +1368,8 @@ fhcli redeploy myapp</code></pre>
                   <code>ssl</code> · <code>domain</code> · the backup limit · the automatic
                   backup settings, schedule and destinations (<em>reading</em> them included) ·
                   importing a backup archive · the freeholdy database's own backups · the plugin
-                  catalog and installs · the server's git key · minting or revoking tokens
+                  catalog and installs · the server's git key · minting or revoking tokens ·
+                  reordering the project list · changing the base domain
                 </td>
               </tr>
             </tbody>
@@ -1364,6 +1517,7 @@ fhcli token-projects 4                           # scope it to nothing</code></p
 
               <tr class="group"><td colspan="2">Deploying</td></tr>
               <tr><td class="path"><code>deploy NAME SOURCE</code></td><td>Deploy a folder or a git URL. Creates the project if new, redeploys if not. <code>--env</code>, <code>--branch</code>, <code>--dest</code>. Admin only.</td></tr>
+              <tr><td class="path"><code>deploy NAME ARCHIVE</code></td><td>Deploy a <a href="#deploy-image">prebuilt image</a>: a <code>docker save</code> archive, or <code>--image REF</code> to save a local one. Needs <code>--port N</code> or <code>--headless</code>; without either it only lists the exposed ports. <code>--websocket/--no-websocket</code>. Admin only.</td></tr>
               <tr><td class="path"><code>redeploy PROJECT</code></td><td>Rebuild from the git origin the project already records — no source needed. The deploy a guest token gets.</td></tr>
               <tr><td class="path"><code>plugins</code></td><td>List the plugin catalog.</td></tr>
               <tr><td class="path"><code>plugin-add PLUGIN PROJECT</code></td><td>Install a plugin as a project; interactive plugins prompt right here.</td></tr>
@@ -1382,6 +1536,11 @@ fhcli token-projects 4                           # scope it to nothing</code></p
               <tr><td class="path"><code>env-get PROJECT</code></td><td>Print (or <code>-o</code> save) the stored <code>.env</code>. <code>-s</code> for one service.</td></tr>
               <tr><td class="path"><code>env-set PROJECT FILE</code></td><td>Upload it (<code>-</code> reads stdin). Saved only — follow with <code>restart</code>.</td></tr>
               <tr><td class="path"><code>env-clear PROJECT</code></td><td>Delete it.</td></tr>
+
+              <tr class="group"><td colspan="2">Volumes</td></tr>
+              <tr><td class="path"><code>volumes PROJECT</code></td><td>List the docker volumes, their sizes and which services mount them.</td></tr>
+              <tr><td class="path"><code>volume-download PROJECT VOL</code></td><td>Download a volume as a tar, in chunks. <code>-o FILE</code>.</td></tr>
+              <tr><td class="path"><code>volume-upload PROJECT VOL ARCHIVE</code></td><td><strong>Replace</strong> a volume's contents with a tar (stops and restarts the containers). <code>--yes</code>, <code>--no-follow</code>.</td></tr>
 
               <tr class="group"><td colspan="2">Versions</td></tr>
               <tr><td class="path"><code>versions PROJECT</code></td><td>List the versions and their states.</td></tr>
@@ -1408,7 +1567,8 @@ fhcli token-projects 4                           # scope it to nothing</code></p
               <tr class="group"><td colspan="2">Domains &amp; teardown</td></tr>
               <tr><td class="path"><code>ssl PROJECT</code></td><td>Re-run certbot for the project's domains.</td></tr>
               <tr><td class="path"><code>domain PROJECT [DOMAIN]</code></td><td>Point a custom domain at it; <code>--clear</code> reverts to the subdomain.</td></tr>
-              <tr><td class="path"><code>remove NAME</code></td><td>Full teardown — containers, images, versions, nginx config, files.</td></tr>
+              <tr><td class="path"><code>base-domain [DOMAIN]</code></td><td>Show the base domain, or <a href="#base-domain">move the server</a> to a new one. <code>--no-reconfigure</code>, <code>--reassign-custom-domains</code>. Admin only.</td></tr>
+              <tr><td class="path"><code>remove NAME</code></td><td>Full teardown — containers, images, versions, nginx config, files, <strong>and volumes</strong>. <code>--keep-volumes</code> leaves the data on disk.</td></tr>
             </tbody>
           </table>
         </div>

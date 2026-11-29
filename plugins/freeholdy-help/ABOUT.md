@@ -2,9 +2,10 @@
 
 A deployable **user guide for freeholdy itself** — a single **static HTML page** served by
 Python's built-in `http.server`, with a minimal header and a left-hand navigation menu.
-It covers: what freeholdy is, installation, deploying apps (folder / git / plugins), the
+It covers: what freeholdy is, installation and updating, changing the base domain, deploying
+apps (folder / git / prebuilt image / plugins, including headless workers), the
 plugin catalog, versions & rollback, backups (manual, automatic, and off-server
-destinations), environment variables, container logs & shell access, the REST API, token
+destinations), environment variables, container logs & shell access, volumes, the REST API, token
 roles (including guest tokens for CI/CD), the `fhcli` command reference, and the `fhdeploy`
 Claude Code AI integration.
 No build step, no dependencies, nothing to configure — it also doubles as a smoke test that
