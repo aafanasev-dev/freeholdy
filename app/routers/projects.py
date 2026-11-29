@@ -166,6 +166,42 @@ def public_git_url(url: str | None) -> str | None:
     return re.sub(r"^(https?://)[^/@]*@", r"\1", url)
 
 
+def reapply_nginx(db: Session, project: Project) -> dict:
+    """Re-render a provisioned project's nginx config from its current DB rows and (re)issue
+    certs for every endpoint — the step behind setting a custom domain and behind a base
+    domain change. Updates `ssl_enabled` on the row(s) and commits. Returns setup_nginx's
+    result dict; a project with no endpoint (pending, headless, all-unexposed compose)
+    returns `{"success": True, "ssl": {}, "skipped": True}` without touching nginx."""
+    if project.deploy_mode == "compose":
+        endpoints = [{
+            "subdomain": s.effective_domain,
+            "local_port": s.local_port,
+            "websocket": bool(s.websocket),
+            "proxy": s.proxy or "http",
+            "service": s.name,
+        } for s in project.services if s.exposed and s.local_port]
+    elif project.deploy_mode == "dockerfile" and project.local_port and project.effective_domain:
+        endpoints = [{
+            "subdomain": project.effective_domain,
+            "local_port": project.local_port,
+            "websocket": bool(project.websocket),
+        }]
+    else:
+        endpoints = []
+    if not endpoints:
+        return {"success": True, "ssl": {}, "skipped": True}
+
+    result = nginx_service.setup_nginx(project.name, endpoints)
+    ok = lambda dom: bool(result["ssl"].get(dom, {}).get("success"))
+    if project.deploy_mode == "compose":
+        for s in project.services:
+            s.ssl_enabled = ok(s.effective_domain) if s.exposed else False
+    else:
+        project.ssl_enabled = ok(project.effective_domain)
+    db.commit()
+    return result
+
+
 def project_response(project: Project) -> dict:
     """Build the API representation of a project (container for dockerfile, services for compose)."""
     return {

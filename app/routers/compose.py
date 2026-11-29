@@ -21,7 +21,7 @@ from app.models.schemas import DockerJobStatusResponse, SetDomainRequest, Projec
 from app.auth import require_admin, require_project_access
 from app.config import settings
 from app.services import docker_service, nginx_service, compose_service, env_service, interactive_service, ws_session
-from app.routers.projects import _next_port, assert_domain_available, project_response
+from app.routers.projects import _next_port, assert_domain_available, project_response, reapply_nginx
 
 router = APIRouter()
 
@@ -281,17 +281,7 @@ def set_service_domain(
     target.custom_domain = request.custom_domain
     db.commit()
 
-    endpoints = [{
-        "subdomain": s.effective_domain,
-        "local_port": s.local_port,
-        "websocket": bool(s.websocket),
-        "proxy": s.proxy or "http",
-        "service": s.name,
-    } for s in project.services if s.exposed]
-    ssl_result = nginx_service.setup_nginx(project_name, endpoints)
-    for s in project.services:
-        s.ssl_enabled = bool(ssl_result["ssl"].get(s.effective_domain, {}).get("success"))
-    db.commit()
+    reapply_nginx(db, project)
     db.refresh(project)
     return project_response(project)
 

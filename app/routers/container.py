@@ -179,7 +179,7 @@ def set_domain(project_name: str, request: SetDomainRequest,
     config and issues a Let's Encrypt cert for the effective domain; if DNS doesn't yet
     point here the project stays HTTP-only (ssl_enabled=False) and SSL can be retried."""
     # Local imports avoid a circular import at module load (projects imports service fns).
-    from app.routers.projects import assert_domain_available, project_response
+    from app.routers.projects import assert_domain_available, project_response, reapply_nginx
 
     project = _get_dockerfile_project(project_name, db)
     _reject_headless(project)
@@ -191,12 +191,6 @@ def set_domain(project_name: str, request: SetDomainRequest,
     project.custom_domain = request.custom_domain
     db.commit()
 
-    ssl_result = nginx_service.setup_nginx(project_name, [{
-        "subdomain": project.effective_domain,
-        "local_port": project.local_port,
-        "websocket": bool(project.websocket),
-    }])
-    project.ssl_enabled = bool(ssl_result["ssl"].get(project.effective_domain, {}).get("success"))
-    db.commit()
+    reapply_nginx(db, project)
     db.refresh(project)
     return project_response(project)

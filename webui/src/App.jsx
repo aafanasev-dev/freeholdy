@@ -1494,6 +1494,158 @@ const DomainModal = ({ token, project, service = null, info, onClose, onDone }) 
   );
 };
 
+// ── Base domain modal (move the whole server to a new domain) ───────────────────
+// POST /system/domain starts a server-side job; we poll its status. The job removes
+// api.<old> once it passes preflight, so from then on the status is read from
+// api.<new> (the API keeps this page's origin in its CORS list until it restarts). When
+// it is done the web UI has been rebuilt at ui.<new>: wait until that answers, then go
+// there through the /token/{TOKEN} deep link — localStorage is per-origin, so this is
+// what keeps the user logged in on the new domain.
+const BaseDomainModal = ({ token, onClose }) => {
+  const [domain, setDomain] = useState("");
+  const [reconfigure, setReconfigure] = useState(true);
+  const [reassign, setReassign] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [job, setJob] = useState(null);
+  const [stage, setStage] = useState("");      // "" | job | probe | redirect | timeout
+  const [current, setCurrent] = useState(DOMAIN);   // the server's own word wins over the build-time guess
+  const alive = useRef(true);
+  useEffect(() => { mkApi(token).get("/system/domain").then(d => alive.current && setCurrent(d.base_domain)).catch(() => {}); }, [token]);
+  const logRef = useRef(null);
+  // Re-arm on mount: StrictMode mounts → unmounts → mounts, and a cleanup-only effect
+  // would leave this false and silently stop every poll below.
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [job]);
+
+  const target = domain.trim().toLowerCase().replace(/\.$/, "");
+  const newApi = `https://api.${target}`;
+  const newUi = `https://ui.${target}`;
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  const headers = { Authorization: `Bearer ${token}` };
+
+  const readStatus = async (bases) => {
+    for (const b of bases) {
+      try {
+        const r = await fetch(`${b}/system/domain/status`, { headers, cache: "no-store" });
+        if (r.ok) return await r.json();
+      } catch { /* host not answering (yet / any more) — try the other one */ }
+    }
+    return null;
+  };
+
+  const reachable = async (url, opts = {}) => {
+    try { const r = await fetch(url, { cache: "no-store", ...opts }); return opts.mode === "no-cors" || r.ok; }
+    catch { return false; }
+  };
+
+  const follow = async () => {
+    let last = null, misses = 0;
+    setStage("job");
+    while (alive.current) {
+      const switched = last && last.phase !== "preflight";
+      const j = await readStatus(switched ? [newApi, BASE] : [BASE, newApi]);
+      if (j) { last = j; misses = 0; setJob(j); if (j.status !== "running") break; }
+      else if (++misses > 120) { setError("lost contact with the server"); setStage("timeout"); return; }
+      await sleep(1500);
+    }
+    if (!alive.current || !last || last.status !== "done") { setStage(""); return; }
+
+    // The job is done — confirm the API and the rebuilt web UI answer on the new domain.
+    setStage("probe");
+    for (let i = 0; i < 90 && alive.current; i++) {
+      if (await reachable(`${newApi}/health`) && await reachable(`${newUi}/`, { mode: "no-cors" })) {
+        setStage("redirect");
+        window.location.href = `${newUi}/token/${encodeURIComponent(token)}`;
+        return;
+      }
+      await sleep(2000);
+    }
+    if (alive.current) setStage("timeout");
+  };
+
+  const submit = async () => {
+    if (!target || !target.includes(".")) return setError("Enter a valid domain (e.g. example.org)");
+    if (target === current) return setError(`${target} is already the base domain`);
+    setError(""); setBusy(true);
+    try {
+      const data = await mkApi(token).post("/system/domain", {
+        domain: target, reconfigure_projects: reconfigure, reassign_custom_domains: reassign,
+      });
+      setJob(data.job);
+      follow();
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+
+  // Closing is blocked only while the server job runs; the wait for the new UI may be
+  // abandoned (the timeout link is the same thing the redirect would open).
+  const running = stage === "job" || stage === "redirect";
+  const check = (label, checked, onChange, hint, disabled) => (
+    <label style={{ display: "flex", alignItems: "flex-start", gap: "8px", cursor: disabled ? "default" : "pointer", fontFamily: C.ff, fontSize: "13px", color: disabled ? C.dim : C.txt, marginBottom: "10px" }}>
+      <input type="checkbox" checked={checked} disabled={disabled} onChange={e => onChange(e.target.checked)}
+             style={{ accentColor: C.money, marginTop: "2px" }} />
+      <span>{label}{hint && <span style={{ color: C.dim, display: "block", fontSize: "12px" }}>{hint}</span>}</span>
+    </label>
+  );
+
+  return (
+    <Modal onClose={running ? () => {} : onClose} width={560}>
+      <ModalHeader title="BASE DOMAIN" color={C.blue} onClose={running ? () => {} : onClose} />
+      <div style={{ color: C.muted, fontFamily: C.ff, fontSize: "12px", marginBottom: "12px", lineHeight: "1.6" }}>
+        currently <span style={{ color: C.blue }}>{current}</span> — API at api.{current}, this UI at ui.{current}
+      </div>
+
+      {!job && (
+        <>
+          <Field label="NEW BASE DOMAIN" style={{ marginBottom: "12px" }}>
+            <TextIn value={domain} onChange={setDomain} placeholder="example.org" />
+          </Field>
+          {check("reconfigure existing projects", reconfigure, (v) => { setReconfigure(v); if (!v) setReassign(false); },
+            "re-base every project's subdomain onto the new domain and re-issue certificates (off: they stay where they are; the web UI moves either way)")}
+          {check("move projects with custom domains to the new base", reassign, setReassign,
+            "clears their custom domain, so they serve at their auto subdomain under the new domain", !reconfigure)}
+          <div style={{ color: C.amber, background: C.amberFill, border: `1px solid ${C.amberBd}`, borderRadius: "10px", padding: "9px 12px", fontFamily: C.ff, fontSize: "12px", lineHeight: "1.6", margin: "4px 0 12px" }}>
+            Point DNS for <b>api.{target || "<domain>"}</b> and <b>*.{target || "<domain>"}</b> at this server first.
+            The server issues a certificate for the new API host before changing anything and stops if that fails.
+            Once it succeeds api.{current} stops answering: update BASE_DOMAIN in every CLI's .env.
+            Apps that store their domain internally (nextcloud, mailserver, …) are re-proxied, not reconfigured.
+          </div>
+        </>
+      )}
+
+      {job && (
+        <div style={{ marginBottom: "12px" }}>
+          <div style={{ fontFamily: C.ff, fontSize: "13px", color: C.txt, marginBottom: "8px" }}>
+            {job.old_domain} → <span style={{ color: C.blue }}>{job.new_domain}</span>
+            <span style={{ color: job.status === "error" ? C.red : job.status === "done" ? C.green : C.amber, marginLeft: "10px" }}>
+              {job.status === "running" ? `● ${job.phase}…` : job.status}
+            </span>
+          </div>
+          <pre ref={logRef} style={{ background: C.s3, border: `1px solid ${C.bd}`, borderRadius: "14px", padding: "10px 12px", fontFamily: C.mono, fontSize: "12px", color: C.txt, overflow: "auto", maxHeight: 260, margin: 0, lineHeight: "1.5", whiteSpace: "pre-wrap" }}>
+            {(job.log || []).join("\n") || "starting…"}
+          </pre>
+          {stage === "probe" && <div style={{ color: C.muted, fontFamily: C.ff, fontSize: "12px", marginTop: "8px" }}>waiting for {newUi} to answer…</div>}
+          {stage === "redirect" && <Ok msg={`opening ${newUi}…`} />}
+          {stage === "timeout" && (
+            <div style={{ color: C.amber, fontFamily: C.ff, fontSize: "12px", marginTop: "8px", lineHeight: "1.6" }}>
+              The new web UI is not answering yet (DNS or certificate still propagating?). Open it when it is:{" "}
+              <a href={`${newUi}/token/${encodeURIComponent(token)}`} style={{ color: C.blue }}>{newUi}</a>
+            </div>
+          )}
+        </div>
+      )}
+      {error && <Err msg={error} />}
+
+      <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "12px" }}>
+        {job && job.status === "error" && <Btn v="ghost" onClick={() => { setJob(null); setStage(""); }}>back</Btn>}
+        <Btn v="ghost" onClick={onClose} disabled={running}>close</Btn>
+        {!job && <Btn v="primary" onClick={submit} busy={busy}>change domain</Btn>}
+      </div>
+    </Modal>
+  );
+};
+
 // ── Environment variables modal ─────────────────────────────────────────────────
 // Edits the .env file freeholdy stores for a project (or for one compose service, which
 // wins over the shared project-level file on a key collision). Saving is save-only: the
@@ -3209,6 +3361,7 @@ const Dashboard = ({ token, onLogout }) => {
   const [showDeploy, setShowDeploy] = useState(false);
   const [showPlugins, setShowPlugins] = useState(false);
   const [showGitKey, setShowGitKey] = useState(false);
+  const [showBaseDomain, setShowBaseDomain] = useState(false);
   const [showTokens, setShowTokens] = useState(false);
   const [showBackups, setShowBackups] = useState(false);
   const [me, setMe] = useState(null);          // { id, name, role, projects[] } — GET /tokens/me
@@ -3509,7 +3662,12 @@ const Dashboard = ({ token, onLogout }) => {
               </>
             )}
             <span style={{ width: 1, height: 14, background: C.bd, display: "inline-block" }} />
-            <span style={{ color: C.dim, fontSize: "12px" }}>{DOMAIN}</span>
+            {role === "guest"
+              ? <span style={{ color: C.dim, fontSize: "12px" }}>{DOMAIN}</span>
+              : <button onClick={() => setShowBaseDomain(true)} title="Change the server's base domain"
+                  style={{ background: "transparent", border: "none", padding: 0, color: C.dim, fontFamily: C.ff, fontSize: "12px", cursor: "pointer", textDecoration: "underline dotted", textUnderlineOffset: "3px" }}>
+                  {DOMAIN}
+                </button>}
           </div>
         </div>
 
@@ -3584,6 +3742,7 @@ const Dashboard = ({ token, onLogout }) => {
       </div>
 
       {showGitKey && <GitKeyModal token={token} onClose={() => setShowGitKey(false)} />}
+      {showBaseDomain && <BaseDomainModal token={token} onClose={() => setShowBaseDomain(false)} />}
     </div>
   );
 };

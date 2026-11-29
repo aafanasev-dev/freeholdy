@@ -48,6 +48,7 @@ CLI (see `cli/README.md`; shares `./venv`, no activation needed — it re-execs 
 ./cli/fhcli.py volume-download PROJECT VOL [-o FILE]  # tar a volume out (chunked)
 ./cli/fhcli.py volume-upload PROJECT VOL FILE         # replace a volume's contents with a tar
 ./cli/fhcli.py remove PROJECT [--keep-volumes]        # teardown; volumes go too by default
+./cli/fhcli.py base-domain [NEW] [--no-reconfigure] [--reassign-custom-domains]  # show / move the server to a new base domain
 ```
 
 No test suite, linter, or formatter is configured — do not invent commands for them.
@@ -132,6 +133,7 @@ Key invariants that aren't obvious from a single file:
   - **Prerequisite:** setup_nginx refuses tcp endpoints while `NGINX_STREAMS_DIR` does not exist (`stream_supported()`), and that directory is created only once nginx actually reads it.
   - **Reporting:** `ServiceInfo` reports `proxy`, `sni_port` (set only while SNI is active) and `public_port`. The web UI shows `host:port` with a `tcp` chip instead of an https link; the CLI shows a `(tcp :port)` suffix.
 - **WebSocket nginx headers** (`proxy_http_version 1.1; Upgrade $http_upgrade; Connection "upgrade"`) are emitted only for endpoints where `websocket=True` — set automatically by scanning the manifest text, not by a user flag.
+- **The base domain can be changed at runtime, and the change is one server-wide job** (`app/services/domain_service.py`, `app/routers/system.py`: `GET|POST /system/domain`, `GET /system/domain/status`, all admin-only; driven by `fhcli base-domain` and the web UI's clickable domain in the top bar → `BaseDomainModal`). Phases: **preflight** writes an HTTP API vhost answering both `api.{old}` and `api.{new}` and issues the `api.{new}` cert — a failure restores the old vhost and stops with **nothing** changed, which is the only proof that DNS for the new domain reaches the box, and what makes the full cut-over safe; **switch** rewrites install.sh's `{NGINX_SITES_AVAILABLE}/freeholdy.conf` for `api.{new}` only (via `sudo -n tee`, it is root-owned), the `.env` `BASE_DOMAIN`, `scripts/cert-manager.sh`'s api entry, and **`settings.BASE_DOMAIN` + `settings.CORS_ORIGINS` in memory** — the CORS list is mutated *in place* because Starlette's `CORSMiddleware` holds that same object, and the old UI origins stay in it so a tab open on the old domain can keep polling until restart; **projects** re-bases auto subdomains by suffix (`domain_service.rebase_host`; hosts not under the old base are left alone), optionally clears custom domains, and re-runs nginx + certbot through `projects.py::reapply_nginx` (the same helper the two custom-domain routes use) — `reconfigure_projects: false` skips user projects, but `type: "system"` projects and `freeholdy-help` always move; **webui** re-stages every system dockerfile plugin and blue/green redeploys it, because the bundle bakes `VITE_API_URL` at build. Apps that stored the domain in their own config at install (nextcloud, mailserver, …) are re-proxied, not reconfigured inside. The job lives in module state, so a server restart forgets it (the change itself is already persisted).
 
 ## Data & filesystem layout
 

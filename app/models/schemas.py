@@ -84,6 +84,42 @@ class SetDomainRequest(BaseModel):
         return validate_custom_domain(v)
 
 
+class DomainChangeRequest(BaseModel):
+    """Move the server to a new base domain (POST /system/domain)."""
+    domain: str
+    # Re-base every project's auto subdomain onto the new domain and re-run nginx + certbot.
+    # Off: existing projects keep serving at their current hosts; only new ones use the new
+    # base. System projects (the web UI) and freeholdy-help are moved either way.
+    reconfigure_projects: bool = True
+    # Clear custom domains so those projects serve at their auto subdomain under the new base.
+    reassign_custom_domains: bool = False
+
+    @field_validator("domain")
+    @classmethod
+    def domain_must_be_fqdn(cls, v: str) -> str:
+        return validate_custom_domain(v)
+
+
+class DomainJob(BaseModel):
+    status: Literal["running", "done", "error"]
+    phase: str                      # preflight | switch | projects | webui | done
+    message: str = ""
+    old_domain: str
+    new_domain: str
+    reconfigure_projects: bool
+    reassign_custom_domains: bool
+    started_at: str
+    finished_at: Optional[str] = None
+    log: List[str] = []
+
+
+class DomainInfoResponse(BaseModel):
+    base_domain: str
+    api_domain: str
+    ui_domain: str
+    job: Optional[DomainJob] = None
+
+
 class PluginAddRequest(BaseModel):
     project_name: str
 

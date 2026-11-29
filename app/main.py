@@ -9,7 +9,7 @@ from app.models.database import init_db, SessionLocal
 from app.services import backup_scheduler, compose_service, deploy_service
 from app.routers import (
     projects, container, plugins, compose, git, versions, env, logs, tokens, volumes,
-    backups,
+    backups, system,
 )
 
 
@@ -78,6 +78,7 @@ app.include_router(plugins.router,   prefix="/plugins",  tags=["plugins"])
 app.include_router(git.router,       prefix="/git",      tags=["git"])
 app.include_router(tokens.router,    prefix="/tokens",   tags=["tokens"])
 app.include_router(backups.system_router, prefix="/backups", tags=["backups"])
+app.include_router(system.router,    prefix="/system",   tags=["system"])
 
 
 @app.get("/health", tags=["system"])

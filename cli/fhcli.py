@@ -2584,6 +2584,124 @@ def set_domain(project: str, domain: str | None, service: str | None, clear: boo
         console.print("[bold green]✓ Done[/]")
 
 
+# ── base domain ──────────────────────────────────────────────────────────────────
+
+def _write_cli_base_domain(domain: str) -> None:
+    """Point cli/.env at the new base domain (replace BASE_DOMAIN=, append if absent)."""
+    lines = _ENV_FILE.read_text().splitlines() if _ENV_FILE.exists() else []
+    out, done = [], False
+    for line in lines:
+        if line.strip().startswith("BASE_DOMAIN="):
+            if not done:
+                out.append(f"BASE_DOMAIN={domain}")
+                done = True
+            continue
+        out.append(line)
+    if not done:
+        out.append(f"BASE_DOMAIN={domain}")
+    _ENV_FILE.write_text("\n".join(out) + "\n")
+
+
+def _poll_domain_job(urls: list[str]) -> dict | None:
+    """GET /system/domain/status from the first base URL that answers. During a change the
+    old api host disappears mid-job, so callers pass [old, new] (or [new, old])."""
+    for base in urls:
+        try:
+            r = requests.get(f"{base}/system/domain/status", headers=_headers(), timeout=15)
+            if r.ok:
+                return r.json()
+        except requests.exceptions.RequestException:
+            continue
+    return None
+
+
+@cli.command("base-domain")
+@click.argument("domain", required=False)
+@click.option("--no-reconfigure", is_flag=True,
+              help="Leave existing projects on their current hosts (only new projects use the "
+                   "new base). The web UI is moved regardless.")
+@click.option("--reassign-custom-domains", is_flag=True,
+              help="Clear custom domains, so those projects serve at their auto subdomain "
+                   "under the new base.")
+@click.option("--yes", "-y", is_flag=True, help="Do not ask for confirmation.")
+def base_domain(domain: str | None, no_reconfigure: bool, reassign_custom_domains: bool, yes: bool):
+    """Show the server's base domain, or move the server to DOMAIN.
+
+    Point DNS for api.DOMAIN and *.DOMAIN at this server first: the server issues a
+    certificate for api.DOMAIN before changing anything, and stops with nothing changed if
+    that fails. On success the old api host is gone, so this command then rewrites
+    BASE_DOMAIN in cli/.env. Apps that baked the domain into their own config at install
+    (nextcloud, mailserver, …) are re-proxied, not reconfigured inside.
+
+    \b
+    Examples:
+      fhcli base-domain                         # show the current one
+      fhcli base-domain example.org             # move everything
+      fhcli base-domain example.org --no-reconfigure
+      fhcli base-domain example.org --reassign-custom-domains -y
+    """
+    global BASE_URL
+    info = _get("/system/domain")
+    current = info["base_domain"]
+    if not domain:
+        console.print(f"Base domain: [bold blue]{current}[/]  (api.{current}, ui.{current})")
+        job = info.get("job")
+        if job:
+            console.print(f"Last change: {job['old_domain']} → {job['new_domain']}  "
+                          f"[{'green' if job['status'] == 'done' else 'yellow'}]{job['status']}[/]")
+        return
+
+    domain = domain.strip().lower().rstrip(".")
+    if domain == current:
+        console.print(f"[yellow]![/] {domain} is already the base domain")
+        return
+    console.print(f"Moving the server [blue]{current}[/] → [bold blue]{domain}[/]")
+    console.print(f"  existing projects: {'left as they are' if no_reconfigure else 're-based onto the new domain'}")
+    console.print(f"  custom domains:    {'cleared (served at the new auto subdomain)' if reassign_custom_domains else 'kept'}")
+    console.print(f"  [yellow]api.{current} stops answering once this succeeds.[/]")
+    if not yes:
+        click.confirm("Continue?", abort=True)
+
+    _post("/system/domain", json={
+        "domain": domain,
+        "reconfigure_projects": not no_reconfigure,
+        "reassign_custom_domains": reassign_custom_domains,
+    })
+
+    old_url = BASE_URL
+    local = old_url.startswith("http://localhost")   # -p: a dev server, no host switch
+    new_url = old_url if local else f"https://api.{domain}"
+    printed, job, misses = 0, None, 0
+    with console.status("changing base domain…") as status:
+        while True:
+            switched = job is not None and job["phase"] not in ("preflight",)
+            j = _poll_domain_job([new_url, old_url] if switched else [old_url, new_url])
+            if j is None:
+                misses += 1
+                if misses > 120:
+                    console.print("[red]✗[/] lost contact with the server — check "
+                                  f"`fhcli -p … base-domain` or https://api.{domain}/health")
+                    sys.exit(1)
+            else:
+                misses, job = 0, j
+                for line in job["log"][printed:]:
+                    console.print(f"  [dim]{line}[/]")
+                printed = len(job["log"])
+                status.update(f"changing base domain… ({job['phase']})")
+                if job["status"] != "running":
+                    break
+            time.sleep(1.5)
+
+    if job["status"] != "done":
+        console.print(f"[bold red]✗[/] {job.get('message') or 'base domain change failed'}")
+        sys.exit(1)
+    if not local:
+        _write_cli_base_domain(domain)
+        BASE_URL = new_url
+        console.print(f"[green]✓[/] cli/.env now uses BASE_DOMAIN={domain}")
+    console.print(f"[bold green]✓[/] base domain is now [blue]{domain}[/]  ·  web UI: https://ui.{domain}")
+
+
 # ── environment variables ──────────────────────────────────────────────────────
 
 def _read_env_file(file: str) -> str:

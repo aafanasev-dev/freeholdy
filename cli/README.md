@@ -73,6 +73,7 @@ sudo ln -s "$(pwd)/cli/fhcli.py" /usr/local/bin/fhcli   # from the repo root
 | `fhcli backup-target-test NAME` | Check a destination is reachable and its credentials work (admin only) |
 | `fhcli db-backup [--upload]` / `db-backups` / `db-backup-download ID` / `db-backup-delete ID` / `db-backup-config …` | The same, for the **freeholdy database itself** (admin only — the whole scope) |
 | `fhcli remove PROJECT [--yes] [--keep-volumes]` | Delete the project (containers, images, nginx, DB row) **and its docker volumes** — `--keep-volumes` leaves the data on disk |
+| `fhcli base-domain [DOMAIN] [--no-reconfigure] [--reassign-custom-domains] [-y]` | Show the server's base domain, or **move the server to `DOMAIN`** (admin only). Point DNS for `api.DOMAIN` and `*.DOMAIN` here first: the server proves the new domain by issuing the `api.DOMAIN` certificate and stops with nothing changed if that fails. Then the API moves (the old `api.` host stops answering), projects are re-based onto the new domain (`--no-reconfigure` leaves them; the web UI moves regardless), custom domains are kept unless `--reassign-custom-domains`, and the web UI is rebuilt. On success `BASE_DOMAIN` in `cli/.env` is rewritten |
 | `fhcli whoami` | What the configured token may do — its role, and the project a guest token is bound to |
 | `fhcli tokens` | List every API token (admin only) |
 | `fhcli token-create NAME [--role admin\|guest] [-P PROJECT]…` | Mint a token, printed **once**. `--role guest -P a -P b` scopes it to those projects |

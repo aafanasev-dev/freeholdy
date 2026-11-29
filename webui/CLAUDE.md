@@ -279,6 +279,16 @@ The UI assumes these endpoints and is the place this contract is exercised from 
   `WS /git/deploy/{project}` (read-only — git deploys never prompt). `DeployForm`'s **git tab** posts
   this and hands the response to the same `handleInstalled` → `InstallPane` path as plugins (interactive
   is always false).
+- **Base domain change:** the top bar's `DOMAIN` is a button for admins (plain text for guests)
+  that opens `BaseDomainModal`. It reads `GET /system/domain` for the server's real base domain
+  (the build-time `DOMAIN` is only derived from `VITE_API_URL`), POSTs `/system/domain`
+  (`{domain, reconfigure_projects, reassign_custom_domains}`), then polls
+  `/system/domain/status` — on `BASE` during preflight, on `https://api.{new}` first once the job
+  has switched (the old api host disappears mid-job; the server keeps this origin in CORS). When
+  done it waits for `api.{new}/health` and a `no-cors` probe of `ui.{new}` (the UI is rebuilt by
+  the job), then navigates to `https://ui.{new}/token/{token}`: localStorage is per-origin, so the
+  existing `/token/` deep link is what keeps the user logged in. Its `alive` ref is re-armed in the
+  mount effect — a cleanup-only effect would leave it false under StrictMode and stop the polls.
 - **Git SSH key:** `GET /git/key` returns the server's GitHub SSH public key (`{ public_key, created,
   key_path, instructions }`), creating an ed25519 keypair server-side on first use. The header's
   "git key" button opens `GitKeyModal`, which fetches it and shows the key (with a copy button) plus
