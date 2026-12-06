@@ -121,8 +121,14 @@ func syncHub() error {
 	if err := wg.WriteConf(wg.HubConfig(priv, config.S.WGPort, peers)); err != nil {
 		return err
 	}
-	return wg.Up()
+	if err := wg.Up(); err != nil {
+		return err
+	}
+	firewallOnce.Do(func() { wg.OpenFirewall(config.S.WGPort) })
+	return nil
 }
+
+var firewallOnce sync.Once
 
 // MirrorRoots are the directories a node mirrors at the same absolute paths: everything
 // a job script or plugin install.sh reads or writes.
@@ -177,11 +183,19 @@ func RegisterNode(req nodeapi.RegisterRequest, bearer, remoteIP string) (*nodeap
 			return nil, apierr.New(http.StatusUnauthorized, "registering a node needs an active node token")
 		}
 	}
+	recovered := false
 	if other, err := models.GetNode(DB, req.Name); err != nil {
 		return nil, err
 	} else if other != nil && (n == nil || other.ID != n.ID) {
-		return nil, apierr.New(http.StatusConflict, fmt.Sprintf(
-			"a node named '%s' is already registered — remove it in the Nodes tab first, or choose another NODE_NAME", req.Name))
+		if n != nil || other.WGPubkey != req.WGPubkey {
+			return nil, apierr.New(http.StatusConflict, fmt.Sprintf(
+				"a node named '%s' is already registered — remove it in the Nodes tab first, or choose another NODE_NAME", req.Name))
+		}
+		// The same machine (same WireGuard key) registering again with a node token: it
+		// lost its secret — an earlier attempt failed after the row was saved, or its .env
+		// was reset. It keeps its address and gets a fresh secret.
+		n, recovered = other, true
+		n.Secret = randomSecret()
 	}
 
 	first := n == nil
@@ -225,14 +239,20 @@ func RegisterNode(req nodeapi.RegisterRequest, bearer, remoteIP string) (*nodeap
 	}
 	if !config.S.WGDisabled {
 		if err := syncHub(); err != nil {
-			return nil, apierr.New(http.StatusServiceUnavailable, "the node was saved, but the WireGuard hub could not be updated: "+err.Error())
+			if first {
+				// Leave nothing behind, so a retry after the hub is fixed starts clean.
+				models.DeleteNode(DB, n.ID)
+				forgetRemote(n.ID)
+			}
+			return nil, apierr.New(http.StatusServiceUnavailable,
+				"the main server could not bring up its WireGuard hub (fix it there, then register again): "+err.Error())
 		}
 	}
 	resp := &nodeapi.RegisterResponse{
 		NodeID: n.ID, WGIP: n.WGIP, ServerPubkey: hubPub, ServerEndpoint: HubEndpoint(), ServerWGIP: wg.HubIP,
 		Roots: MirrorRoots(), DataDir: absDir(config.S.DataDir), PublicIP: remoteIP,
 	}
-	if first {
+	if first || recovered {
 		resp.NodeSecret = n.Secret
 	}
 	return resp, nil

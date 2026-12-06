@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -154,12 +155,47 @@ func sudoArgv(args ...string) []string {
 	return append([]string{"sudo", "-n"}, args...)
 }
 
+// EnsureTools installs wireguard-tools when `wg-quick` is missing. install.sh and
+// update.sh install it too, but an upgrade from a release that predates nodes runs the
+// *old* update.sh, so the first registration must not depend on it.
+func EnsureTools() error {
+	if _, err := exec.LookPath("wg-quick"); err == nil {
+		return nil
+	}
+	r := runner.RunCmd(runner.Cmd{
+		Argv:    sudoArgv("env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "-q", "wireguard-tools"),
+		Timeout: 5 * time.Minute,
+	})
+	if !r.OK() {
+		return fail("wg-quick is not installed and installing wireguard-tools failed (run: sudo apt-get install wireguard-tools)", r)
+	}
+	if _, err := exec.LookPath("wg-quick"); err != nil {
+		return fmt.Errorf("installed wireguard-tools but wg-quick is still not on PATH")
+	}
+	return nil
+}
+
+// OpenFirewall allows UDP port through ufw when ufw is active (best effort; a cloud
+// firewall in front of the box still has to be opened by hand).
+func OpenFirewall(port int) {
+	if _, err := exec.LookPath("ufw"); err != nil {
+		return
+	}
+	if r := sudo("ufw", "status"); !r.OK() || !strings.Contains(r.Stdout, "Status: active") {
+		return
+	}
+	sudo("ufw", "allow", strconv.Itoa(port)+"/udp")
+}
+
 // IsUp reports whether the interface exists.
 func IsUp() bool { return sudo("wg", "show", Interface).OK() }
 
 // Up brings the interface up from its config, or applies a changed config to a running
 // one without dropping it (wg syncconf), and enables it at boot.
 func Up() error {
+	if err := EnsureTools(); err != nil {
+		return err
+	}
 	if IsUp() {
 		r := sudo("bash", "-c", "wg syncconf "+Interface+" <(wg-quick strip "+Interface+")")
 		if !r.OK() {

@@ -40,7 +40,7 @@ CUR="$(current_binary "$APP_DIR/bin" freeholdy-node)"
 as_user git -C "$SRC" checkout --quiet --detach "$SHA"
 # Re-source: the target revision's helpers are the ones that match its layout.
 source "$SRC/scripts/binary_lib.sh"
-NAME="$(version_name "$SRC")"
+NAME="$(version_name "$SRC" "$SHA")"   # sha passed: root may not run git on the user's checkout
 if [[ "$CUR" == "freeholdy-node.$NAME" ]]; then
     echo "already at $NAME — nothing to do"
     exit 0

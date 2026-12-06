@@ -63,10 +63,22 @@ func TestNodeRegistration(t *testing.T) {
 		t.Fatalf("register response: %+v", resp)
 	}
 
-	// The same name again without the secret is someone else's node.
-	if rec, _ := postJSON(t, s, "/nodes/register", nodeTok, req); rec.Code != http.StatusConflict {
+	// The same name with another key and no secret is someone else's node.
+	_, otherPub, _ := wg.GenerateKey()
+	dup := req
+	dup.WGPubkey = otherPub
+	if rec, _ := postJSON(t, s, "/nodes/register", nodeTok, dup); rec.Code != http.StatusConflict {
 		t.Fatalf("duplicate name: %d", rec.Code)
 	}
+	// The same machine (same key) that lost its secret recovers with a node token: same
+	// address, a new secret, the old one no longer valid.
+	rec, b = postJSON(t, s, "/nodes/register", nodeTok, req)
+	var rec2 nodeapi.RegisterResponse
+	json.Unmarshal(b, &rec2)
+	if rec.Code != 200 || rec2.NodeID != resp.NodeID || rec2.WGIP != resp.WGIP || rec2.NodeSecret == "" || rec2.NodeSecret == resp.NodeSecret {
+		t.Fatalf("recovery: %d %s", rec.Code, b)
+	}
+	resp.NodeSecret = rec2.NodeSecret
 	// With id + secret it is a re-registration: same address, no new secret.
 	_, pub2, _ := wg.GenerateKey()
 	req.WGPubkey, req.NodeID, req.NodeSecret = pub2, resp.NodeID, resp.NodeSecret

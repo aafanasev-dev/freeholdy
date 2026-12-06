@@ -131,7 +131,9 @@ ok "$(as_user git -C "$SRC" log -1 --format='%h %s')"
 info "freeholdy-node binary"
 # shellcheck source=../scripts/binary_lib.sh
 source "$SRC/scripts/binary_lib.sh"
-VNAME="$(version_name "$SRC")"
+# The sha is passed in: run as root, `git` would refuse the service user's checkout
+# ("dubious ownership") and the build would be named <version>-unknown.
+VNAME="$(version_name "$SRC" "$SHA")"
 as_user mkdir -p "$APP_DIR/bin"
 if ! BIN="$(as_user bash "$SRC/scripts/fetch_binary.sh" --binary freeholdy-node --sha "$SHA" \
         --version-name "$VNAME" --bin-dir "$APP_DIR/bin" --src "$SRC" | tail -n1)"; then
@@ -159,7 +161,8 @@ fi
 chown "$SERVICE_USER:$SERVICE_USER" "$ENV_FILE"
 chmod 0600 "$ENV_FILE"
 if ! (cd "$APP_DIR" && as_user "$APP_DIR/bin/freeholdy-node" register); then
-    fail "registration failed — check the domain, the token, and that https://api.<domain> is reachable"
+    fail "registration failed (the reason is above). Fix it and re-run this same command — every"
+    fail "step that is already done is skipped, and the node keeps its WireGuard key and address."
     exit 1
 fi
 
