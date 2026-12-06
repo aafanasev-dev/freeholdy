@@ -12,6 +12,23 @@ A standalone Python CLI (`cli/fhcli.py`) wraps the HTTP API; it keeps its own `.
 
 **Building happens only in a container.** `build.sh` creates the `freeholdy-build:<hash of build/Dockerfile>` image and a long-lived `freeholdy-build` container on demand (Go caches in the `freeholdy-gocache` volume), copies the source in by tar, and copies the binary out. The host needs docker and nothing else, and there is no Go toolchain on a server. Tests run in the same container.
 
+**Binaries are versioned files behind a symlink** (`scripts/binary_lib.sh`):
+- Every build is `bin/freeholdy.<version.json version>-<short sha>`, with `-dirty` added for uncommitted Go changes, e.g. `bin/freeholdy.3.0.0-4504f15`.
+- `bin/freeholdy` is a relative symlink to the build that runs, and the systemd unit's `ExecStart` names the symlink.
+- A version switch is an atomic `ln -sfn` + `mv -T`. A rollback is pointing the link back.
+- `prune_binaries` keeps the current build plus the three newest others.
+
+`bash build.sh` builds a new file and switches the link; `--no-link` builds without switching, and `--out` writes one exact path (CI).
+
+**Prebuilt binaries come from GitHub** (`.github/workflows/build.yml`):
+- CI tests every push to `main` and builds linux/amd64 + arm64.
+- It uploads `freeholdy-<full sha>-linux-<arch>` + `.sha256` to the rolling pre-release **`builds`**, pruned to the last 30 commits. Release assets download without a token; workflow artifacts would not.
+- `scripts/fetch_binary.sh` is the single "get the binary for this sha" step used by `install.sh`, `update.sh` and the `migrate_db.sh` shim:
+  - It reuses a working `bin/freeholdy.<name>` that is already there.
+  - Otherwise it downloads the asset, verifies the checksum and checks that `freeholdy version` reports the sha.
+  - Otherwise it builds locally with the target's **own** `build.sh`, passing `--rev`, which every `build.sh` version accepts.
+  - A checkout with local changes always builds.
+
 ## System components vs pet projects
 
 freeholdy manages two distinct layers:
@@ -24,11 +41,11 @@ freeholdy manages two distinct layers:
 **Managed pet projects** — created by a **deploy** (`fhcli deploy` → chunked upload or `POST /git/add`; both auto-create the row) or `fhcli plugin-add`, tracked in SQLite, proxied by nginx. Includes `type: "system"` projects (webui) that are hidden from the web UI but are otherwise normal managed projects.
 
 **Upgrading an installed server is `update.sh`, not `install.sh`** (repo root). `install.sh`'s resume log marks `fetch_source` DONE, so re-running it never pulls. `update.sh` lists `origin`'s `main` plus every tag, each annotated with the `version.json` it declares. Peel refs with `^{commit}`, because an annotated tag rev-parses to the tag object. It asks which revision to take, then:
-1. **builds it first**: a `git archive` of the target goes into a temp dir, then `build.sh build --src … --out bin/freeholdy.staged`. A failed build exits with nothing changed.
+1. **gets the binary first**: `fetch_binary.sh --no-link` for the target sha, i.e. download CI's build, else build a `git archive` of the target, extracted only when needed. On failure the script reports it and exits with nothing changed; the old version keeps running.
 2. deletes the `webui` + `freeholdy-help` projects if present
 3. `systemctl stop freeholdy`
 4. `git reset --hard` + `git clean -fd`. **Never `-x`**: `.gitignore` is what preserves `.env`, `data/`, `projects/`, `bin/` and the venv.
-5. moves the staged binary into place, keeping the old one as `bin/freeholdy.prev`
+5. switches the `bin/freeholdy` symlink to the new build. The previous target is printed as the rollback, and old builds are pruned once the service is healthy.
 6. runs `configure.sh` (the CLI venv; it reinstalls only when a hash of `requirements.txt` stored inside the venv changes)
 7. backs up the DB, then runs `bin/freeholdy migrate`
 8. rewrites the unit's `ExecStart` if it differs
@@ -38,7 +55,7 @@ freeholdy manages two distinct layers:
 The delete/re-add is **required**, not incidental: `plugins/webui/install.sh` copies `webui/` out of the repo into the build context at install time, so a pull alone never reaches those containers, and `POST /plugins/{n}/add` is a 409 while the project exists. The script mints a temporary API token with the binary and revokes it in an EXIT trap, so existing tokens (and the operator's web-UI login link) keep working. A target without `build.sh` is a Python 2.x revision, i.e. a downgrade: the script then skips the build and points `ExecStart` back at uvicorn.
 
 **The first 2.x → 3.0 upgrade runs the *old* update.sh**, which knows nothing about Go. Three **transition shims**, each marked for removal in a release after 3.0, make that path work:
-- `migrate_db.sh`, which the old script calls after checking 3.0 out, builds `bin/freeholdy` and then runs `freeholdy migrate`.
+- `migrate_db.sh`, which the old script calls after checking 3.0 out, gets `bin/freeholdy` through `fetch_binary.sh` and then runs `freeholdy migrate`.
 - `scripts/generate_token.py` is a stdlib-only forwarder to `freeholdy token`, so the old trap can still revoke its token.
 - A TRANSITION block at the top of `scripts/setup_nginx_stream.sh`, which the old script runs as root right before `systemctl start`, rewrites a uvicorn `ExecStart` to the binary.
 
@@ -48,7 +65,8 @@ The delete/re-add is **required**, not incidental: `plugins/webui/install.sh` co
 
 Server (run from repo root — nothing but docker is needed on the host):
 ```bash
-bash build.sh                       # build bin/freeholdy in the build container (default command)
+bash build.sh                       # build bin/freeholdy.<ver>-<sha> in the build container + point bin/freeholdy at it
+bash build.sh --no-link | --out P | --arch arm64 | --version-name N   # see build.sh -h
 bash build.sh test [PKGS…]          # gofmt check + go vet + go test, in the container
 bash build.sh fmt                   # gofmt -w the tree (in the container)
 bash build.sh shell | tidy | clean  # a shell with the source copied in · go mod tidy · remove container/image/cache

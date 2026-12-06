@@ -891,20 +891,24 @@ if [[ -f "${APP_DIR}/cli/fhcli.py" ]]; then
         || warn "Could not link /usr/local/bin/fhcli — call ${APP_DIR}/cli/fhcli.py directly."
 fi
 
-# ── 9b. Build the server binary ─────────────────────────────────────────────────
-# build.sh compiles bin/freeholdy inside a throwaway build container (it creates the
-# image + container on first use and keeps the Go caches in a docker volume), so the
-# host needs no toolchain. It runs as the service user, which is in the docker group.
-# Not resumable on purpose: a rebuild is cheap with warm caches and always matches the
-# checkout.
+# ── 9b. The server binary ───────────────────────────────────────────────────────
+# scripts/fetch_binary.sh downloads the build GitHub CI published for this exact commit
+# (release "builds", checksum verified) and otherwise compiles it with build.sh inside a
+# throwaway build container, so the host needs no toolchain either way. The result is
+# bin/freeholdy.<version>-<sha>, and bin/freeholdy — what the systemd unit runs — is a
+# symlink to it. A checkout with local changes is always built locally. Runs as the
+# service user (docker group). Not resumable on purpose: it always matches the checkout.
 section "freeholdy server binary"
-info "Building bin/freeholdy in the build container (the first build downloads the Go image)…"
-if ! as_user bash "${APP_DIR}/build.sh" build; then
-    fail "Building the freeholdy server failed — see the output above."
+HEAD_SHA="$(as_user git -C "$APP_DIR" rev-parse HEAD 2>/dev/null || true)"
+BIN_NAME="$(as_user bash -c 'source "$1/scripts/binary_lib.sh" && version_name "$1"' _ "$APP_DIR")"
+DIRTY_FLAG=(); [[ -z "$HEAD_SHA" || "$BIN_NAME" == *-dirty ]] && DIRTY_FLAG=(--dirty)
+if ! as_user bash "${APP_DIR}/scripts/fetch_binary.sh" --sha "${HEAD_SHA:-unknown}" --version-name "$BIN_NAME" \
+        --bin-dir "${APP_DIR}/bin" --src "$APP_DIR" "${DIRTY_FLAG[@]}" >/dev/null; then
+    fail "Could not download or build the freeholdy server — see the output above."
     fail "Fix the cause and re-run this installer (completed steps are skipped)."
     exit 1
 fi
-ok "Built ${APP_DIR}/bin/freeholdy"
+ok "bin/freeholdy -> freeholdy.${BIN_NAME}"
 
 # ── 9c. Database migration (upgrades only) ──────────────────────────────────────
 # The binary creates the full schema for a fresh database at start; an existing one

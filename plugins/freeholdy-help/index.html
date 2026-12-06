@@ -508,17 +508,19 @@ cp cli/.env.example cli/.env   # set TOKEN and BASE_DOMAIN</code></pre>
         <h2 id="update-steps">What it does</h2>
         <ol>
           <li>
-            Builds the chosen revision's server binary from a <code>git archive</code> of it, in
-            the build container. <strong>If the build fails, the script stops here and nothing has
-            changed.</strong>
+            Gets the chosen revision's server binary. It downloads the one GitHub CI built for that
+            commit (checksum verified) and compiles it in the build container only when there is
+            none. <strong>If neither works, the script says so and stops here — nothing has
+            changed, and the old version keeps running.</strong>
           </li>
           <li>
             Removes the <code>webui</code> and <code>freeholdy-help</code> projects, if they are
             installed. They are rebuilt in the last step — that is how the new code reaches them.
           </li>
           <li>Stops the <code>freeholdy</code> service.</li>
-          <li>Hard-resets the checkout to the revision you chose and installs the new binary; the
-            previous one is kept as <code>bin/freeholdy.prev</code>.</li>
+          <li>Hard-resets the checkout to the revision you chose and points the
+            <code>bin/freeholdy</code> symlink at the new binary,
+            <code>bin/freeholdy.&lt;version&gt;-&lt;sha&gt;</code>. Older builds stay next to it.</li>
           <li>Runs <a href="#the-venv"><code>configure.sh</code></a> to bring the CLI's Python environment up to date.</li>
           <li>Backs up <code>data/freeholdy.db</code>, then migrates it with <code>bin/freeholdy migrate</code>.</li>
           <li>Starts the service again and waits for <code>/health</code> to answer.</li>
@@ -570,13 +572,13 @@ cp cli/.env.example cli/.env   # set TOKEN and BASE_DOMAIN</code></pre>
           database backup it took, the revision you were on, and the commands to put both back:
         </p>
         <pre><code>sudo -u freeholdy git -C /home/freeholdy/freeholdy reset --hard &lt;previous-rev&gt;
-sudo -u freeholdy cp -p /home/freeholdy/freeholdy/bin/freeholdy.prev /home/freeholdy/freeholdy/bin/freeholdy
+sudo -u freeholdy ln -sfn freeholdy.&lt;previous-version&gt; /home/freeholdy/freeholdy/bin/freeholdy
 cp &lt;backup&gt; /home/freeholdy/freeholdy/data/freeholdy.db
 sudo systemctl start freeholdy</code></pre>
         <div class="note">
           <strong>Coming from 2.x</strong> (the Python server)? Run the <code>update.sh</code>
           you already have. Version 3.0 ships three small transition shims that it calls along
-          the way: they build the Go binary, migrate the database with it, and point the
+          the way: they get the Go binary (download or build), migrate the database with it, and point the
           systemd unit at it before the service starts again.
         </div>
 
@@ -588,7 +590,15 @@ sudo systemctl start freeholdy</code></pre>
           module and build caches live in a docker volume. The host needs docker and nothing
           else, and no Go toolchain is ever installed on the server.
         </p>
-        <pre><code>bash build.sh          # build bin/freeholdy (the previous one is kept as bin/freeholdy.prev)
+        <p>
+          Every build is its own file, <code>bin/freeholdy.&lt;version&gt;-&lt;sha&gt;</code>
+          (e.g. <code>freeholdy.3.0.0-4504f15</code>), and <code>bin/freeholdy</code> is a symlink to
+          the one that runs. Switching or rolling back is just re-pointing that link. GitHub CI
+          builds every commit on <code>main</code> and publishes it to the <code>builds</code>
+          pre-release, so <code>install.sh</code> and <code>update.sh</code> usually download the
+          binary instead of compiling it.
+        </p>
+        <pre><code>bash build.sh          # build bin/freeholdy.&lt;version&gt;-&lt;sha&gt; and point bin/freeholdy at it
 bash build.sh test     # gofmt + go vet + go test — tests run in the container only
 bash build.sh clean    # remove the build container, its image and the cache volume</code></pre>
         <p>

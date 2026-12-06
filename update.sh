@@ -20,11 +20,12 @@
 #      build container — the host has no Go toolchain), and the database schema is
 #      migrated by that binary while the service is stopped.
 #
-# The sequence is: pick a revision -> build it from a `git archive` (a failed build
-# changes nothing) -> remove the two managed plugins -> stop the service -> reset the
-# checkout + install the new binary -> refresh the CLI venv -> back up + migrate the
-# DB -> point the unit at the binary -> start the service -> re-add the plugins that
-# were there and wait for the builds.
+# The sequence is: pick a revision -> get its binary bin/freeholdy.<version>-<sha>
+# (download CI's build, else compile a `git archive`; a failure changes nothing) ->
+# remove the two managed plugins -> stop the service -> reset the checkout + point the
+# bin/freeholdy symlink at the new binary -> refresh the CLI venv -> back up + migrate
+# the DB -> make the unit run bin/freeholdy -> start the service -> re-add the plugins
+# that were there and wait for the builds.
 #
 # Options:
 #   -u USER   service user (default: auto-detected from the systemd unit)
@@ -149,8 +150,9 @@ CURRENT_STEP="startup"
 DB_BACKUP=""
 PREV_SHA=""
 TOKEN_ID=""
-BUILD_SRC=""           # temp `git archive` of the target revision, removed on exit
+BUILD_SRC=""           # temp dir for a `git archive` of the target revision, removed on exit
 PREV_IS_GO=0           # the install we started from ran bin/freeholdy (not uvicorn)
+PREV_LINK=""           # what bin/freeholdy pointed at before the switch (for rollback)
 
 # API tokens are managed by the server binary (`freeholdy token …`) on a Go checkout and
 # by scripts/generate_token.py on a Python (≤ 2.x) one — a downgrade lands on the latter.
@@ -181,8 +183,8 @@ cleanup() {
         [[ -n "$PREV_SHA" ]] && \
         echo -e "       ${CYAN}sudo -u ${SERVICE_USER} git -C ${APP_DIR} reset --hard ${PREV_SHA}${NC}"
         if [[ "$PREV_IS_GO" -eq 1 ]]; then
-            [[ -x "${APP_DIR}/bin/freeholdy.prev" ]] && \
-            echo -e "       ${CYAN}sudo -u ${SERVICE_USER} cp -p ${APP_DIR}/bin/freeholdy.prev ${APP_DIR}/bin/freeholdy${NC}"
+            [[ -n "$PREV_LINK" ]] && \
+            echo -e "       ${CYAN}sudo -u ${SERVICE_USER} ln -sfn ${PREV_LINK} ${APP_DIR}/bin/freeholdy${NC}"
             echo -e "       ${CYAN}(${SERVICE_FILE} must read ExecStart=${APP_DIR}/bin/freeholdy serve --host 127.0.0.1 --port ${APP_PORT}; then: sudo systemctl daemon-reload)${NC}"
         else
             echo -e "       ${CYAN}sudo -u ${SERVICE_USER} ${VENV_DIR}/bin/pip install -r ${APP_DIR}/requirements.txt${NC}"
@@ -380,9 +382,12 @@ confirm "Proceed with the update?" || { info "Aborted — nothing was changed.";
 # repaired first. Placed after the confirm above so "nothing changes until you say yes"
 # still holds.
 if [[ "$PREV_IS_GO" -eq 1 && ! -x "${APP_DIR}/bin/freeholdy" ]]; then
-    CURRENT_STEP="building the missing server binary"
-    warn "No ${APP_DIR}/bin/freeholdy — building the current revision before continuing"
-    as_user bash "${APP_DIR}/build.sh" build 2>&1 | sed 's/^/      /'
+    CURRENT_STEP="getting the missing server binary"
+    warn "No ${APP_DIR}/bin/freeholdy — getting the current revision's binary before continuing"
+    HEAD_NAME="$(as_user bash -c 'source "$1/scripts/binary_lib.sh" && version_name "$1"' _ "$APP_DIR")"
+    DIRTY_FLAG=(); [[ "$HEAD_NAME" == *-dirty ]] && DIRTY_FLAG=(--dirty)
+    as_user bash "${APP_DIR}/scripts/fetch_binary.sh" --sha "$HEAD_SHA" --version-name "$HEAD_NAME" \
+        --bin-dir "${APP_DIR}/bin" --src "$APP_DIR" "${DIRTY_FLAG[@]}" 2>&1 | sed 's/^/      /'
 elif [[ "$PREV_IS_GO" -eq 0 && "$VENV_MISSING" -eq 1 ]]; then
     CURRENT_STEP="creating the missing Python venv"
     warn "No virtualenv at ${VENV_DIR} — building one before continuing"
@@ -421,31 +426,35 @@ ok "Minted '${TOKEN_NAME}' (revoked automatically when this script exits)"
 api_get()    { curl -fsS -H "Authorization: Bearer ${UPDATE_TOKEN}" "${API_URL}$1"; }
 api_delete() { curl -fsS -X DELETE -H "Authorization: Bearer ${UPDATE_TOKEN}" "${API_URL}$1"; }
 
-# ── 4b. Build the target revision — before anything is touched ──────────────────
-# A Go revision is compiled from a `git archive` of TARGET_SHA (the checkout itself is
-# still on the old revision and keeps serving) into bin/freeholdy.staged, inside the
-# build container (build.sh: no toolchain on the host). A failed build therefore exits
-# with the service, its projects and the checkout exactly as they were. A target without
-# build.sh is a Python (≤ 2.x) revision — a downgrade — and is set up in step 9 instead.
+# ── 4b. Get the target binary — before anything is touched ──────────────────────
+# Every build is its own file, bin/freeholdy.<version>-<sha>, and bin/freeholdy is a
+# symlink to the one that runs (scripts/binary_lib.sh). scripts/fetch_binary.sh first
+# downloads the build CI published for TARGET_SHA (GitHub release "builds", checksum
+# verified) and otherwise compiles a `git archive` of it in the build container. The
+# checkout, the symlink and the service are not touched here, so a failure exits with
+# freeholdy still running the old version. A file already on disk for that version (a
+# re-run, or going back to a recent version) is reused as is. A target without build.sh
+# is a Python (≤ 2.x) revision — a downgrade — and is set up in step 9 instead.
 TARGET_IS_GO=0
-STAGED_BIN="${APP_DIR}/bin/freeholdy.staged"
+NEW_NAME=""
 if as_user git -C "$APP_DIR" cat-file -e "${TARGET_SHA}:build.sh" 2>/dev/null; then
     TARGET_IS_GO=1
-    CURRENT_STEP="building the new server binary"
-    section "Building freeholdy ${TARGET_REF}"
+    CURRENT_STEP="getting the new server binary"
+    section "Server binary for ${TARGET_REF}"
+    NEW_NAME="${NEW_VERSION}-${TARGET_SHA:0:7}"
+    as_user mkdir -p "${APP_DIR}/bin"
     BUILD_SRC="$(mktemp -d /tmp/freeholdy-src.XXXXXX)"
     chown "$SERVICE_USER" "$BUILD_SRC"
-    as_user bash -c 'git -C "$1" archive "$2" | tar -x -C "$3"' _ "$APP_DIR" "$TARGET_SHA" "$BUILD_SRC"
-    as_user mkdir -p "${APP_DIR}/bin"
-    rm -f "$STAGED_BIN" "${STAGED_BIN}.prev"
-    BUILD_REV="$(as_user git -C "$APP_DIR" describe --always --tags "$TARGET_SHA" 2>/dev/null || echo "${TARGET_SHA:0:7}")"
-    if ! as_user bash "${BUILD_SRC}/build.sh" build --src "$BUILD_SRC" --out "$STAGED_BIN" --rev "$BUILD_REV" 2>&1 \
-            | sed 's/^/      /'; then
-        fail "Building ${TARGET_REF} failed."
+    # The archive is only extracted if a local build turns out to be needed.
+    SRC_CMD="git -C '${APP_DIR}' archive '${TARGET_SHA}' | tar -x -C '${BUILD_SRC}' && echo '${BUILD_SRC}'"
+    if ! as_user bash "${APP_DIR}/scripts/fetch_binary.sh" --sha "$TARGET_SHA" --version-name "$NEW_NAME" \
+            --bin-dir "${APP_DIR}/bin" --src-cmd "$SRC_CMD" --no-link 2>&1 | sed 's/^/      /'; then
+        fail "Could not download or build ${TARGET_REF} (${NEW_NAME})."
+        fail "Nothing was changed — freeholdy keeps running $(readlink "${APP_DIR}/bin/freeholdy" 2>/dev/null || echo 'its current version')."
         exit 1
     fi
     rm -rf "$BUILD_SRC"; BUILD_SRC=""
-    ok "Built ${STAGED_BIN} (${BUILD_REV})"
+    ok "Ready: bin/freeholdy.${NEW_NAME}"
 fi
 
 # ── 5. Detect which managed plugins are installed ───────────────────────────────
@@ -532,9 +541,12 @@ chown_checkout
 ok "Source now at ${TARGET_SHA:0:7} (v${NEW_VERSION})"
 
 if [[ "$TARGET_IS_GO" -eq 1 ]]; then
-    [[ -f "${APP_DIR}/bin/freeholdy" ]] && mv -f "${APP_DIR}/bin/freeholdy" "${APP_DIR}/bin/freeholdy.prev"
-    mv -f "$STAGED_BIN" "${APP_DIR}/bin/freeholdy"
-    ok "Installed bin/freeholdy (the previous binary, if any, is bin/freeholdy.prev)"
+    CURRENT_STEP="switching bin/freeholdy to ${NEW_NAME}"
+    PREV_LINK="$(readlink "${APP_DIR}/bin/freeholdy" 2>/dev/null || true)"
+    # A pre-symlink install's plain-file binary is kept as freeholdy.legacy by link_binary.
+    [[ -z "$PREV_LINK" && -f "${APP_DIR}/bin/freeholdy" ]] && PREV_LINK="freeholdy.legacy"
+    as_user bash -c 'source "$1/scripts/binary_lib.sh" && link_binary "$1/bin" "$2"' _ "$APP_DIR" "freeholdy.${NEW_NAME}"
+    ok "bin/freeholdy -> freeholdy.${NEW_NAME}${PREV_LINK:+ (was ${PREV_LINK})}"
 fi
 
 # ── 9. Refresh the Python environment ───────────────────────────────────────────
@@ -661,6 +673,11 @@ ok "${SERVICE_NAME} is running and healthy"
 DANGER_ZONE=0     # the service is back up; a later failure is no longer an outage
 
 RUNNING_VERSION="$(curl -fsS "${API_URL}/version" 2>/dev/null | json_field "d['version']" || true)"
+
+# Keep the running binary plus the three most recent others (instant rollbacks).
+if [[ "$TARGET_IS_GO" -eq 1 ]]; then
+    as_user bash -c 'source "$1/scripts/binary_lib.sh" && prune_binaries "$1/bin" 3' _ "$APP_DIR" || true
+fi
 [[ -n "$RUNNING_VERSION" ]] && ok "API reports version ${RUNNING_VERSION}"
 
 # ── 12. Reinstall the managed plugins ───────────────────────────────────────────

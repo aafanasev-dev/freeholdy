@@ -13,7 +13,7 @@
 # not checked out yet (--src pointing at a `git archive` of it).
 #
 # Usage:
-#   ./build.sh [build] [--src DIR] [--out PATH]   build bin/freeholdy (default command)
+#   ./build.sh [build] [--src DIR] [--out PATH]   build bin/freeholdy.<VERSION> (default)
 #   ./build.sh test [GO TEST ARGS…]                 go vet + go test (default ./...)
 #   ./build.sh tidy                                 go mod tidy; copies go.mod/go.sum back
 #   ./build.sh fmt                                  gofmt -w; copies the reformatted files back
@@ -21,10 +21,18 @@
 #   ./build.sh clean                                remove the container, image and cache volume
 #
 # Options:
-#   --src DIR    source tree to build (default: this script's directory)
-#   --out PATH   where the binary goes (default: <src>/bin/freeholdy). An existing file
-#                there is kept as PATH.prev. A failed build leaves PATH untouched.
-#   --rev REV    revision string baked into the binary (default: git describe of --src)
+#   --src DIR              source tree to build (default: this script's directory)
+#   --version-name NAME    the build's name, baked into the binary (`freeholdy version`)
+#                          and used in the file name. Default: "<version.json>-<short sha>"
+#                          of --src, plus "-dirty" for uncommitted Go changes. Required
+#                          in effect for a `git archive` export, which has no .git.
+#   --out PATH             write the binary exactly here instead (CI) — no symlink
+#   --arch amd64|arm64     cross-compile for that architecture (default: the container's)
+#   --no-link              build bin/freeholdy.<NAME> but leave the bin/freeholdy symlink
+#
+# By default a build writes <src>/bin/freeholdy.<NAME> and then points the symlink
+# <src>/bin/freeholdy at it (see scripts/binary_lib.sh). A failed build changes neither.
+# The built file's path is printed on stdout.
 #
 # Runs as any user that can talk to docker (the freeholdy service user is in the docker
 # group). Exit status is non-zero on any failure.
@@ -39,6 +47,8 @@ LABEL="freeholdy.build.image"
 # What the Go build needs from the source tree. Nothing else is shipped into the
 # container (no data/, projects/, webui/node_modules …).
 SOURCE_PATHS=(go.mod go.sum cmd internal)
+# shellcheck source=scripts/binary_lib.sh
+source "$SCRIPT_DIR/scripts/binary_lib.sh"
 
 die()  { echo "build.sh: $*" >&2; exit 1; }
 info() { echo "build.sh: $*" >&2; }
@@ -49,17 +59,20 @@ if [[ $# -gt 0 && "$1" != -* ]]; then COMMAND="$1"; shift; fi
 SRC="$SCRIPT_DIR"
 OUT=""
 REV=""
+ARCH=""
+LINK=1
 EXTRA=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --src) SRC="$(cd "${2:?--src needs a directory}" && pwd)"; shift 2 ;;
         --out) OUT="${2:?--out needs a path}"; shift 2 ;;
-        --rev) REV="${2:?--rev needs a value}"; shift 2 ;;
+        --version-name|--rev) REV="${2:?$1 needs a value}"; shift 2 ;;
+        --arch) ARCH="${2:?--arch needs amd64 or arm64}"; shift 2 ;;
+        --no-link) LINK=0; shift ;;
         -h|--help) sed -n '2,/^set -euo/p' "$0" | sed -e 's/^# \{0,1\}//' -e '$d'; exit 0 ;;
         *) EXTRA+=("$1"); shift ;;
     esac
 done
-[[ -n "$OUT" ]] || OUT="$SRC/bin/freeholdy"
 
 command -v docker >/dev/null 2>&1 || die "docker is not installed"
 docker info >/dev/null 2>&1 || die "cannot talk to the docker daemon (is this user in the docker group?)"
@@ -127,17 +140,27 @@ in_container() {   # in_container [docker exec flags…] -- cmd…
 case "$COMMAND" in
     build)
         ensure_image; ensure_container; trap cleanup EXIT; copy_source
-        if [[ -z "$REV" ]]; then
-            REV="$(git -C "$SRC" describe --always --dirty 2>/dev/null || echo unknown)"
+        [[ -n "$REV" ]] || REV="$(version_name "$SRC")"
+        [[ "$REV" =~ ^[A-Za-z0-9._+-]+$ ]] || die "bad version name '$REV'"
+        LINK_DIR=""
+        if [[ -z "$OUT" ]]; then
+            OUT="$SRC/bin/freeholdy.$REV"
+            [[ "$LINK" -eq 1 ]] && LINK_DIR="$SRC/bin"
         fi
-        info "building freeholdy ($REV)…"
-        in_container -- go build -ldflags "-s -w -X main.commit=$REV" -o "$WORK/out/freeholdy" ./cmd/freeholdy
+        GOENV=()
+        [[ -n "$ARCH" ]] && GOENV=(-e "GOOS=linux" -e "GOARCH=$ARCH")
+        info "building freeholdy $REV${ARCH:+ for linux/$ARCH}…"
+        in_container "${GOENV[@]}" -- go build -ldflags "-s -w -X main.commit=$REV" -o "$WORK/out/freeholdy" ./cmd/freeholdy
         mkdir -p "$(dirname "$OUT")"
         docker cp "$CONTAINER:$WORK/out/freeholdy" "$OUT.new" >/dev/null
         chmod 0755 "$OUT.new"
-        [[ -f "$OUT" ]] && mv -f "$OUT" "$OUT.prev"
         mv -f "$OUT.new" "$OUT"
         info "built $OUT"
+        if [[ -n "$LINK_DIR" ]]; then
+            link_binary "$LINK_DIR" "freeholdy.$REV"
+            info "bin/freeholdy -> freeholdy.$REV"
+        fi
+        echo "$OUT"
         ;;
     test)
         ensure_image; ensure_container; trap cleanup EXIT; copy_source

@@ -1,0 +1,88 @@
+# Build and test the freeholdy server on every push to main, and publish the binaries.
+#
+# Uses build.sh exactly as servers do: the Go toolchain lives only in the build container,
+# the runner needs nothing but docker (preinstalled on ubuntu-latest).
+#
+# Every main commit is uploaded to the rolling pre-release "builds" as
+#   freeholdy-<full sha>-linux-amd64   freeholdy-<full sha>-linux-amd64.sha256
+#   freeholdy-<full sha>-linux-arm64   freeholdy-<full sha>-linux-arm64.sha256
+# which scripts/fetch_binary.sh (install.sh, update.sh) downloads instead of compiling on
+# the server. Release assets download without a token; workflow artifacts would not.
+name: build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false      # never cancel a publish half-way
+
+env:
+  KEEP_BUILDS: 30                # commits kept in the "builds" release
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test (gofmt, go vet, go test — in the build container)
+        run: bash build.sh test
+
+      - name: Build linux/amd64 + linux/arm64
+        run: |
+          source scripts/binary_lib.sh
+          name="$(version_name .)"
+          mkdir -p dist
+          for arch in amd64 arm64; do
+            asset="freeholdy-${GITHUB_SHA}-linux-${arch}"
+            bash build.sh build --arch "$arch" --version-name "$name" --out "dist/$asset"
+            (cd dist && sha256sum "$asset" > "$asset.sha256")
+          done
+          ls -l dist
+          file dist/*-amd64 dist/*-arm64
+          "dist/freeholdy-${GITHUB_SHA}-linux-amd64" version
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: freeholdy-${{ github.sha }}
+          path: dist/
+          retention-days: 30
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: freeholdy-${{ github.sha }}
+          path: dist
+
+      - name: Ensure the "builds" pre-release exists
+        run: |
+          gh release view builds >/dev/null 2>&1 || gh release create builds \
+            --prerelease --title "CI builds" --target "$GITHUB_SHA" \
+            --notes "Server binaries built by CI for each commit on main: freeholdy-<sha>-linux-<arch> plus a .sha256. install.sh and update.sh download the one matching the revision they install (scripts/fetch_binary.sh) and build locally when there is none. Not a release — the assets are pruned to the last ${KEEP_BUILDS} commits."
+
+      - name: Upload binaries
+        run: gh release upload builds dist/* --clobber
+
+      - name: Prune old builds
+        run: |
+          # Assets of one commit share the "freeholdy-<sha>-" prefix; keep the newest N shas.
+          gh api --paginate "repos/${GH_REPO}/releases/tags/builds" --jq '.assets[] | [.id, .name, .created_at] | @tsv' > assets.tsv
+          sort -t$'\t' -k3,3r assets.tsv | awk -F'\t' '{ split($2, p, "-"); print p[2] }' | awk '!seen[$0]++' \
+            | tail -n +$((KEEP_BUILDS + 1)) > old_shas.txt
+          [ -s old_shas.txt ] || { echo "nothing to prune"; exit 0; }
+          grep -F -f old_shas.txt assets.tsv | cut -f1 | while read -r id; do
+            gh api -X DELETE "repos/${GH_REPO}/releases/assets/${id}"
+          done
+          echo "pruned $(wc -l < old_shas.txt) old build(s)"

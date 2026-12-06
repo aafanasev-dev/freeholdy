@@ -141,12 +141,13 @@ sudo bash /home/freeholdy/freeholdy/update.sh
 It lists the revisions available on `origin` — the `main` branch plus every release tag, each
 shown with the version it declares in `version.json` — asks which one you want, and then:
 
-1. builds the chosen revision's server binary from a `git archive` of it, in the build
-   container — **a failed build stops here with nothing changed**
+1. gets the chosen revision's server binary: it downloads the one GitHub CI built for that
+   commit (release `builds`, checksum verified), and compiles it in the build container only when
+   there is none — **if neither works it stops here with nothing changed**
 2. removes the `webui` and `freeholdy-help` projects, **if they are installed**
 3. stops the `freeholdy` service
-4. hard-resets the checkout to the chosen revision and installs the new binary (the old one is
-   kept as `bin/freeholdy.prev`)
+4. hard-resets the checkout to the chosen revision and points the `bin/freeholdy` symlink at
+   the new binary, `bin/freeholdy.<version>-<sha>` (older builds stay on disk for a quick rollback)
 5. runs `configure.sh`, which refreshes the CLI's venv only when `requirements.txt` actually differs
 6. backs up `data/freeholdy.db`, then migrates it (`bin/freeholdy migrate`)
 7. starts the service and waits for `/health`
@@ -665,6 +666,7 @@ freeholdy/
 │   ├── jobs/  ws/  runner/   # background jobs, WebSocket sessions, exec wrapper (faked in tests)
 │   └── testdata/             # parity fixtures captured from the 2.x Python server
 ├── build.sh                  # builds/tests inside the build container (build/Dockerfile)
+├── bin/                      # freeholdy.<version>-<sha> builds; bin/freeholdy -> the running one
 ├── configure.sh              # Builds ./venv for the fhcli CLI; used by install.sh & update.sh
 ├── migrate_db.sh             # 2.x → 3.0 transition shim (builds the binary, then migrates)
 ├── plugins/                  # Built-in plugins (webui, freeholdy-help, nextcloud, postgresql, kafka, …)
