@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -21,21 +22,31 @@ var NodeHost func(nodeID int64) host.Host
 
 // HostFor is the machine p's containers run on: the main machine unless the project was
 // deployed to a node.
+//
+// It fails closed: a project bound to a node whose host cannot be resolved gets a host on
+// which every operation fails, never the main machine — running it here instead would
+// put the containers on the wrong box without a word.
 func HostFor(p *models.Project) host.Host {
-	if p == nil || p.NodeID == nil || NodeHost == nil {
+	if p == nil || p.NodeID == nil {
 		return host.LocalHost()
+	}
+	if NodeHost == nil {
+		return host.Unavailable{NodeName: fmt.Sprintf("#%d", *p.NodeID), Reason: "the node layer is not started yet"}
 	}
 	if h := NodeHost(*p.NodeID); h != nil {
 		return h
 	}
-	return host.LocalHost()
+	return host.Unavailable{NodeName: fmt.Sprintf("#%d", *p.NodeID), Reason: "no such node (was it removed?)"}
 }
 
 // HostOf is HostFor for a project known only by name (the main machine when there is no
 // such row).
 func HostOf(name string) host.Host {
 	p, err := models.GetProject(DB, name)
-	if err != nil || p == nil {
+	if err != nil {
+		return host.Unavailable{NodeName: "?", Reason: "could not read project '" + name + "': " + err.Error()}
+	}
+	if p == nil {
 		return host.LocalHost()
 	}
 	return HostFor(p)

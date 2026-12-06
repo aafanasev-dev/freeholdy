@@ -45,6 +45,8 @@ func main() {
 		err = runServe(cfg)
 	case "status":
 		err = runStatus(cfg)
+	case "switch":
+		err = runSwitch(os.Args[2:])
 	default:
 		usage()
 		os.Exit(2)
@@ -61,6 +63,8 @@ commands:
   register   register with the main freeholdy server and bring the tunnel up
   serve      run the agent (what the freeholdy-node systemd unit runs)
   status     show the registration and tunnel state
+  switch V   switch to bin/freeholdy-node.V (already there) the way auto-update does:
+             restart, wait for it to report in, roll back if it does not
   version    print the build revision
 
 configuration (.env in the working directory):

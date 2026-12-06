@@ -52,7 +52,9 @@ func runServe(args []string) error {
 	srv := api.New(conn)
 	// Automatic backups: one in-process goroutine evaluating cron expressions each minute.
 	core.StartScheduler()
+	core.SetMainVersion(commit)
 	core.InitNodes()
+	go core.PrefetchAgents() // nodes on another version update on their next heartbeat
 	defer core.StopScheduler(2 * time.Second)
 	addr := net.JoinHostPort(*host, strconv.Itoa(*port))
 	httpSrv := &http.Server{Addr: addr, Handler: srv, ReadHeaderTimeout: 30 * time.Second}

@@ -32,11 +32,29 @@ Re-running it is safe.
 
 ## Updating
 
+**Nodes follow the main server automatically.** When the main server runs a version the agent does not, the heartbeat answer offers it:
+
+1. The main server prepares the agent binary for each node architecture. It fetches CI's build or builds one, through `scripts/fetch_binary.sh --arch`, into `{DATA_DIR}/node-agent/<arch>/`.
+2. The agent downloads it from `GET /nodes/{id}/agent-binary` with its node secret, over public HTTPS, so a node whose tunnel is down still gets it. It checks the size, the sha256 and that `freeholdy-node version` prints the offered version.
+3. A switch script started with `systemd-run`, outside the agent's own service, points `bin/freeholdy-node` at the new build and restarts the service. It then waits up to 90 s for the new agent to complete a heartbeat (`run/agent-ok`).
+4. If that does not happen, the script points the link back and restarts the old agent, and writes `run/update-failed`. The agent reports that failure, which shows on the Nodes tab and in `fhcli nodes`, and does not retry that version for 6 hours.
+
+Containers keep running throughout. A node that is offline during the main server's update catches up on its first heartbeat after it comes back. The running build plus the three newest others stay in `bin/`.
+
+The update is **not offered** in these cases:
+
+- `NODE_AUTO_UPDATE=false` is set in the main server's `.env`.
+- The main server runs a `-dirty` or unknown build.
+- The node's `.env` sets `AUTO_UPDATE=false`, which pins that node.
+
+Agents from before auto-update (3.2.x) show as "update once by hand". They need one manual run of the script below; every update after that is automatic.
+
 ```bash
-sudo bash /opt/freeholdy-node/src/node/update.sh [--ref TAG-OR-BRANCH]
+sudo bash /opt/freeholdy-node/src/node/update.sh [--ref TAG-OR-BRANCH]   # manual update / pin a revision
+cd /opt/freeholdy-node && sudo -u freeholdy-node bin/freeholdy-node switch VERSION  # switch to a build already in bin/, with the same health check + rollback
 ```
 
-The script gets the new binary first; if that fails, nothing changes. It then switches the symlink and restarts the agent. If the new build does not stay up, it points the symlink back. Containers keep running throughout.
+`update.sh` gets the new binary first; if that fails, nothing changes. A node that is not pinned with `AUTO_UPDATE=false` moves back to the main server's version on its next heartbeat.
 
 ## What the node does
 
@@ -46,7 +64,7 @@ The script gets the new binary first; if that fails, nothing changes. It then sw
 - **Mirrored roots.** A node keeps a project's files at the same absolute paths as the main server: the projects dir, the data dir and the plugins dir. The main server pushes only changed files before each job, so generated compose files, env files, version snapshots and plugin scripts work unchanged.
 - **Heartbeat.** Sends one every 30 s over public HTTPS, carrying CPU, RAM and disk figures. It **registers again** when its public IP changes, when the main server reports the tunnel down, or when the WireGuard handshake is more than 3 minutes old. Re-registration keeps the node's WireGuard address and updates the main server's peer.
 
-`freeholdy-node status` prints the configuration and the tunnel state. `freeholdy-node register` re-registers by hand. If the node was removed on the main server, put a fresh node token in `.env` as `NODE_TOKEN` first.
+`freeholdy-node status` prints the configuration, the tunnel state, the agent version and the last failed update. `freeholdy-node register` re-registers by hand. If the node was removed on the main server, put a fresh node token in `.env` as `NODE_TOKEN` first.
 
 ## Limits worth knowing
 

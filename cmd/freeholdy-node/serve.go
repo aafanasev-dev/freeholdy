@@ -85,6 +85,7 @@ func listenLoop(ctx context.Context, cfg *nodeConfig, srv *http.Server) {
 func heartbeatLoop(ctx context.Context, cfg *nodeConfig, agent *nodeagent.Server) {
 	lastIP := ""
 	started := time.Now()
+	healthy := false
 	t := time.NewTicker(heartbeatEvery)
 	defer t.Stop()
 	for {
@@ -92,7 +93,8 @@ func heartbeatLoop(ctx context.Context, cfg *nodeConfig, agent *nodeagent.Server
 		var resp nodeapi.HeartbeatResponse
 		hctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		code, err := post(hctx, cfg, "/nodes/"+cfg.NodeID+"/heartbeat", cfg.Secret,
-			nodeapi.HeartbeatRequest{Hardware: nodeagent.Hardware(cfg.DataDir, commit)}, &resp)
+			nodeapi.HeartbeatRequest{Hardware: nodeagent.Hardware(cfg.DataDir, commit), AgentVersion: commit,
+				SelfUpdate: true, UpdateError: updateError()}, &resp)
 		cancel()
 		switch {
 		case code == http.StatusUnauthorized || code == http.StatusNotFound:
@@ -108,6 +110,11 @@ func heartbeatLoop(ctx context.Context, cfg *nodeConfig, agent *nodeagent.Server
 			if resp.TunnelDown {
 				reregister = true
 			}
+			if !healthy {
+				healthy = true
+				markHealthy() // a switch script waiting on this version can stop waiting
+			}
+			maybeUpdate(ctx, cfg, resp.AgentUpdate)
 		}
 		if cfg.tunnel() && time.Since(started) > staleTunnel && tunnelStale() {
 			log.Printf("no WireGuard handshake for %s", staleTunnel)

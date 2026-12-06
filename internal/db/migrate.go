@@ -76,6 +76,9 @@ func Migrate(conn *sql.DB, log io.Writer) (bool, error) {
 	hasDisplayOrder := c("projects", "display_order")
 	hasSource := c("projects", "source")
 	hasNodeID := c("projects", "node_id")
+	// nodes is created whole by EnsureSchema; a table from 3.2.x lacks the agent
+	// self-update columns.
+	nodesDone := !t("nodes") || c("nodes", "self_update")
 	// When compose_services is rebuilt below the rebuilt table lacks proxy too, so its ADD
 	// COLUMN runs after that rebuild.
 	hasSvcProxy := hasComposeServices && c("compose_services", "proxy")
@@ -95,7 +98,7 @@ func Migrate(conn *sql.DB, log io.Writer) (bool, error) {
 
 	if bluegreenDone && composeDone && !versionsNotNull && hasEnvFiles && rolesDone &&
 		hasGitURL && hasGitBranch && hasBackups && hasBackupConfigs && hasDisplayOrder &&
-		proxyDone && hasSource && hasNodeID {
+		proxyDone && hasSource && hasNodeID && nodesDone {
 		say("Database is already up to date — nothing to migrate.")
 		return false, nil
 	}
@@ -229,6 +232,12 @@ func Migrate(conn *sql.DB, log io.Writer) (bool, error) {
 	if !hasNodeID {
 		say("  + projects.node_id")
 		add(`ALTER TABLE projects ADD COLUMN node_id INTEGER`)
+	}
+	if !nodesDone {
+		say("  + nodes.self_update, update_offered_at, update_error")
+		add(`ALTER TABLE nodes ADD COLUMN self_update BOOLEAN NOT NULL DEFAULT 0`)
+		add(`ALTER TABLE nodes ADD COLUMN update_offered_at DATETIME`)
+		add(`ALTER TABLE nodes ADD COLUMN update_error VARCHAR`)
 	}
 	if !hasDisplayOrder {
 		say("  + projects.display_order")

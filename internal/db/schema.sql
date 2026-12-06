@@ -146,6 +146,9 @@ CREATE TABLE nodes (
 	public_ip VARCHAR, 
 	registered_at DATETIME, 
 	last_seen_at DATETIME, 
+	self_update BOOLEAN NOT NULL DEFAULT 0, 
+	update_offered_at DATETIME, 
+	update_error VARCHAR, 
 	PRIMARY KEY (id), 
 	UNIQUE (name), 
 	UNIQUE (wg_ip)

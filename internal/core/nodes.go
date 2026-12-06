@@ -268,11 +268,19 @@ func NodeHeartbeat(id int64, secret string, req nodeapi.HeartbeatRequest, remote
 		return nil, apierr.New(http.StatusUnauthorized, "unknown node or wrong node secret")
 	}
 	n.Hardware = req.Hardware
+	if req.AgentVersion != "" {
+		n.Hardware.AgentVersion = req.AgentVersion
+	}
+	n.SelfUpdate = req.SelfUpdate
+	n.UpdateError = nil
+	if req.UpdateError != "" {
+		n.UpdateError = &req.UpdateError
+	}
 	n.LastSeenAt = db.Now()
 	if remoteIP != "" {
 		n.PublicIP = &remoteIP
 	}
-	resp := &nodeapi.HeartbeatResponse{PublicIP: remoteIP}
+	resp := &nodeapi.HeartbeatResponse{PublicIP: remoteIP, AgentUpdate: offerAgentUpdate(n)}
 	if !config.S.WGDisabled {
 		if peers := wg.Peers(); peers != nil {
 			st := peers[n.WGPubkey]

@@ -809,8 +809,10 @@ def list_nodes():
         return
     colors = {"connected": "green", "tunnel_down": "yellow", "registering": "cyan", "offline": "red"}
     table = Table(box=box.SIMPLE_HEAD)
-    for col in ("name", "status", "wg ip", "cpu", "ram free", "disk free", "proj"):
+    for col in ("name", "status", "wg ip", "cpu", "ram free", "disk free", "proj", "agent"):
         table.add_column(col, no_wrap=True)
+    agent_style = {"up_to_date": "green", "updating": "cyan", "pending_binary": "cyan",
+                   "failed": "red", "manual": "yellow", "disabled": "dim"}
     for n in nodes:
         hw = n.get("hardware") or {}
         st = n.get("status", "?")
@@ -820,8 +822,14 @@ def list_nodes():
             f"{_fmt_size(hw.get('ram_avail'))}/{_fmt_size(hw.get('ram_total'))}",
             f"{_fmt_size(hw.get('disk_avail'))}/{_fmt_size(hw.get('disk_total'))}",
             str(n.get("projects", 0)),
+            f"{n.get('agent_version') or '?'} [{agent_style.get(n.get('agent_update_status'), 'white')}]"
+            f"{(n.get('agent_update_status') or '').replace('_', ' ')}[/]",
         )
     console.print(table)
+    for n in nodes:
+        if n.get("agent_update_status") in ("failed", "manual") and n.get("agent_update_detail"):
+            color = "red" if n["agent_update_status"] == "failed" else "yellow"
+            console.print(f"[{color}]{n['name']}:[/] {n['agent_update_detail']}")
 
 
 @cli.command("node-remove")

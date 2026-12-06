@@ -1068,7 +1068,7 @@ const UploadModal = ({ token, project, onClose, onUploaded, onDeploy }) => {
       if (mode === "git") {
         if (!gitUrl.trim()) { setBusy(false); return setError("Git URL is required"); }
         // Same idempotent get-or-create-then-redeploy path as DeployForm's git tab.
-        const data = await mkApi(token).post("/git/add", { name: project, git_url: gitUrl.trim(), branch: branch.trim() || null, env: env.trim() || null, ...(node ? { node } : {}) });
+        const data = await mkApi(token).post("/git/add", { name: project, git_url: gitUrl.trim(), branch: branch.trim() || null, env: env.trim() || null });
         saveProjectDeploy(project, { srcKind: "git", gitUrl: gitUrl.trim(), branch: branch.trim(), label: gitUrl.trim() });
         onDeploy && onDeploy(data);   // git always provisions → stream the build in InstallPane
         onClose();
@@ -2411,7 +2411,7 @@ const DeployForm = ({ token, onDeployed, onSynced, onCancel }) => {
       const api = mkApi(token);
       if (mode === "git") {
         if (!gitUrl.trim()) { setBusy(false); return setError("Git URL is required"); }
-        const data = await api.post("/git/add", { name: name.trim(), git_url: gitUrl.trim(), branch: branch.trim() || null, env: env.trim() || null });
+        const data = await api.post("/git/add", { name: name.trim(), git_url: gitUrl.trim(), branch: branch.trim() || null, env: env.trim() || null, ...(node ? { node } : {}) });
         saveProjectDeploy(name.trim(), { srcKind: "git", gitUrl: gitUrl.trim(), branch: branch.trim(), label: gitUrl.trim() });
         onDeployed(data);   // git always provisions (or 400s) → stream the build
       } else {
@@ -2709,6 +2709,30 @@ const Gauge = ({ label, total, avail }) => {
   );
 };
 
+// Where a node's agent stands against this server's version (auto-update).
+const AGENT_UPDATE = {
+  up_to_date:     { color: C.green, label: "✓ up to date" },
+  updating:       { color: C.blue,  label: "↻ updating" },
+  pending_binary: { color: C.blue,  label: "↻ preparing update" },
+  failed:         { color: C.red,   label: "⚠ update failed" },
+  manual:         { color: C.amber, label: "update once by hand" },
+  disabled:       { color: C.muted, label: "auto-update off" },
+};
+
+const AgentChip = ({ node }) => {
+  const st = AGENT_UPDATE[node.agent_update_status];
+  if (!st) return null;
+  const tip = [
+    node.agent_update_detail,
+    node.desired_version && node.agent_version !== node.desired_version ? `main server: ${node.desired_version}` : "",
+  ].filter(Boolean).join("\n");
+  return (
+    <span title={tip} style={{ color: st.color, border: `1px solid ${C.bd}`, borderRadius: "7px", padding: "0 6px", marginLeft: "6px", fontSize: "11px", cursor: tip ? "help" : "default" }}>
+      {st.label}
+    </span>
+  );
+};
+
 const NodeCard = ({ node, onPing, onRemove, busy }) => {
   const st = NODE_STATUS[node.status] || { color: C.muted, label: node.status };
   const hw = node.hardware || {};
@@ -2748,8 +2772,17 @@ const NodeCard = ({ node, onPing, onRemove, busy }) => {
         {row("last seen", ago(node.last_seen_at))}
         {row("handshake", node.last_handshake ? ago(node.last_handshake) : "none yet")}
         {row("projects", String(node.projects))}
-        {row("agent", hw.agent_version)}
+        <div style={{ display: "flex", gap: "8px", fontSize: "12px", fontFamily: C.ff, alignItems: "center" }}>
+          <span style={{ color: C.dim, minWidth: 92 }}>agent</span>
+          <span style={{ color: C.txt }}>{node.agent_version || hw.agent_version || "—"}</span>
+          <AgentChip node={node} />
+        </div>
       </div>
+      {(node.agent_update_status === "failed" || node.agent_update_status === "manual") && node.agent_update_detail && (
+        <div style={{ color: node.agent_update_status === "failed" ? C.red : C.amber, fontSize: "12px", fontFamily: C.ff, wordBreak: "break-word" }}>
+          {node.agent_update_detail}
+        </div>
+      )}
       {node.ping_ms != null && (
         <div style={{ color: C.green, fontSize: "12px", fontFamily: C.ff }}>agent answered in {node.ping_ms} ms</div>
       )}

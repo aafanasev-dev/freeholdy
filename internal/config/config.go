@@ -48,6 +48,9 @@ type Settings struct {
 	// WGDisabled (WG_DISABLED) runs the node registry without managing a WireGuard
 	// interface: for local testing, where agents listen on loopback.
 	WGDisabled bool
+	// NodeAutoUpdate (NODE_AUTO_UPDATE, default true): nodes update their agent to this
+	// server's version on their next heartbeat.
+	NodeAutoUpdate bool
 
 	// EnvFile is the .env this configuration was read from (backup targets and the
 	// base-domain move read and rewrite it themselves).
@@ -85,6 +88,7 @@ func defaults() *Settings {
 		Host:                  "0.0.0.0",
 		Port:                  8000,
 		WGPort:                51820,
+		NodeAutoUpdate:        true,
 		EnvFile:               ".env",
 		baseDomain:            "your_domain.com",
 		corsOrigins: []string{
@@ -169,6 +173,13 @@ func (s *Settings) apply(v map[string]string) error {
 			firstErr = fmt.Errorf("WG_DISABLED: %w", err)
 		}
 		s.WGDisabled = b
+	}
+	if x, ok := v["NODE_AUTO_UPDATE"]; ok {
+		b, err := ParseBool(x)
+		if err != nil && firstErr == nil {
+			firstErr = fmt.Errorf("NODE_AUTO_UPDATE: %w", err)
+		}
+		s.NodeAutoUpdate = b
 	}
 	if x, ok := v["DEBUG"]; ok {
 		b, err := ParseBool(x)

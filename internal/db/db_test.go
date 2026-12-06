@@ -191,3 +191,39 @@ func TestTimeFormats(t *testing.T) {
 		t.Errorf("zero time JSON = %s", b)
 	}
 }
+
+// A nodes table from 3.2.x (before agent self-update) gains the update columns.
+func TestMigrateAddsNodeUpdateColumns(t *testing.T) {
+	conn := openTemp(t)
+	if err := Prepare(conn, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`DROP TABLE nodes`,
+		`CREATE TABLE nodes (id INTEGER NOT NULL, name VARCHAR NOT NULL, wg_pubkey VARCHAR NOT NULL,
+			wg_ip VARCHAR NOT NULL, agent_port INTEGER NOT NULL, agent_addr VARCHAR, secret VARCHAR NOT NULL,
+			hardware TEXT NOT NULL, endpoint VARCHAR, public_ip VARCHAR, registered_at DATETIME,
+			last_seen_at DATETIME, PRIMARY KEY (id), UNIQUE (name), UNIQUE (wg_ip))`,
+		`INSERT INTO nodes (id, name, wg_pubkey, wg_ip, agent_port, secret, hardware) VALUES (1, 'box1', 'k', '10.88.0.2', 7070, 's', '{}')`,
+	} {
+		if _, err := conn.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if changed, err := Migrate(conn, nil); err != nil || !changed {
+		t.Fatalf("migrate: changed=%v err=%v", changed, err)
+	}
+	cols := strings.Join(columns(t, conn, "nodes"), ",")
+	for _, c := range []string{"self_update", "update_offered_at", "update_error"} {
+		if !strings.Contains(cols, c) {
+			t.Fatalf("nodes lacks %s: %s", c, cols)
+		}
+	}
+	var self int
+	if err := conn.QueryRow(`SELECT self_update FROM nodes WHERE id = 1`).Scan(&self); err != nil || self != 0 {
+		t.Fatalf("existing row: self_update=%d err=%v", self, err)
+	}
+	if changed, err := Migrate(conn, nil); err != nil || changed {
+		t.Fatalf("second migrate: changed=%v err=%v", changed, err)
+	}
+}

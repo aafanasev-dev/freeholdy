@@ -141,6 +141,14 @@ func runStatus(cfg *nodeConfig) error {
 		fmt.Println("  tunnel: disabled (NODE_LISTEN)")
 		return nil
 	}
+	auto := "on"
+	if !cfg.AutoUpdate {
+		auto = "off (AUTO_UPDATE=false)"
+	}
+	fmt.Printf("  agent %s, auto-update %s\n", commit, auto)
+	if e := updateError(); e != "" {
+		fmt.Printf("  last update: %s\n", e)
+	}
 	for _, st := range wg.Peers() {
 		if st.LastHandshake.IsZero() {
 			fmt.Println("  tunnel: no handshake yet")

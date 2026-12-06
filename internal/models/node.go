@@ -27,15 +27,23 @@ type Node struct {
 	PublicIP     *string // the address its last API call came from
 	RegisteredAt db.Time
 	LastSeenAt   db.Time
+	// SelfUpdate: the agent replaces its own binary when offered one (agents from before
+	// auto-update do not, and are updated by hand once).
+	SelfUpdate bool
+	// UpdateOfferedAt is when the main server last offered it a new agent; UpdateError the
+	// last failed self-update the agent reported.
+	UpdateOfferedAt db.Time
+	UpdateError     *string
 }
 
-const nodeCols = `id, name, wg_pubkey, wg_ip, agent_port, agent_addr, secret, hardware, endpoint, public_ip, registered_at, last_seen_at`
+const nodeCols = `id, name, wg_pubkey, wg_ip, agent_port, agent_addr, secret, hardware, endpoint, public_ip, registered_at, last_seen_at,
+	self_update, update_offered_at, update_error`
 
 func scanNode(row interface{ Scan(...any) error }) (*Node, error) {
 	var n Node
 	var hw string
 	if err := row.Scan(&n.ID, &n.Name, &n.WGPubkey, &n.WGIP, &n.AgentPort, &n.AgentAddr, &n.Secret, &hw, &n.Endpoint,
-		&n.PublicIP, &n.RegisteredAt, &n.LastSeenAt); err != nil {
+		&n.PublicIP, &n.RegisteredAt, &n.LastSeenAt, &n.SelfUpdate, &n.UpdateOfferedAt, &n.UpdateError); err != nil {
 		return nil, err
 	}
 	json.Unmarshal([]byte(hw), &n.Hardware)
@@ -82,8 +90,9 @@ func (n *Node) hw() string {
 // Insert adds the row and sets n.ID.
 func (n *Node) Insert(q Querier) error {
 	res, err := q.Exec(`INSERT INTO nodes (name, wg_pubkey, wg_ip, agent_port, agent_addr, secret, hardware, endpoint,
-		public_ip, registered_at, last_seen_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-		n.Name, n.WGPubkey, n.WGIP, n.AgentPort, n.AgentAddr, n.Secret, n.hw(), n.Endpoint, n.PublicIP, n.RegisteredAt, n.LastSeenAt)
+		public_ip, registered_at, last_seen_at, self_update, update_offered_at, update_error) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		n.Name, n.WGPubkey, n.WGIP, n.AgentPort, n.AgentAddr, n.Secret, n.hw(), n.Endpoint, n.PublicIP, n.RegisteredAt, n.LastSeenAt,
+		n.SelfUpdate, n.UpdateOfferedAt, n.UpdateError)
 	if err != nil {
 		return err
 	}
@@ -94,8 +103,10 @@ func (n *Node) Insert(q Querier) error {
 // Save writes every column back.
 func (n *Node) Save(q Querier) error {
 	_, err := q.Exec(`UPDATE nodes SET name=?, wg_pubkey=?, wg_ip=?, agent_port=?, agent_addr=?, secret=?,
-		hardware=?, endpoint=?, public_ip=?, registered_at=?, last_seen_at=? WHERE id=?`,
-		n.Name, n.WGPubkey, n.WGIP, n.AgentPort, n.AgentAddr, n.Secret, n.hw(), n.Endpoint, n.PublicIP, n.RegisteredAt, n.LastSeenAt, n.ID)
+		hardware=?, endpoint=?, public_ip=?, registered_at=?, last_seen_at=?, self_update=?, update_offered_at=?,
+		update_error=? WHERE id=?`,
+		n.Name, n.WGPubkey, n.WGIP, n.AgentPort, n.AgentAddr, n.Secret, n.hw(), n.Endpoint, n.PublicIP, n.RegisteredAt, n.LastSeenAt,
+		n.SelfUpdate, n.UpdateOfferedAt, n.UpdateError, n.ID)
 	return err
 }
 

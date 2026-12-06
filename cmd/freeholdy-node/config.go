@@ -21,6 +21,9 @@ type nodeConfig struct {
 	AgentPort int    // AGENT_PORT
 	Listen    string // NODE_LISTEN: host:port overriding <WG_IP>:<AGENT_PORT>, skips WireGuard
 	KeyPath   string // WG_KEY_FILE
+	// AutoUpdate (AUTO_UPDATE, default true): switch to the agent version the main
+	// server offers. false pins this node to what node/update.sh installs.
+	AutoUpdate bool
 
 	NodeID   string   // NODE_ID
 	Secret   string   // NODE_SECRET
@@ -58,6 +61,10 @@ func loadConfig(path string) (*nodeConfig, error) {
 		WGIP:     get("WG_IP", ""),
 		DataDir:  get("DATA_DIR", ""),
 		Endpoint: get("WG_ENDPOINT", ""),
+	}
+	c.AutoUpdate = true
+	if b, err := config.ParseBool(get("AUTO_UPDATE", "true")); err == nil {
+		c.AutoUpdate = b
 	}
 	port, err := strconv.Atoi(get("AGENT_PORT", "7070"))
 	if err != nil {

@@ -23,6 +23,10 @@
 #   --dirty         the source has local changes: never download, always build
 #   --binary NAME   freeholdy (default) or freeholdy-node (the FreeholdyNode agent):
 #                   assets NAME-<sha>-linux-<arch>, file BIN_DIR/NAME.<VERSION_NAME>
+#   --arch A        amd64 | arm64 (default: this machine's). A foreign architecture is
+#                   downloaded or cross-built but cannot be run here, so its `version` is
+#                   not checked (the checksum still covers a download). The main server
+#                   uses it to fetch node agents for other machines.
 #
 # An existing, working BIN_DIR/freeholdy.NAME is reused as is. Prints the binary's path
 # as the last stdout line; exits non-zero when neither download nor build worked.
@@ -36,7 +40,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=binary_lib.sh
 source "$SCRIPT_DIR/binary_lib.sh"
 
-SHA="" NAME="" BIN_DIR="" SRC="" SRC_CMD="" LINK=1 DIRTY=0 BINARY=freeholdy
+SHA="" NAME="" BIN_DIR="" SRC="" SRC_CMD="" LINK=1 DIRTY=0 BINARY=freeholdy WANT_ARCH=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --sha)          SHA="${2:?}"; shift 2 ;;
@@ -47,6 +51,7 @@ while [[ $# -gt 0 ]]; do
         --no-link)      LINK=0; shift ;;
         --dirty)        DIRTY=1; shift ;;
         --binary)       BINARY="${2:?}"; shift 2 ;;
+        --arch)         WANT_ARCH="${2:?}"; shift 2 ;;
         *) echo "fetch_binary.sh: unknown option $1" >&2; exit 2 ;;
     esac
 done
@@ -62,8 +67,23 @@ finish() {
     exit 0
 }
 
-# A binary that answers `version` with its own name is the right one.
-works() { [[ -x "$1" ]] && [[ "$("$1" version 2>/dev/null || true)" == *"${SHA:0:7}"* ]]; }
+case "$(uname -m)" in
+    x86_64|amd64)  HOST_ARCH=amd64 ;;
+    aarch64|arm64) HOST_ARCH=arm64 ;;
+    *)             HOST_ARCH="" ;;
+esac
+ARCH="${WANT_ARCH:-$HOST_ARCH}"
+case "$ARCH" in amd64|arm64|"") ;; *) echo "fetch_binary.sh: --arch must be amd64 or arm64" >&2; exit 2 ;; esac
+FOREIGN=0
+[[ -n "$WANT_ARCH" && "$WANT_ARCH" != "$HOST_ARCH" ]] && FOREIGN=1
+
+# A binary that answers `version` with its own name is the right one. One built for
+# another architecture cannot be asked; a non-empty executable has to do.
+works() {
+    [[ -x "$1" && -s "$1" ]] || return 1
+    [[ "$FOREIGN" -eq 1 ]] && return 0
+    [[ "$("$1" version 2>/dev/null || true)" == *"${SHA:0:7}"* ]]
+}
 
 if [[ "$DIRTY" -eq 0 ]] && works "$TARGET"; then
     say "using existing $TARGET"
@@ -81,12 +101,6 @@ release_repo() {
         echo "aafanasev-dev/freeholdy"
     fi
 }
-
-case "$(uname -m)" in
-    x86_64|amd64)  ARCH=amd64 ;;
-    aarch64|arm64) ARCH=arm64 ;;
-    *)             ARCH="" ;;
-esac
 
 download() {
     [[ "${FREEHOLDY_NO_DOWNLOAD:-0}" == 1 ]] && { say "download disabled (FREEHOLDY_NO_DOWNLOAD=1)"; return 1; }
@@ -131,6 +145,7 @@ fi
 # every build.sh that exists understands --rev.
 TARGET_FLAG=()
 [[ "$BINARY" == freeholdy ]] || TARGET_FLAG=(--target "$BINARY")
+[[ -n "$WANT_ARCH" ]] && TARGET_FLAG+=(--arch "$WANT_ARCH")
 if ! bash "$SRC/build.sh" build --src "$SRC" --rev "$NAME" "${TARGET_FLAG[@]}" --out "$TARGET" >/dev/null; then
     say "local build of $NAME FAILED"
     rm -f "$TARGET.new"

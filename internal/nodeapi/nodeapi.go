@@ -35,9 +35,24 @@ type RegisterResponse struct {
 	PublicIP       string   `json:"public_ip"`
 }
 
+// AgentUpdate offers the agent binary of the main server's version. The node downloads
+// it from GET /nodes/{id}/agent-binary (node secret) and must verify Size and SHA256.
+type AgentUpdate struct {
+	Version string `json:"version"`
+	SHA256  string `json:"sha256"`
+	Size    int64  `json:"size"`
+}
+
 // HeartbeatRequest is sent with the node secret every 30 seconds.
 type HeartbeatRequest struct {
 	Hardware host.Hardware `json:"hardware"`
+	// AgentVersion is the agent's build (also in Hardware.AgentVersion).
+	AgentVersion string `json:"agent_version,omitempty"`
+	// SelfUpdate says the agent can replace its own binary; older agents omit it and are
+	// never offered an update.
+	SelfUpdate bool `json:"self_update,omitempty"`
+	// UpdateError is the last failed self-update on the node ("" when none).
+	UpdateError string `json:"update_error,omitempty"`
 }
 
 // HeartbeatResponse echoes the address the main server saw the node at, and says when
@@ -45,4 +60,6 @@ type HeartbeatRequest struct {
 type HeartbeatResponse struct {
 	PublicIP   string `json:"public_ip"`
 	TunnelDown bool   `json:"tunnel_down"`
+	// AgentUpdate is set when the node should switch to the main server's version.
+	AgentUpdate *AgentUpdate `json:"agent_update,omitempty"`
 }

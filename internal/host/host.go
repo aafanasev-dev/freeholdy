@@ -16,6 +16,7 @@
 package host
 
 import (
+	"fmt"
 	"io"
 	"time"
 
@@ -93,3 +94,28 @@ var local Host = Local{}
 
 // LocalHost is this machine.
 func LocalHost() Host { return local }
+
+// Unavailable is the host of a project bound to a node that cannot be resolved (its row
+// is gone, or the node layer is not set up). Every operation fails with ErrUnreachable:
+// a node project must never quietly run on the main machine instead.
+type Unavailable struct {
+	NodeName string
+	Reason   string
+}
+
+func (u Unavailable) err() error {
+	return fmt.Errorf("%w: node '%s': %s", ErrUnreachable, u.NodeName, u.Reason)
+}
+
+func (u Unavailable) Name() string   { return u.NodeName }
+func (u Unavailable) BindIP() string { return "127.0.0.1" }
+func (u Unavailable) Run(runner.Cmd) runner.Result {
+	e := u.err()
+	return runner.Result{Code: -1, Err: e, Stderr: e.Error()}
+}
+func (u Unavailable) Start(StartCmd) (Proc, error) { return nil, u.err() }
+func (u Unavailable) Pty(PtyCmd) (PtyProc, error)  { return nil, u.err() }
+func (u Unavailable) Push(...string) error         { return u.err() }
+func (u Unavailable) Pull(...string) error         { return u.err() }
+func (u Unavailable) Exists(string) bool           { return false }
+func (u Unavailable) RemoveAll(string) error       { return u.err() }

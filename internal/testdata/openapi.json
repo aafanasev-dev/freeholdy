@@ -2811,6 +2811,30 @@
     ]
    }
   },
+  "/nodes/{node_id}/agent-binary": {
+   "get": {
+    "operationId": "agent_binary_nodes__node_id__agent_binary_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "node_id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Download the agent binary of this server's version (node secret)",
+    "tags": [
+     "nodes"
+    ]
+   }
+  },
   "/nodes/{node_id}/heartbeat": {
    "post": {
     "operationId": "node_heartbeat_nodes__node_id__heartbeat_post",

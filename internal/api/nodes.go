@@ -2,7 +2,10 @@ package api
 
 import (
 	"context"
+	"io"
 	"net/http"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +21,8 @@ func (s *Server) registerNodes() {
 		"Register (or re-register) a FreeholdyNode agent (node token)", nodesTag, s.registerNode)
 	reg(s, http.MethodPost, "/nodes/{node_id}/heartbeat", "node_heartbeat_nodes__node_id__heartbeat_post",
 		"A node agent's heartbeat (node secret)", nodesTag, s.nodeHeartbeat)
+	s.raw(http.MethodGet, "/nodes/{node_id}/agent-binary", "agent_binary_nodes__node_id__agent_binary_get",
+		"Download the agent binary of this server's version (node secret)", nodesTag, s.agentBinary)
 	reg(s, http.MethodGet, "/nodes", "list_nodes_nodes_get", "List nodes with hardware and connection state (admin only)",
 		nodesTag, s.listNodes)
 	reg(s, http.MethodGet, "/nodes/{node_name}", "get_node_nodes__node_name__get", "One node (admin only)",
@@ -42,12 +47,19 @@ type NodeResponse struct {
 	LastSeenAt    *string       `json:"last_seen_at"`
 	LastHandshake *string       `json:"last_handshake"`
 	PingMS        *int64        `json:"ping_ms,omitempty"`
+	AgentVersion  string        `json:"agent_version"`
+	// DesiredVersion is the version auto-update moves the node to ("" when it is off).
+	DesiredVersion    string `json:"desired_version"`
+	AgentUpdateStatus string `json:"agent_update_status" doc:"up_to_date | updating | pending_binary | failed | manual | disabled"`
+	AgentUpdateDetail string `json:"agent_update_detail"`
 }
 
 func nodeResponse(st core.NodeStatus) NodeResponse {
 	n := st.Node
 	r := NodeResponse{ID: n.ID, Name: n.Name, Status: st.Status, WGIP: n.WGIP, Endpoint: n.Endpoint,
-		PublicIP: n.PublicIP, Hardware: n.Hardware, Projects: st.Projects}
+		PublicIP: n.PublicIP, Hardware: n.Hardware, Projects: st.Projects, AgentVersion: n.Hardware.AgentVersion}
+	r.DesiredVersion, _ = core.DesiredAgentVersion()
+	r.AgentUpdateStatus, r.AgentUpdateDetail = core.AgentUpdateStatus(n)
 	if n.RegisteredAt.Valid() {
 		r.RegisteredAt = ptr(n.RegisteredAt.ISO())
 	}
@@ -87,6 +99,32 @@ func (s *Server) nodeHeartbeat(ctx context.Context, in *heartbeatIn) (*body[node
 		return nil, err
 	}
 	return ok(*resp)
+}
+
+// agentBinary streams the agent binary to a node (raw bytes, authenticated with the node
+// secret like the heartbeat).
+func (s *Server) agentBinary(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chiParam(r, "node_id"), 10, 64)
+	if err != nil {
+		writeErr(w, Err(http.StatusNotFound, "Node not found"))
+		return
+	}
+	f, err := core.NodeAgentBinary(id, strings.TrimSpace(bearer(r)))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	file, err := os.Open(f.Path)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	defer file.Close()
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", strconv.FormatInt(f.Size, 10))
+	w.Header().Set("X-Agent-Version", f.Version)
+	w.Header().Set("X-Agent-Sha256", f.SHA256)
+	io.Copy(w, file)
 }
 
 func (s *Server) listNodes(ctx context.Context, _ *struct{}) (*body[[]NodeResponse], error) {
