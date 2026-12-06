@@ -21,6 +21,8 @@
 #                   local build turns out to be needed (update.sh extracts a git archive)
 #   --no-link       leave the bin/freeholdy symlink alone (update.sh switches it later)
 #   --dirty         the source has local changes: never download, always build
+#   --binary NAME   freeholdy (default) or freeholdy-node (the FreeholdyNode agent):
+#                   assets NAME-<sha>-linux-<arch>, file BIN_DIR/NAME.<VERSION_NAME>
 #
 # An existing, working BIN_DIR/freeholdy.NAME is reused as is. Prints the binary's path
 # as the last stdout line; exits non-zero when neither download nor build worked.
@@ -34,7 +36,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=binary_lib.sh
 source "$SCRIPT_DIR/binary_lib.sh"
 
-SHA="" NAME="" BIN_DIR="" SRC="" SRC_CMD="" LINK=1 DIRTY=0
+SHA="" NAME="" BIN_DIR="" SRC="" SRC_CMD="" LINK=1 DIRTY=0 BINARY=freeholdy
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --sha)          SHA="${2:?}"; shift 2 ;;
@@ -44,6 +46,7 @@ while [[ $# -gt 0 ]]; do
         --src-cmd)      SRC_CMD="${2:?}"; shift 2 ;;
         --no-link)      LINK=0; shift ;;
         --dirty)        DIRTY=1; shift ;;
+        --binary)       BINARY="${2:?}"; shift 2 ;;
         *) echo "fetch_binary.sh: unknown option $1" >&2; exit 2 ;;
     esac
 done
@@ -51,10 +54,10 @@ done
 
 say() { echo "fetch_binary: $*" >&2; }
 mkdir -p "$BIN_DIR"
-TARGET="$BIN_DIR/freeholdy.$NAME"
+TARGET="$BIN_DIR/$BINARY.$NAME"
 
 finish() {
-    [[ "$LINK" -eq 1 ]] && link_binary "$BIN_DIR" "freeholdy.$NAME"
+    [[ "$LINK" -eq 1 ]] && link_binary "$BIN_DIR" "$BINARY.$NAME" "$BINARY"
     echo "$TARGET"
     exit 0
 }
@@ -92,7 +95,7 @@ download() {
     command -v curl >/dev/null || { say "curl not installed"; return 1; }
     local base asset tmp
     base="${FREEHOLDY_RELEASE_BASE:-https://github.com/$(release_repo)/releases/download/builds}"
-    asset="freeholdy-${SHA}-linux-${ARCH}"
+    asset="${BINARY}-${SHA}-linux-${ARCH}"
     tmp="$(mktemp -d "$BIN_DIR/.dl.XXXXXX")"
     say "looking for a prebuilt $asset…"
     if ! curl -fsSL --retry 2 --connect-timeout 10 -o "$tmp/$asset.sha256" "$base/$asset.sha256" 2>/dev/null; then
@@ -126,7 +129,9 @@ fi
 [[ -n "$SRC" && -f "$SRC/build.sh" ]] || { say "no source tree to build from"; exit 1; }
 # --rev (not --version-name): the target revision's own build.sh does the build, and
 # every build.sh that exists understands --rev.
-if ! bash "$SRC/build.sh" build --src "$SRC" --rev "$NAME" --out "$TARGET" >/dev/null; then
+TARGET_FLAG=()
+[[ "$BINARY" == freeholdy ]] || TARGET_FLAG=(--target "$BINARY")
+if ! bash "$SRC/build.sh" build --src "$SRC" --rev "$NAME" "${TARGET_FLAG[@]}" --out "$TARGET" >/dev/null; then
     say "local build of $NAME FAILED"
     rm -f "$TARGET.new"
     exit 1

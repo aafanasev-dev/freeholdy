@@ -42,6 +42,8 @@ sudo ln -s "$(pwd)/cli/fhcli.py" /usr/local/bin/fhcli   # from the repo root
 | `fhcli projects` | List all projects (incl. `system`) with live container status + type |
 | `fhcli plugins` | List available plugins in the catalog (incl. system plugins) |
 | `fhcli plugin-add PLUGIN PROJECT` | Create a project from a plugin, then build + run it |
+| `fhcli nodes` | List nodes: status, WireGuard address, CPU, free RAM / disk, project count |
+| `fhcli node-remove NODE [-y]` | Remove a node and its WireGuard peer (refused while projects run on it) |
 | `fhcli deploy NAME SOURCE [--branch B] [--dest DIR] [--env FILE] [--no-follow]` | **Deploy a project** — auto-creates it if new, redeploys if it exists. `SOURCE` is a local file/folder (zipped + streamed in 1 MiB chunks) **or** a git clone URL (cloned server-side). Either way the server auto-detects Dockerfile/compose, provisions nginx + SSL, then builds + runs it (deploy log streams live). `--branch` is git-only; `--dest` is local-upload-only; `--env FILE` stores variables **before the first container start**. |
 | `fhcli deploy NAME (ARCHIVE \| --image REF) (--port N \| --headless) [--websocket/--no-websocket] [--env FILE]` | **Deploy a prebuilt image** — `ARCHIVE` is `docker save` output (`.tar`/`.tar.gz`, auto-detected), `--image REF` saves a local image for you. Nothing is built: the server loads it as a new blue/green version. You choose the port nginx proxies to (`--port`), or `--headless` for no URL; without either, the image's exposed ports are listed and nothing is deployed. |
 | `fhcli redeploy PROJECT [--no-follow]` | **Rebuild from the project's own git origin** — re-clones the URL and branch recorded at its last git deploy, no arguments. Git-backed projects only; this is the deploy a guest token gets |
@@ -283,6 +285,17 @@ Two caveats: a guest token can read its projects' environment **values**, so tre
 secret of the same weight as those projects' credentials; and deleting a project unbinds it
 from every token that covered it — the token keeps working for whatever else it covers, and
 is left able to authenticate but not act if that was its last project.
+
+## Nodes (other machines)
+
+`deploy` and `plugin-add` take `--node NAME` to run the new project on a node instead of the main server. The project stays on that node for its whole life. A node joins with a `node` token, which is good for registering only (see `node/README.md`):
+
+```bash
+fhcli token-create box1 --role node          # printed once; pass it to node/install.sh --token
+fhcli nodes                                   # box1 connected · 10.88.0.2 · 4×amd64 · …
+fhcli deploy myapp ./myapp --node box1
+fhcli plugin-add postgresql pg --node box1
+```
 
 ## Install from a plugin
 

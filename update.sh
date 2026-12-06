@@ -653,6 +653,22 @@ if [[ -f "${APP_DIR}/scripts/setup_nginx_stream.sh" ]]; then
     fi
 fi
 
+# ── 10c. WireGuard tools (the hub FreeholdyNode agents connect to) ───────────────
+CURRENT_STEP="installing wireguard-tools"
+if [[ -f "${APP_DIR}/cmd/freeholdy-node/main.go" ]] && ! command -v wg-quick >/dev/null 2>&1; then
+    section "WireGuard (for nodes)"
+    # Non-fatal: only nodes need it, and the hub comes up when the first one registers.
+    if DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=120 install -y -qq wireguard-tools >/dev/null; then
+        ok "wireguard-tools installed"
+    else
+        warn "could not install wireguard-tools — nodes cannot connect until it is (apt-get install wireguard-tools)"
+    fi
+fi
+if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
+    WG_PORT_CFG="$(sed -n 's/^WG_PORT=//p' "${APP_DIR}/.env" 2>/dev/null | tail -n1)"
+    ufw allow "${WG_PORT_CFG:-51820}/udp" >/dev/null 2>&1 && ok "ufw: UDP ${WG_PORT_CFG:-51820} open for nodes"
+fi
+
 # ── 11. Start the service ───────────────────────────────────────────────────────
 CURRENT_STEP="starting the service"
 section "Starting ${SERVICE_NAME}"

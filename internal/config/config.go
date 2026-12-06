@@ -41,6 +41,14 @@ type Settings struct {
 	Port                  int
 	Debug                 bool
 
+	// WireGuard hub for FreeholdyNode agents.
+	WGPort int // WG_PORT: the UDP port nodes dial (default 51820)
+	// WGEndpoint (WG_ENDPOINT) is the host:port nodes dial; "" = api.<BASE_DOMAIN>:<WG_PORT>.
+	WGEndpoint string
+	// WGDisabled (WG_DISABLED) runs the node registry without managing a WireGuard
+	// interface: for local testing, where agents listen on loopback.
+	WGDisabled bool
+
 	// EnvFile is the .env this configuration was read from (backup targets and the
 	// base-domain move read and rewrite it themselves).
 	EnvFile string
@@ -76,6 +84,7 @@ func defaults() *Settings {
 		CertbotWebroot:        "/var/www/certbot",
 		Host:                  "0.0.0.0",
 		Port:                  8000,
+		WGPort:                51820,
 		EnvFile:               ".env",
 		baseDomain:            "your_domain.com",
 		corsOrigins: []string{
@@ -152,6 +161,15 @@ func (s *Settings) apply(v map[string]string) error {
 	str("CERTBOT_WEBROOT", &s.CertbotWebroot)
 	str("HOST", &s.Host)
 	num("PORT", &s.Port)
+	num("WG_PORT", &s.WGPort)
+	str("WG_ENDPOINT", &s.WGEndpoint)
+	if x, ok := v["WG_DISABLED"]; ok {
+		b, err := ParseBool(x)
+		if err != nil && firstErr == nil {
+			firstErr = fmt.Errorf("WG_DISABLED: %w", err)
+		}
+		s.WGDisabled = b
+	}
 	if x, ok := v["DEBUG"]; ok {
 		b, err := ParseBool(x)
 		if err != nil && firstErr == nil {

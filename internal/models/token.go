@@ -16,6 +16,9 @@ import (
 const (
 	RoleAdmin = "admin"
 	RoleGuest = "guest"
+	// RoleNode may only register a FreeholdyNode (POST /nodes/register); every other
+	// route refuses it.
+	RoleNode = "node"
 )
 
 // Token is a row of `tokens`. The plaintext never touches the database: only its

@@ -3,12 +3,11 @@ package core
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 
+	"github.com/aafanasev-dev/freeholdy/internal/host"
 	"github.com/aafanasev-dev/freeholdy/internal/jobs"
 	"github.com/aafanasev-dev/freeholdy/internal/models"
 	"github.com/aafanasev-dev/freeholdy/internal/services/docker"
@@ -52,20 +51,20 @@ func envFlag(envFile string) string {
 	return "--env-file " + q(envFile) + " "
 }
 
-func portFlag(local, container *int) string {
+func portFlag(bindIP string, local, container *int) string {
 	if local == nil || container == nil {
 		return ""
 	}
-	return fmt.Sprintf("-p 127.0.0.1:%d:%d ", *local, *container)
+	return fmt.Sprintf("-p %s:%d:%d ", bindIP, *local, *container)
 }
 
-func runLine(container, img, envFile string, local, cport *int) string {
+func runLine(bindIP, container, img, envFile string, local, cport *int) string {
 	return fmt.Sprintf("docker run --detach --name %s --restart unless-stopped $VOLS %s%s%s",
-		q(container), envFlag(envFile), portFlag(local, cport), q(img))
+		q(container), envFlag(envFile), portFlag(bindIP, local, cport), q(img))
 }
 
 // deployScript is install.sh (optional) → docker build (or load an archive) → docker run.
-func deployScript(projectDir, installScript, pluginDir, img, container string, local, cport *int,
+func deployScript(bindIP, projectDir, installScript, pluginDir, img, container string, local, cport *int,
 	envFile, volumesFrom, archive string) []string {
 	dockerfile := filepath.Join(projectDir, "Dockerfile")
 	lines := []string{"set -e"}
@@ -90,13 +89,13 @@ func deployScript(projectDir, installScript, pluginDir, img, container string, l
 		fmt.Sprintf(`echo "── docker run %s ──"`, container),
 		fmt.Sprintf("docker rm -f %s >/dev/null 2>&1 || true", q(container)))
 	lines = append(lines, docker.VolumesFromLines(volumesFrom)...)
-	lines = append(lines, runLine(container, img, envFile, local, cport))
+	lines = append(lines, runLine(bindIP, container, img, envFile, local, cport))
 	return []string{"bash", "-c", strings.Join(lines, "\n")}
 }
 
 // rollbackScript recreates a rollback target's container from its retained image (an
 // inactive version too: a stopped container's environment is frozen at creation).
-func rollbackScript(targetStatus, img, container string, local, cport *int, envFile, volumesFrom string) []string {
+func rollbackScript(bindIP, targetStatus, img, container string, local, cport *int, envFile, volumesFrom string) []string {
 	what := "recreating"
 	if targetStatus == models.VersionInactive {
 		what = "restarting"
@@ -107,7 +106,7 @@ func rollbackScript(targetStatus, img, container string, local, cport *int, envF
 		fmt.Sprintf("docker rm -f %s >/dev/null 2>&1 || true", q(container)),
 	}
 	lines = append(lines, docker.VolumesFromLines(volumesFrom)...)
-	lines = append(lines, runLine(container, img, envFile, local, cport))
+	lines = append(lines, runLine(bindIP, container, img, envFile, local, cport))
 	return []string{"bash", "-c", strings.Join(lines, "\n")}
 }
 
@@ -150,29 +149,27 @@ type promoteFunc func(log func(string)) error
 // spawn runs argv streaming to one log registered under jobKey, then — once it exits 0 and
 // verifyContainer is running — runs promote (nginx switch + bookkeeping) in the
 // background. cleanup runs when the job fails or is aborted.
-func spawn(jobKey string, argv []string, verifyContainer string, promote promoteFunc, cleanup func()) (string, error) {
+func spawn(h host.Host, jobKey string, argv []string, verifyContainer string, promote promoteFunc, cleanup func()) (string, error) {
 	logf, err := jobs.NewLogFile("deploy")
 	if err != nil {
 		return "", err
 	}
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Stdout, cmd.Stderr = logf, logf
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := cmd.Start(); err != nil {
+	proc, err := h.Start(host.StartCmd{Argv: argv, Stdout: logf, Stderr: logf})
+	if err != nil {
 		logf.Close()
 		return "", err
 	}
-	jobs.RegisterExternal(jobKey, "deploy", argv, cmd.Process, logf.Name())
+	jobs.RegisterExternal(jobKey, "deploy", argv, proc, logf.Name())
 	go func() {
-		werr := cmd.Wait()
+		code := proc.Wait()
 		logf.Sync()
 		logf.Close()
-		finalize(jobKey, jobs.ExitCodeOf(cmd, werr), logf.Name(), verifyContainer, promote, cleanup)
+		finalize(h, jobKey, code, logf.Name(), verifyContainer, promote, cleanup)
 	}()
 	return jobKey, nil
 }
 
-func finalize(jobKey string, code int, logPath, verifyContainer string, promote promoteFunc, cleanup func()) {
+func finalize(h host.Host, jobKey string, code int, logPath, verifyContainer string, promote promoteFunc, cleanup func()) {
 	log := func(msg string) { appendLog(logPath, msg) }
 	fail := func(c int, aborted bool) {
 		if cleanup != nil {
@@ -190,7 +187,7 @@ func finalize(jobKey string, code int, logPath, verifyContainer string, promote 
 		fail(code, false)
 		return
 	}
-	if st := docker.ContainerStatus(verifyContainer); st != "running" {
+	if st := docker.ContainerStatus(h, verifyContainer); st != "running" {
 		logf(log, "── container '%s' is not running (%s) — keeping current version ──", verifyContainer, st)
 		fail(1, false)
 		return
@@ -217,7 +214,7 @@ func finalize(jobKey string, code int, logPath, verifyContainer string, promote 
 // ── version bookkeeping ──────────────────────────────────────────────────────────
 
 func switchNginx(p *models.Project, port int, log func(string)) {
-	ep := []nginx.Endpoint{{Subdomain: p.EffectiveDomain(), LocalPort: port, Websocket: p.Websocket}}
+	ep := []nginx.Endpoint{{Upstream: HostFor(p).BindIP(), Subdomain: p.EffectiveDomain(), LocalPort: port, Websocket: p.Websocket}}
 	logf(log, "── switching nginx → 127.0.0.1:%d ──", port)
 	if p.SSLEnabled {
 		nginx.WriteSSLConfig(p.Name, ep)
@@ -240,11 +237,11 @@ func demoteOthers(p *models.Project, keep int, log func(string)) error {
 		switch v.Status {
 		case models.VersionActive:
 			logf(log, "── stopping v%d (now inactive) ──", v.Version)
-			docker.StopContainerSync(deref(v.ContainerName))
+			docker.StopContainerSync(HostFor(p), deref(v.ContainerName))
 			v.Status = models.VersionInactive
 		case models.VersionInactive:
 			logf(log, "── archiving v%d (removing container, keeping image) ──", v.Version)
-			docker.RemoveContainer(deref(v.ContainerName))
+			docker.RemoveContainer(HostFor(p), deref(v.ContainerName))
 			v.LocalPort = nil
 			v.Status = models.VersionArchived
 		default:
@@ -275,10 +272,10 @@ func pruneArchived(p *models.Project, log func(string)) error {
 		v := archived[i]
 		logf(log, "── pruning archived v%d (limit %d) ──", v.Version, p.BackupLimit)
 		if v.ContainerName != nil {
-			docker.RemoveContainer(*v.ContainerName)
+			docker.RemoveContainer(HostFor(p), *v.ContainerName)
 		}
 		if v.ImageName != nil {
-			docker.RemoveImage(*v.ImageName)
+			docker.RemoveImage(HostFor(p), *v.ImageName)
 		}
 		if err := models.DeleteVersion(DB, v.ID); err != nil {
 			return err
@@ -349,7 +346,7 @@ func BluegreenDeploy(projectID int64, installScript, pluginDir, imageArchive str
 	}
 	envFile := env.ProjectEnvFile(DB, p)
 
-	argv := deployScript(projectDir, installScript, pluginDir, img, container, green, p.ContainerPort,
+	argv := deployScript(HostOf(name).BindIP(), projectDir, installScript, pluginDir, img, container, green, p.ContainerPort,
 		envFile, activeContainer, imageArchive)
 
 	promote := func(log func(string)) error {
@@ -380,13 +377,20 @@ func BluegreenDeploy(projectID int64, installScript, pluginDir, imageArchive str
 		return nil
 	}
 	cleanup := func() {
-		docker.RemoveContainer(container)
-		docker.RemoveImage(img)
+		docker.RemoveContainer(HostOf(name), container)
+		docker.RemoveImage(HostOf(name), img)
 		if imageArchive != "" && isFile(imageArchive) {
 			os.Remove(imageArchive)
 		}
 	}
-	return spawn(DeployJobKey(name), argv, container, promote, cleanup)
+	h := SyncedHost(name)
+	key, err := spawn(h, DeployJobKey(name), argv, container, promote, cleanup)
+	if h.Name() != "" && imageArchive != "" {
+		// The node got its own copy before the job started (and its trap deletes it);
+		// the main server's copy is no longer needed.
+		os.Remove(imageArchive)
+	}
+	return key, err
 }
 
 // RollbackToVersion makes an inactive/archived version active again: recreate its
@@ -427,7 +431,7 @@ func RollbackToVersion(projectID int64, version int, dataBackupID *int64) (strin
 	envFile := env.ProjectEnvFile(DB, p)
 	jobKey := DeployJobKey(name)
 	container := deref(target.ContainerName)
-	argv := rollbackScript(target.Status, deref(target.ImageName), container, targetPort, p.ContainerPort,
+	argv := rollbackScript(HostOf(name).BindIP(), target.Status, deref(target.ImageName), container, targetPort, p.ContainerPort,
 		envFile, activeContainer)
 
 	promote := func(log func(string)) error {
@@ -470,5 +474,5 @@ func RollbackToVersion(projectID int64, version int, dataBackupID *int64) (strin
 		}
 		return nil
 	}
-	return spawn(jobKey, argv, container, promote, nil)
+	return spawn(SyncedHost(name), jobKey, argv, container, promote, nil)
 }

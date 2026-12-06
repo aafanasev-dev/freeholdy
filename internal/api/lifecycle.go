@@ -139,7 +139,7 @@ func (s *Server) stopContainer(ctx context.Context, in *projectPath) (*body[JobS
 		return nil, err
 	}
 	key := core.DeployJobKey(p.Name)
-	docker.StopContainer(models.Deref(p.ContainerName), key)
+	docker.StopContainer(core.HostFor(p), models.Deref(p.ContainerName), key)
 	return ok(launchedJob(key, fmt.Sprintf("Stop issued for '%s' — poll /status", models.Deref(p.ContainerName))))
 }
 
@@ -202,7 +202,7 @@ func (s *Server) issueSSL(ctx context.Context, in *projectPath) (*body[sslOut], 
 		if err := p.Save(s.DB); err != nil {
 			return nil, err
 		}
-		nginx.WriteSSLConfig(p.Name, []nginx.Endpoint{{Subdomain: p.EffectiveDomain(), LocalPort: *p.LocalPort, Websocket: p.Websocket}})
+		nginx.WriteSSLConfig(p.Name, []nginx.Endpoint{{Upstream: core.HostFor(p).BindIP(), Subdomain: p.EffectiveDomain(), LocalPort: *p.LocalPort, Websocket: p.Websocket}})
 	}
 	return ok(sslOut{status, msg, p.SSLEnabled})
 }
@@ -259,7 +259,7 @@ func (s *Server) execSession(w http.ResponseWriter, r *http.Request) {
 		c.Reject(4404, fmt.Sprintf("no dockerfile project '%s'", name))
 		return
 	}
-	ws.RunExecSession(c, models.Deref(p.ContainerName), core.AbsProjectDir(name), "exec:"+name, r.URL.Query().Get("cmd"))
+	ws.RunExecSession(c, core.HostFor(p), models.Deref(p.ContainerName), core.AbsProjectDir(name), "exec:"+name, r.URL.Query().Get("cmd"))
 }
 
 // ── compose ─────────────────────────────────────────────────────────────────────
@@ -345,7 +345,7 @@ func (s *Server) serviceExecSession(w http.ResponseWriter, r *http.Request) {
 		c.Reject(4404, fmt.Sprintf("service '%s' not found in '%s'", svc, name))
 		return
 	}
-	ws.RunExecSession(c, target.ContainerName, core.AbsProjectDir(name), fmt.Sprintf("exec:%s:%s", name, svc), r.URL.Query().Get("cmd"))
+	ws.RunExecSession(c, core.HostOf(name), target.ContainerName, core.AbsProjectDir(name), fmt.Sprintf("exec:%s:%s", name, svc), r.URL.Query().Get("cmd"))
 }
 
 func (s *Server) composeDown(ctx context.Context, in *projectPath) (*body[JobStatus], error) {
@@ -360,7 +360,7 @@ func (s *Server) composeDown(ctx context.Context, in *projectPath) (*body[JobSta
 		return nil, Err(http.StatusBadRequest, "No docker-compose.yml uploaded yet")
 	}
 	key := core.ComposeJobKey(p.Name)
-	docker.ComposeDown(p.Name, core.AbsProjectDir(p.Name), key, env.ProjectEnvFile(s.DB, p))
+	docker.ComposeDown(core.HostFor(p), p.Name, core.AbsProjectDir(p.Name), key, env.ProjectEnvFile(s.DB, p))
 	return ok(launchedJob(key, "compose down started — poll /compose/status"))
 }
 

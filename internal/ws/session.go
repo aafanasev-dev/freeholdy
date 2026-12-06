@@ -4,14 +4,10 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"sync"
-	"syscall"
 	"time"
 
-	"github.com/creack/pty"
-	"golang.org/x/sys/unix"
-
+	"github.com/aafanasev-dev/freeholdy/internal/host"
 	"github.com/aafanasev-dev/freeholdy/internal/jobs"
 	"github.com/aafanasev-dev/freeholdy/internal/services/docker"
 	"github.com/aafanasev-dev/freeholdy/internal/shell"
@@ -51,34 +47,21 @@ const killGrace = 5 * time.Second
 // raw=true is for an interactive shell (`docker exec -it`): the pty is raw and the shell
 // owns echo and line editing. raw=false (install.sh prompts) keeps line mode with echo
 // off, because clients echo locally.
-func RunSession(c *Conn, argv []string, dir string, env []string, jobKey, operation string, raw bool) (*int, error) {
-	master, slave, err := pty.Open()
+func RunSession(c *Conn, h host.Host, argv []string, dir string, env []string, jobKey, operation string, raw bool) (*int, error) {
+	proc, err := h.Pty(host.PtyCmd{Argv: argv, Dir: dir, Env: env, Raw: raw})
 	if err != nil {
 		return nil, err
 	}
-	defer master.Close()
-	if err := configureTTY(int(slave.Fd()), raw); err != nil {
-		slave.Close()
-		return nil, err
-	}
-
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Dir, cmd.Env = dir, env
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
-	if err := cmd.Start(); err != nil {
-		slave.Close()
-		return nil, err
-	}
-	slave.Close()
+	defer proc.Close()
 
 	logf, err := jobs.NewLogFile(operation)
 	if err != nil {
-		killGroup(cmd)
+		proc.Terminate(killGrace)
+		proc.Wait()
 		return nil, err
 	}
 	defer logf.Close()
-	job := jobs.RegisterExternal(jobKey, operation, argv, cmd.Process, logf.Name())
+	job := jobs.RegisterExternal(jobKey, operation, argv, proc, logf.Name())
 
 	outDone := make(chan struct{})
 	go func() { // pty → log + socket
@@ -86,7 +69,7 @@ func RunSession(c *Conn, argv []string, dir string, env []string, jobKey, operat
 		dec := &utf8Decoder{}
 		buf := make([]byte, 4096)
 		for {
-			n, err := master.Read(buf)
+			n, err := proc.Read(buf)
 			if n > 0 {
 				if text := dec.decode(buf[:n]); text != "" {
 					logf.WriteString(text)
@@ -115,12 +98,12 @@ func RunSession(c *Conn, argv []string, dir string, env []string, jobKey, operat
 			}
 			switch Str(msg, "type") {
 			case "stdin":
-				master.WriteString(Str(msg, "data"))
+				proc.Write([]byte(Str(msg, "data")))
 			case "resize":
 				rows, _ := msg["rows"].(float64)
 				cols, _ := msg["cols"].(float64)
 				if rows > 0 && cols > 0 {
-					pty.Setsize(master, &pty.Winsize{Rows: uint16(rows), Cols: uint16(cols)})
+					proc.Resize(int(rows), int(cols))
 				}
 			}
 		}
@@ -130,72 +113,16 @@ func RunSession(c *Conn, argv []string, dir string, env []string, jobKey, operat
 	case <-outDone:
 		// pty EOF — the child exited on its own.
 		cancelIn()
-		err := cmd.Wait()
-		code := exitCode(cmd, err)
+		code := proc.Wait()
 		jobs.FinishJob(job, &code, false)
 		return &code, nil
 	case <-inDone:
 		// The client went away: kill the process and report "gone".
-		killGroup(cmd)
-		cmd.Wait()
-		code := exitCode(cmd, nil)
+		proc.Terminate(killGrace)
+		code := proc.Wait()
 		jobs.FinishJob(job, &code, true)
 		return nil, nil
 	}
-}
-
-func configureTTY(fd int, raw bool) error {
-	t, err := unix.IoctlGetTermios(fd, unix.TCGETS)
-	if err != nil {
-		return err
-	}
-	if raw { // cfmakeraw, as tty.setraw does
-		t.Iflag &^= unix.IGNBRK | unix.BRKINT | unix.PARMRK | unix.ISTRIP | unix.INLCR | unix.IGNCR | unix.ICRNL | unix.IXON
-		t.Oflag &^= unix.OPOST
-		t.Lflag &^= unix.ECHO | unix.ECHONL | unix.ICANON | unix.ISIG | unix.IEXTEN
-		t.Cflag &^= unix.CSIZE | unix.PARENB
-		t.Cflag |= unix.CS8
-		t.Cc[unix.VMIN] = 1
-		t.Cc[unix.VTIME] = 0
-	} else {
-		t.Lflag &^= unix.ECHO
-	}
-	return unix.IoctlSetTermios(fd, unix.TCSETS, t)
-}
-
-func killGroup(cmd *exec.Cmd) {
-	if cmd.Process == nil {
-		return
-	}
-	pid := cmd.Process.Pid
-	syscall.Kill(-pid, syscall.SIGTERM)
-	done := make(chan struct{})
-	go func() {
-		deadline := time.Now().Add(killGrace)
-		for time.Now().Before(deadline) {
-			if syscall.Kill(pid, 0) != nil {
-				close(done)
-				return
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
-		syscall.Kill(-pid, syscall.SIGKILL)
-		close(done)
-	}()
-	<-done
-}
-
-func exitCode(cmd *exec.Cmd, err error) int {
-	if cmd.ProcessState != nil {
-		if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-			return -int(ws.Signal())
-		}
-		return cmd.ProcessState.ExitCode()
-	}
-	if err != nil {
-		return -1
-	}
-	return 0
 }
 
 // DefaultExecShell is the shell an exec opens when the client names none: bash, else
@@ -213,8 +140,8 @@ var execEnv = []string{"-e", "TERM=xterm-256color", "-e", "PROMPT_COMMAND=histor
 
 // RunExecSession bridges an accepted, authenticated socket to `docker exec -it` in
 // container. command overrides the default shell.
-func RunExecSession(c *Conn, container, cwd, jobKey, command string) {
-	if docker.ContainerStatus(container) != "running" {
+func RunExecSession(c *Conn, h host.Host, container, cwd, jobKey, command string) {
+	if docker.ContainerStatus(h, container) != "running" {
 		c.Reject(4409, "container '"+container+"' is not running")
 		return
 	}
@@ -223,7 +150,7 @@ func RunExecSession(c *Conn, container, cwd, jobKey, command string) {
 		return
 	}
 	defer Release(jobKey)
-	if st, err := os.Stat(cwd); err != nil || !st.IsDir() {
+	if !h.Exists(cwd) {
 		cwd = "/"
 	}
 	argv := append([]string{"docker", "exec", "-it"}, execEnv...)
@@ -238,7 +165,7 @@ func RunExecSession(c *Conn, container, cwd, jobKey, command string) {
 	}
 	argv = append(argv, words...)
 	c.Send("ready")
-	code, err := RunSession(c, argv, cwd, os.Environ(), jobKey, "exec", true)
+	code, err := RunSession(c, h, argv, cwd, os.Environ(), jobKey, "exec", true)
 	if err != nil {
 		c.Reject(1011, err.Error())
 		return

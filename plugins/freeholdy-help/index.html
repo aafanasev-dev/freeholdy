@@ -343,6 +343,7 @@
     <a href="#custom-domains" class="sub">Custom domains</a>
     <a href="#tcp-endpoints" class="sub">Raw TCP endpoints</a>
     <a href="#nginx-extra" class="sub">Custom nginx directives</a>
+    <a href="#deploy-nodes" class="sub">On another machine (nodes)</a>
     <a href="#plugin-catalog">Plugin catalog</a>
     <a href="#plugin-authoring" class="sub">Writing your own plugin</a>
     <a href="#versions-rollback">Versions &amp; rollback</a>
@@ -907,6 +908,32 @@ location = /.well-known/carddav { return 301 /remote.php/dav; }</code></pre>
           The port 80 block never gets it, because that block only redirects to HTTPS and answers
           certificate challenges. The nextcloud plugin uses this file for large uploads, HSTS and
           its DAV redirects.
+        </p>
+
+        <h2 id="deploy-nodes">On another machine (nodes)</h2>
+        <p>
+          A <strong>node</strong> is another machine that runs projects for this server, such as a VM
+          or an Ubuntu box at home behind NAT. It runs the small <code>freeholdy-node</code> agent
+          and joins this server over WireGuard. Your domain, nginx and certificates stay here, and
+          each subdomain is proxied through the tunnel to the container on the node.
+        </p>
+        <ol>
+          <li>Open UDP <code>51820</code> on this server's firewall.</li>
+          <li>In the web UI go to <strong>Nodes → ＋ Add node</strong>. Run the command it shows, as
+            root, on the new machine. It installs docker and WireGuard, registers the node and starts
+            the agent.</li>
+          <li>When you deploy or install a plugin, pick the node under <strong>Run on</strong>.</li>
+        </ol>
+        <pre><code>fhcli nodes
+fhcli deploy myapp ./myapp --node box1
+fhcli plugin-add postgresql pg --node box1</code></pre>
+        <p>
+          A project stays on the machine of its first deploy. Redeploys, rollbacks, env, logs,
+          the shell, volumes and backups all work the same, and backup archives are kept on this
+          server. The Nodes tab shows each node's CPU, free RAM and disk, and whether its tunnel is
+          up. If a node's IP changes it reconnects by itself. Ports a plugin publishes directly,
+          such as mail or a VPN, open on the node's own address, so a node behind NAT needs them
+          forwarded on its router.
         </p>
       </section>
 

@@ -24,6 +24,17 @@ type Endpoint struct {
 	Websocket bool   `json:"websocket"`
 	Proxy     string `json:"proxy,omitempty"`   // http (default) | tcp
 	Service   string `json:"service,omitempty"` // compose service; "" for dockerfile
+	// Upstream is the address the container listens on: "" (= 127.0.0.1) on the main
+	// machine, a node's WireGuard address for a project deployed to a node.
+	Upstream string `json:"-"`
+}
+
+// upstream is the proxied address.
+func (e Endpoint) upstream() string {
+	if e.Upstream == "" {
+		return "127.0.0.1"
+	}
+	return e.Upstream
 }
 
 func (e Endpoint) isTCP() bool { return e.Proxy == "tcp" }
@@ -109,7 +120,7 @@ func SSLConfig(project string, endpoints []Endpoint) string {
 				b.WriteString("    # ── per-project extras (nginx-extra.conf in the project dir) ──\n")
 				b.WriteString(indentAll(extra) + "\n\n")
 			}
-			fmt.Fprintf(&b, "    location / {\n        proxy_pass         http://127.0.0.1:%d;\n", e.LocalPort)
+			fmt.Fprintf(&b, "    location / {\n        proxy_pass         http://%s:%d;\n", e.upstream(), e.LocalPort)
 			b.WriteString("        proxy_set_header   Host              $host;\n" +
 				"        proxy_set_header   X-Real-IP         $remote_addr;\n" +
 				"        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;\n" +
@@ -227,7 +238,7 @@ func StreamConfig(project string, tcp []Endpoint, certOK map[string]bool) (strin
 			if st.ALPN != nil {
 				fmt.Fprintf(&body, "    ssl_alpn               %s;\n", *st.ALPN)
 			}
-			fmt.Fprintf(&body, "    proxy_pass             127.0.0.1:%d;\n", e.LocalPort)
+			fmt.Fprintf(&body, "    proxy_pass             %s:%d;\n", e.upstream(), e.LocalPort)
 			body.WriteString("    proxy_timeout          24h;\n    proxy_socket_keepalive on;\n}\n\n")
 			mapLines = append(mapLines, fmt.Sprintf("%s unix:%s;", e.Subdomain, sock))
 		}
@@ -235,7 +246,7 @@ func StreamConfig(project string, tcp []Endpoint, certOK map[string]bool) (strin
 			anything = true
 			fmt.Fprintf(&body, "# %s:%d — plain TCP passthrough; the service does its own TLS.\n", e.Subdomain, *st.PublicPort)
 			fmt.Fprintf(&body, "server {\n    listen                 %d;\n", *st.PublicPort)
-			fmt.Fprintf(&body, "    proxy_pass             127.0.0.1:%d;\n", e.LocalPort)
+			fmt.Fprintf(&body, "    proxy_pass             %s:%d;\n", e.upstream(), e.LocalPort)
 			body.WriteString("    proxy_timeout          24h;\n    proxy_socket_keepalive on;\n}\n\n")
 		}
 	}

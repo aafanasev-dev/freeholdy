@@ -15,7 +15,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -25,6 +24,7 @@ import (
 
 	"github.com/aafanasev-dev/freeholdy/internal/config"
 	"github.com/aafanasev-dev/freeholdy/internal/db"
+	"github.com/aafanasev-dev/freeholdy/internal/host"
 	"github.com/aafanasev-dev/freeholdy/internal/jobs"
 	"github.com/aafanasev-dev/freeholdy/internal/models"
 	"github.com/aafanasev-dev/freeholdy/internal/runner"
@@ -156,7 +156,7 @@ func ListBackups(p *models.Project) ([]*models.Backup, error) {
 
 // ── archive assembly ────────────────────────────────────────────────────────────
 
-func gzipStreamTo(argv []string, dest string, log func(string)) bool {
+func gzipStreamTo(h host.Host, argv []string, dest string, log func(string)) bool {
 	out, err := os.Create(dest)
 	if err != nil {
 		logf(log, "  ! %v", err)
@@ -164,17 +164,16 @@ func gzipStreamTo(argv []string, dest string, log func(string)) bool {
 	}
 	defer out.Close()
 	gz := gzip.NewWriter(out)
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Stdout = gz
 	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	proc, err := h.Start(host.StartCmd{Argv: argv, Stdout: gz, Stderr: &stderr})
+	if err != nil {
 		gz.Close()
-		if _, ok := err.(*exec.ExitError); ok {
-			logf(log, "  ! %s failed: %s", strings.Join(argv[:min(3, len(argv))], " "), strings.TrimSpace(stderr.String()))
-		} else {
-			logf(log, "  ! %v", err)
-		}
+		logf(log, "  ! %v", err)
+		return false
+	}
+	if code := proc.Wait(); code != 0 {
+		gz.Close()
+		logf(log, "  ! %s failed: %s", strings.Join(argv[:min(3, len(argv))], " "), strings.TrimSpace(stderr.String()))
 		return false
 	}
 	return gz.Close() == nil
@@ -297,14 +296,14 @@ func buildProjectArchive(workDir string, p *models.Project, v *models.ProjectVer
 	if len(refs) > 0 {
 		os.MkdirAll(filepath.Join(workDir, "images"), 0o755)
 		for _, ref := range refs {
-			if !docker.ImageExists(ref.tag) {
+			if !docker.ImageExists(HostFor(p), ref.tag) {
 				logf(log, "  ~ image %s is gone — skipped", ref.tag)
 				continue
 			}
 			member := "images/" + slug(ref.tag) + ".tar.gz"
 			logf(log, "── saving image %s ──", ref.tag)
 			dest := filepath.Join(workDir, member)
-			if !gzipStreamTo([]string{"docker", "save", ref.tag}, dest, log) {
+			if !gzipStreamTo(HostFor(p), []string{"docker", "save", ref.tag}, dest, log) {
 				return nil, fmt.Errorf("docker save failed for %s", ref.tag)
 			}
 			st, _ := os.Stat(dest)
@@ -333,7 +332,7 @@ func buildProjectArchive(workDir string, p *models.Project, v *models.ProjectVer
 			member := "volumes/" + slug(vol.Name) + ".tar.gz"
 			raw := filepath.Join(workDir, "."+slug(vol.Name)+".tar")
 			logf(log, "── archiving volume %s ──", vol.Name)
-			ok, msg := TarVolume(vol.Name, raw)
+			ok, msg := TarVolume(HostFor(p), vol.Name, raw)
 			if !ok {
 				logf(log, "  ! %s", msg)
 				os.Remove(raw)
@@ -932,7 +931,7 @@ func importJob(projectID int64, name, mode string, version int, tarPath, jobKey,
 	var loaded []string
 	fail := func(err error) {
 		for _, t := range loaded {
-			docker.RemoveImage(t)
+			docker.RemoveImage(HostOf(name), t)
 		}
 		if mode == "compose" {
 			os.RemoveAll(ComposeSnapshotDir(name, version))
@@ -988,7 +987,7 @@ func importJob(projectID int64, name, mode string, version int, tarPath, jobKey,
 			return
 		}
 		logf(log, "── loading image %s ──", mstr(entry, "tag"))
-		r := runner.RunCmd(runner.Cmd{Argv: []string{"docker", "load", "-i", staged}, Timeout: timeout})
+		r := runFile(HostOf(name), staged, timeout, "docker", "load")
 		os.Remove(staged)
 		if !r.OK() {
 			msg := strings.TrimSpace(r.Stderr)
@@ -1003,7 +1002,7 @@ func importJob(projectID int64, name, mode string, version int, tarPath, jobKey,
 		if mode == "compose" {
 			newTag = ComposeVersionTag(name, mstr(entry, "service"), version)
 		}
-		tr := runner.RunCmd(runner.Cmd{Argv: []string{"docker", "tag", mstr(entry, "tag"), newTag}, Timeout: 60 * time.Second})
+		tr := HostOf(name).Run(runner.Cmd{Argv: []string{"docker", "tag", mstr(entry, "tag"), newTag}, Timeout: 60 * time.Second})
 		if !tr.OK() {
 			fail(fmt.Errorf("docker tag failed: %s", strings.TrimSpace(tr.Stderr)))
 			return
@@ -1277,11 +1276,11 @@ func runRestorePhases(projectID int64, name, mode, container, tarPath, projectDi
 		matched = matchVolumes(p, entries, log)
 	}
 	if mode == "compose" {
-		runPhase(jobKey, logPath, composeFilesCmd(name, projectDir, false, "", "stop"), "")
+		runPhase(SyncedHost(name), jobKey, logPath, composeFilesCmd(name, projectDir, false, "", "stop"), "")
 	} else if container != "" {
-		runPhase(jobKey, logPath, []string{"docker", "stop", "--timeout", "10", container}, "")
+		runPhase(SyncedHost(name), jobKey, logPath, []string{"docker", "stop", "--timeout", "10", container}, "")
 	}
-	existing := ExistingVolumes()
+	existing := ExistingVolumes(HostOf(name))
 	var restored []string
 	for _, m := range matched {
 		if !existing[m.target] {
@@ -1289,7 +1288,7 @@ func runRestorePhases(projectID int64, name, mode, container, tarPath, projectDi
 			continue
 		}
 		logf(log, "── restoring volume %s ──", m.target)
-		if code := runPhase(jobKey, logPath, VolumeRestoreCmd(m.target), m.entry.path); code != 0 {
+		if code := runPhase(SyncedHost(name), jobKey, logPath, VolumeRestoreCmd(m.target), m.entry.path); code != 0 {
 			return fmt.Errorf("restore of volume '%s' failed (exit %d)", m.target, code)
 		}
 		restored = append(restored, m.target)
@@ -1304,9 +1303,9 @@ func runRestorePhases(projectID int64, name, mode, container, tarPath, projectDi
 	}
 	if mode == "compose" {
 		pins := fileExists(filepath.Join(projectDir, compose.PinFile))
-		runPhase(jobKey, logPath, composeFilesCmd(name, projectDir, pins, "", "up", "-d", "--no-build"), "")
+		runPhase(SyncedHost(name), jobKey, logPath, composeFilesCmd(name, projectDir, pins, "", "up", "-d", "--no-build"), "")
 	} else if container != "" {
-		runPhase(jobKey, logPath, []string{"docker", "start", container}, "")
+		runPhase(SyncedHost(name), jobKey, logPath, []string{"docker", "start", container}, "")
 	}
 	logf(log, "── data restore complete (%d volume(s), %d env file(s)) ──", len(restored), len(envs))
 	return nil

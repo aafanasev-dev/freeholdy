@@ -59,6 +59,24 @@ CREATE TABLE compose_services (
 	UNIQUE (local_port)
 );
 
+CREATE TABLE nodes (
+	id INTEGER NOT NULL, 
+	name VARCHAR NOT NULL, 
+	wg_pubkey VARCHAR NOT NULL, 
+	wg_ip VARCHAR NOT NULL, 
+	agent_port INTEGER NOT NULL, 
+	agent_addr VARCHAR, 
+	secret VARCHAR NOT NULL, 
+	hardware TEXT NOT NULL, 
+	endpoint VARCHAR, 
+	public_ip VARCHAR, 
+	registered_at DATETIME, 
+	last_seen_at DATETIME, 
+	PRIMARY KEY (id), 
+	UNIQUE (name), 
+	UNIQUE (wg_ip)
+);
+
 CREATE TABLE project_env_files (
 	id INTEGER NOT NULL, 
 	project_id INTEGER NOT NULL, 
@@ -105,6 +123,7 @@ CREATE TABLE projects (
 	backup_limit INTEGER NOT NULL, 
 	version_counter INTEGER NOT NULL, 
 	display_order INTEGER NOT NULL, 
+	node_id INTEGER, 
 	PRIMARY KEY (id), 
 	UNIQUE (local_port)
 );

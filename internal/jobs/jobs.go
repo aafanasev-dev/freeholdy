@@ -12,10 +12,10 @@ package jobs
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"sync"
-	"syscall"
 	"time"
+
+	"github.com/aafanasev-dev/freeholdy/internal/host"
 )
 
 // Status values.
@@ -35,7 +35,7 @@ type Job struct {
 	mu       sync.Mutex
 	status   string
 	exitCode *int
-	proc     *os.Process // nil while a multi-phase job is between processes
+	proc     host.Proc // nil while a multi-phase job is between processes
 	done     chan struct{}
 }
 
@@ -112,18 +112,16 @@ func NewLogFile(operation string) (*os.File, error) {
 	return os.CreateTemp("", "freeholdy_"+operation+"_*.log")
 }
 
-// Spawn runs argv in the background under key with stdout+stderr going to a fresh log
-// file. The process gets its own process group so Abort stops everything it started.
-func Spawn(key, operation string, argv []string) (*Job, error) {
+// Spawn runs argv in the background on h under key with stdout+stderr going to a fresh
+// log file. The process gets its own process group so Abort stops everything it started.
+func Spawn(h host.Host, key, operation string, argv []string) (*Job, error) {
 	logf, err := NewLogFile(operation)
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Stdout, cmd.Stderr = logf, logf
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	job := &Job{Operation: operation, Command: argv, LogPath: logf.Name(), status: Running, done: make(chan struct{})}
-	if err := cmd.Start(); err != nil {
+	proc, err := h.Start(host.StartCmd{Argv: argv, Stdout: logf, Stderr: logf})
+	if err != nil {
 		fmt.Fprintf(logf, "failed to start %s: %v\n", argv[0], err)
 		logf.Close()
 		code := -1
@@ -131,35 +129,20 @@ func Spawn(key, operation string, argv []string) (*Job, error) {
 		job.finish(&code, false)
 		return job, nil
 	}
-	job.proc = cmd.Process
+	job.proc = proc
 	register(key, job)
 	go func() {
-		err := cmd.Wait()
+		code := proc.Wait()
 		logf.Sync()
 		logf.Close()
-		code := ExitCodeOf(cmd, err)
 		job.finish(&code, false)
 	}()
 	return job, nil
 }
 
-// ExitCodeOf is a finished command's exit status in Popen's convention (-SIGNUM when killed).
-func ExitCodeOf(cmd *exec.Cmd, err error) int {
-	if cmd.ProcessState != nil {
-		if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-			return -int(ws.Signal()) // Popen's convention: -SIGNUM
-		}
-		return cmd.ProcessState.ExitCode()
-	}
-	if err != nil {
-		return -1
-	}
-	return 0
-}
-
 // RegisterExternal registers a job whose process the caller runs and finishes with
 // Finish. proc may be nil for a multi-phase job that has not started its first process.
-func RegisterExternal(key, operation string, argv []string, proc *os.Process, logPath string) *Job {
+func RegisterExternal(key, operation string, argv []string, proc host.Proc, logPath string) *Job {
 	job := &Job{Operation: operation, Command: argv, LogPath: logPath, status: Running, proc: proc, done: make(chan struct{})}
 	register(key, job)
 	return job
@@ -167,7 +150,7 @@ func RegisterExternal(key, operation string, argv []string, proc *os.Process, lo
 
 // SetProcess points an external job at its currently running process, so Abort stops
 // the right one as a multi-phase job advances (nil between phases).
-func SetProcess(key string, proc *os.Process) {
+func SetProcess(key string, proc host.Proc) {
 	mu.Lock()
 	job := jobs[key]
 	mu.Unlock()
@@ -230,24 +213,7 @@ func Abort(key string) (bool, string) {
 	job.status = Aborted
 	job.mu.Unlock()
 	if proc != nil {
-		TerminateGroup(proc, 5*time.Second)
+		proc.Terminate(5 * time.Second)
 	}
 	return true, fmt.Sprintf("Job '%s' aborted", job.Operation)
-}
-
-// TerminateGroup sends SIGTERM to proc's process group (falling back to the process),
-// then SIGKILL after grace if it is still alive. It does not wait for the process.
-func TerminateGroup(proc *os.Process, grace time.Duration) {
-	pid := proc.Pid
-	if err := syscall.Kill(-pid, syscall.SIGTERM); err != nil {
-		proc.Signal(syscall.SIGTERM)
-	}
-	go func() {
-		time.Sleep(grace)
-		if syscall.Kill(pid, 0) == nil {
-			if err := syscall.Kill(-pid, syscall.SIGKILL); err != nil {
-				proc.Kill()
-			}
-		}
-	}()
 }

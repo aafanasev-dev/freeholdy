@@ -75,6 +75,7 @@ func Migrate(conn *sql.DB, log io.Writer) (bool, error) {
 	hasBackupConfigs := t("backup_configs")
 	hasDisplayOrder := c("projects", "display_order")
 	hasSource := c("projects", "source")
+	hasNodeID := c("projects", "node_id")
 	// When compose_services is rebuilt below the rebuilt table lacks proxy too, so its ADD
 	// COLUMN runs after that rebuild.
 	hasSvcProxy := hasComposeServices && c("compose_services", "proxy")
@@ -94,7 +95,7 @@ func Migrate(conn *sql.DB, log io.Writer) (bool, error) {
 
 	if bluegreenDone && composeDone && !versionsNotNull && hasEnvFiles && rolesDone &&
 		hasGitURL && hasGitBranch && hasBackups && hasBackupConfigs && hasDisplayOrder &&
-		proxyDone && hasSource {
+		proxyDone && hasSource && hasNodeID {
 		say("Database is already up to date — nothing to migrate.")
 		return false, nil
 	}
@@ -224,6 +225,10 @@ func Migrate(conn *sql.DB, log io.Writer) (bool, error) {
 	if !hasGitBranch {
 		say("  + projects.git_branch")
 		add(`ALTER TABLE projects ADD COLUMN git_branch VARCHAR`)
+	}
+	if !hasNodeID {
+		say("  + projects.node_id")
+		add(`ALTER TABLE projects ADD COLUMN node_id INTEGER`)
 	}
 	if !hasDisplayOrder {
 		say("  + projects.display_order")

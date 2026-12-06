@@ -1,4 +1,5 @@
-# Build and test the freeholdy server on every push to main, and publish the binaries.
+# Build and test freeholdy (server + FreeholdyNode agent) on every push to main, and
+# publish the binaries.
 #
 # Uses build.sh exactly as servers do: the Go toolchain lives only in the build container,
 # the runner needs nothing but docker (preinstalled on ubuntu-latest).
@@ -6,6 +7,7 @@
 # Every main commit is uploaded to the rolling pre-release "builds" as
 #   freeholdy-<full sha>-linux-amd64   freeholdy-<full sha>-linux-amd64.sha256
 #   freeholdy-<full sha>-linux-arm64   freeholdy-<full sha>-linux-arm64.sha256
+#   freeholdy-node-<full sha>-linux-{amd64,arm64} (+ .sha256)   the node agent
 # which scripts/fetch_binary.sh (install.sh, update.sh) downloads instead of compiling on
 # the server. Release assets download without a token; workflow artifacts would not.
 name: build
@@ -31,19 +33,22 @@ jobs:
       - name: Test (gofmt, go vet, go test — in the build container)
         run: bash build.sh test
 
-      - name: Build linux/amd64 + linux/arm64
+      - name: Build linux/amd64 + linux/arm64 (server and node agent)
         run: |
           source scripts/binary_lib.sh
           name="$(version_name .)"
           mkdir -p dist
-          for arch in amd64 arm64; do
-            asset="freeholdy-${GITHUB_SHA}-linux-${arch}"
-            bash build.sh build --arch "$arch" --version-name "$name" --out "dist/$asset"
-            (cd dist && sha256sum "$asset" > "$asset.sha256")
+          for target in freeholdy freeholdy-node; do
+            for arch in amd64 arm64; do
+              asset="${target}-${GITHUB_SHA}-linux-${arch}"
+              bash build.sh build --target "$target" --arch "$arch" --version-name "$name" --out "dist/$asset"
+              (cd dist && sha256sum "$asset" > "$asset.sha256")
+            done
           done
           ls -l dist
           file dist/*-amd64 dist/*-arm64
           "dist/freeholdy-${GITHUB_SHA}-linux-amd64" version
+          "dist/freeholdy-node-${GITHUB_SHA}-linux-amd64" version
 
       - uses: actions/upload-artifact@v4
         with:
@@ -77,9 +82,9 @@ jobs:
 
       - name: Prune old builds
         run: |
-          # Assets of one commit share the "freeholdy-<sha>-" prefix; keep the newest N shas.
+          # Every asset name carries its commit's 40-hex sha; keep the newest N shas.
           gh api --paginate "repos/${GH_REPO}/releases/tags/builds" --jq '.assets[] | [.id, .name, .created_at] | @tsv' > assets.tsv
-          sort -t$'\t' -k3,3r assets.tsv | awk -F'\t' '{ split($2, p, "-"); print p[2] }' | awk '!seen[$0]++' \
+          sort -t$'\t' -k3,3r assets.tsv | cut -f2 | grep -oE '[0-9a-f]{40}' | awk '!seen[$0]++' \
             | tail -n +$((KEEP_BUILDS + 1)) > old_shas.txt
           [ -s old_shas.txt ] || { echo "nothing to prune"; exit 0; }
           grep -F -f old_shas.txt assets.tsv | cut -f1 | while read -r id; do

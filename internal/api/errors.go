@@ -8,6 +8,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/aafanasev-dev/freeholdy/internal/apierr"
+	"github.com/aafanasev-dev/freeholdy/internal/host"
 )
 
 // HTTPError is FastAPI's HTTPException body: {"detail": "message"} (see internal/apierr,
@@ -36,7 +37,14 @@ func (e *ValidationError) Error() string {
 func (e *ValidationError) GetStatus() int { return http.StatusUnprocessableEntity }
 
 // Err builds an HTTPError; handlers return it like FastAPI code raised HTTPException.
-func Err(status int, detail string) error { return apierr.New(status, detail) }
+// A server error that is really "the project's node did not answer" is a 503: the request
+// was fine, the machine that has to carry it out is offline.
+func Err(status int, detail string) error {
+	if status == http.StatusInternalServerError && strings.Contains(detail, host.ErrUnreachable.Error()+":") {
+		status = http.StatusServiceUnavailable
+	}
+	return apierr.New(status, detail)
+}
 
 // Field422 is a single-field 422 in FastAPI's shape (what a pydantic validator raising
 // ValueError produced): loc ["body", field].

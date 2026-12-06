@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"github.com/aafanasev-dev/freeholdy/internal/host"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +17,7 @@ func wait(t *testing.T, j *Job) {
 }
 
 func TestSpawnRecordsOutputAndStatus(t *testing.T) {
-	j, err := Spawn("t:ok", "build", []string{"bash", "-c", "echo out; echo err >&2"})
+	j, err := Spawn(host.LocalHost(), "t:ok", "build", []string{"bash", "-c", "echo out; echo err >&2"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +29,7 @@ func TestSpawnRecordsOutputAndStatus(t *testing.T) {
 		t.Fatalf("logs = %q", logs)
 	}
 
-	j2, _ := Spawn("t:ok", "build", []string{"bash", "-c", "exit 3"})
+	j2, _ := Spawn(host.LocalHost(), "t:ok", "build", []string{"bash", "-c", "exit 3"})
 	wait(t, j2)
 	if j2.Status() != Error || *j2.ExitCode() != 3 {
 		t.Fatalf("status %s code %v", j2.Status(), j2.ExitCode())
@@ -37,7 +38,7 @@ func TestSpawnRecordsOutputAndStatus(t *testing.T) {
 
 func TestAbortKillsTheProcessGroup(t *testing.T) {
 	// The child sleep is in the same group; aborting must not leave it waiting 30s.
-	j, _ := Spawn("t:abort", "build", []string{"bash", "-c", "sleep 30 & wait"})
+	j, _ := Spawn(host.LocalHost(), "t:abort", "build", []string{"bash", "-c", "sleep 30 & wait"})
 	time.Sleep(200 * time.Millisecond)
 	ok, msg := Abort("t:abort")
 	if !ok || msg != "Job 'build' aborted" {

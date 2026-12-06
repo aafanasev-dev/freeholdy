@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aafanasev-dev/freeholdy/internal/host"
 	"github.com/aafanasev-dev/freeholdy/internal/jobs"
 	"github.com/aafanasev-dev/freeholdy/internal/runner"
 	"github.com/aafanasev-dev/freeholdy/internal/shell"
@@ -22,14 +23,17 @@ const LogsTimeout = 30 * time.Second
 
 var q = shell.Quote
 
+// run runs argv on h synchronously.
+func run(h host.Host, argv ...string) runner.Result { return h.Run(runner.Cmd{Argv: argv}) }
+
 func isMissing(stderr string) bool {
 	s := strings.ToLower(stderr)
 	return strings.Contains(s, "no such container") || strings.Contains(s, "no such object")
 }
 
 // ContainerStatus is running | exited | … | not_found | error.
-func ContainerStatus(name string) string {
-	r := runner.Run("docker", "inspect", "--format", "{{.State.Status}}", name)
+func ContainerStatus(h host.Host, name string) string {
+	r := run(h, "docker", "inspect", "--format", "{{.State.Status}}", name)
 	if r.Code != 0 || r.Err != nil {
 		if isMissing(r.Stderr) {
 			return "not_found"
@@ -44,8 +48,8 @@ func ContainerStatus(name string) string {
 
 // ContainerLogs is `docker logs --tail N`: (ok, output). A missing container reports
 // (false, "not_found"), which routers turn into a 404.
-func ContainerLogs(name string, tail int) (bool, string) {
-	r := runner.RunTimeout(LogsTimeout, "docker", "logs", "--tail", strconv.Itoa(tail), name)
+func ContainerLogs(h host.Host, name string, tail int) (bool, string) {
+	r := h.Run(runner.Cmd{Timeout: LogsTimeout, Argv: []string{"docker", "logs", "--tail", strconv.Itoa(tail), name}})
 	if r.TimedOut() {
 		return false, fmt.Sprintf("docker logs timed out after %ds", int(LogsTimeout.Seconds()))
 	}
@@ -59,8 +63,8 @@ func ContainerLogs(name string, tail int) (bool, string) {
 }
 
 // ImageExists reports whether a local image exists.
-func ImageExists(image string) bool {
-	return runner.Run("docker", "image", "inspect", image).OK()
+func ImageExists(h host.Host, image string) bool {
+	return run(h, "docker", "image", "inspect", image).OK()
 }
 
 // ValidateDockerfile tries `docker build --check`, falling back to a basic parse on a
@@ -164,11 +168,11 @@ func fileExists(p string) bool {
 // picks up the current env file). The old container is renamed aside so the new one can
 // take its volumes; it is removed once the new one runs, or put back if `docker run`
 // fails. localPort/containerPort nil = headless (nothing published).
-func StartContainer(container, image string, localPort, containerPort *int, jobKey, envFile string) (*jobs.Job, error) {
+func StartContainer(h host.Host, container, image string, localPort, containerPort *int, jobKey, envFile string) (*jobs.Job, error) {
 	old := container + "__old"
 	ports := ""
 	if localPort != nil && containerPort != nil {
-		ports = fmt.Sprintf("-p 127.0.0.1:%d:%d ", *localPort, *containerPort)
+		ports = fmt.Sprintf("-p %s:%d:%d ", h.BindIP(), *localPort, *containerPort)
 	}
 	lines := []string{
 		fmt.Sprintf("docker rm -f %s >/dev/null 2>&1 || true", q(old)),
@@ -192,12 +196,12 @@ func StartContainer(container, image string, localPort, containerPort *int, jobK
 		"  exit $rc",
 		"fi",
 	)
-	return jobs.Spawn(jobKey, "start", []string{"bash", "-c", strings.Join(lines, "\n")})
+	return jobs.Spawn(h, jobKey, "start", []string{"bash", "-c", strings.Join(lines, "\n")})
 }
 
 // StopContainer stops a container in the background.
-func StopContainer(container, jobKey string) (*jobs.Job, error) {
-	return jobs.Spawn(jobKey, "stop", []string{"docker", "stop", "--time", "10", container})
+func StopContainer(h host.Host, container, jobKey string) (*jobs.Job, error) {
+	return jobs.Spawn(h, jobKey, "stop", []string{"docker", "stop", "--time", "10", container})
 }
 
 // ComposeEnvFlags are the --env-file flags for a `docker compose` call, or nil when the
@@ -227,14 +231,14 @@ func ComposeCmd(project, projectDir, envFile string, args ...string) []string {
 }
 
 // ComposeDown runs `docker compose down` in the background.
-func ComposeDown(project, projectDir, jobKey, envFile string) (*jobs.Job, error) {
-	return jobs.Spawn(jobKey, "compose_down", ComposeCmd(project, projectDir, envFile, "down"))
+func ComposeDown(h host.Host, project, projectDir, jobKey, envFile string) (*jobs.Job, error) {
+	return jobs.Spawn(h, jobKey, "compose_down", ComposeCmd(project, projectDir, envFile, "down"))
 }
 
 // ComposeLogs is the last N lines of every service, interleaved and prefixed.
-func ComposeLogs(project, projectDir string, tail int, envFile string) (bool, string) {
+func ComposeLogs(h host.Host, project, projectDir string, tail int, envFile string) (bool, string) {
 	argv := ComposeCmd(project, projectDir, envFile, "logs", "--tail", strconv.Itoa(tail), "--no-color")
-	r := runner.RunCmd(runner.Cmd{Argv: argv, Timeout: LogsTimeout})
+	r := h.Run(runner.Cmd{Argv: argv, Timeout: LogsTimeout})
 	if r.TimedOut() {
 		return false, fmt.Sprintf("docker compose logs timed out after %ds", int(LogsTimeout.Seconds()))
 	}
@@ -245,8 +249,8 @@ func ComposeLogs(project, projectDir string, tail int, envFile string) (bool, st
 }
 
 // StopContainerSync stops a container and waits (blue/green demotion).
-func StopContainerSync(container string) (bool, string) {
-	r := runner.Run("docker", "stop", "--time", "10", container)
+func StopContainerSync(h host.Host, container string) (bool, string) {
+	r := run(h, "docker", "stop", "--time", "10", container)
 	if r.OK() {
 		return true, fmt.Sprintf("Container '%s' stopped", container)
 	}
@@ -258,8 +262,8 @@ func StopContainerSync(container string) (bool, string) {
 }
 
 // RemoveContainer is `docker rm -f`.
-func RemoveContainer(container string) (bool, string) {
-	r := runner.Run("docker", "rm", "-f", container)
+func RemoveContainer(h host.Host, container string) (bool, string) {
+	r := run(h, "docker", "rm", "-f", container)
 	if r.OK() {
 		return true, fmt.Sprintf("Container '%s' stopped and removed", container)
 	}
@@ -271,8 +275,8 @@ func RemoveContainer(container string) (bool, string) {
 }
 
 // RemoveImage is `docker rmi -f`.
-func RemoveImage(image string) (bool, string) {
-	r := runner.Run("docker", "rmi", "-f", image)
+func RemoveImage(h host.Host, image string) (bool, string) {
+	r := run(h, "docker", "rmi", "-f", image)
 	if r.OK() {
 		return true, fmt.Sprintf("Image '%s' removed", image)
 	}

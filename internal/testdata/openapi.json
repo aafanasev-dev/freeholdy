@@ -335,7 +335,7 @@
     "type": "object"
    },
    "BackupTargetInfo": {
-    "description": "A destination declared in the server's `.env`. Secrets are never included \u2014 the API\nreports only whether a password or key is present.",
+    "description": "A destination declared in the server's `.env`. Secrets are never included — the API\nreports only whether a password or key is present.",
     "properties": {
      "has_password": {
       "default": false,
@@ -647,7 +647,7 @@
     "type": "object"
    },
    "CreateTokenRequest": {
-    "description": "POST /tokens \u2014 mint a token. The plaintext is returned once and never again.",
+    "description": "POST /tokens — mint a token. The plaintext is returned once and never again.",
     "properties": {
      "name": {
       "title": "Name",
@@ -1019,7 +1019,7 @@
     "type": "object"
    },
    "ImageInspectResponse": {
-    "description": "What a staged image archive declares \u2014 the facts a Dockerfile scan gives a\ndockerfile project, for the client to confirm (port choice, WebSocket).",
+    "description": "What a staged image archive declares — the facts a Dockerfile scan gives a\ndockerfile project, for the client to confirm (port choice, WebSocket).",
     "properties": {
      "architecture": {
       "anyOf": [
@@ -1077,7 +1077,7 @@
     "type": "object"
    },
    "LogsResponse": {
-    "description": "A snapshot of what a container printed \u2014 the last N lines, not a live follow.",
+    "description": "A snapshot of what a container printed — the last N lines, not a live follow.",
     "properties": {
      "container": {
       "anyOf": [
@@ -1373,7 +1373,7 @@
     "type": "object"
    },
    "ReorderProjectsRequest": {
-    "description": "PUT /projects/order \u2014 the full desired order of the projects the caller can see.\n\nA partial list is well defined: the named projects take positions 0..N-1 and every\nother project is pushed below them, keeping its relative order. That is what lets the\nweb UI send only what it renders (it filters `type: \"system\"` projects out).",
+    "description": "PUT /projects/order — the full desired order of the projects the caller can see.\n\nA partial list is well defined: the named projects take positions 0..N-1 and every\nother project is pushed below them, keeping its relative order. That is what lets the\nweb UI send only what it renders (it filters `type: \"system\"` projects out).",
     "properties": {
      "names": {
       "items": {
@@ -1585,7 +1585,7 @@
     "type": "object"
    },
    "SetBackupConfigRequest": {
-    "description": "Every field is optional \u2014 an omitted one keeps its stored value, so a client can\ntoggle one setting without having to read-modify-write the whole config.",
+    "description": "Every field is optional — an omitted one keeps its stored value, so a client can\ntoggle one setting without having to read-modify-write the whole config.",
     "properties": {
      "enabled": {
       "anyOf": [
@@ -1712,7 +1712,7 @@
     "type": "object"
    },
    "SetTokenProjectsRequest": {
-    "description": "PUT /tokens/{id}/projects \u2014 replace a guest token's scope wholesale.\n\nAn empty list is allowed: it leaves the token able to authenticate but not to act,\nwhich is the same state it reaches when its last project is deleted.",
+    "description": "PUT /tokens/{id}/projects — replace a guest token's scope wholesale.\n\nAn empty list is allowed: it leaves the token able to authenticate but not to act,\nwhich is the same state it reaches when its last project is deleted.",
     "properties": {
      "projects": {
       "default": [],
@@ -1750,7 +1750,7 @@
     "type": "object"
    },
    "TokenCreateResponse": {
-    "description": "POST /tokens \u2014 as TokenResponse, plus the one-and-only sight of the plaintext.",
+    "description": "POST /tokens — as TokenResponse, plus the one-and-only sight of the plaintext.",
     "properties": {
      "active": {
       "title": "Active",
@@ -1803,7 +1803,7 @@
     "type": "object"
    },
    "TokenResponse": {
-    "description": "A token row \u2014 never carries the hash, and never the plaintext.",
+    "description": "A token row — never carries the hash, and never the plaintext.",
     "properties": {
      "active": {
       "title": "Active",
@@ -2141,7 +2141,7 @@
     "type": "object"
    },
    "VolumeDownloadResponse": {
-    "description": "POST /projects/{name}/volumes/{volume}/download \u2014 the tar is staged server-side and\nfetched in pieces, mirroring the chunked upload in reverse.",
+    "description": "POST /projects/{name}/volumes/{volume}/download — the tar is staged server-side and\nfetched in pieces, mirroring the chunked upload in reverse.",
     "properties": {
      "download_id": {
       "title": "Download Id",
@@ -2175,7 +2175,7 @@
     "type": "object"
    },
    "VolumeInfo": {
-    "description": "One docker volume belonging to a project. Derived from docker on every request \u2014\nnothing about volumes is stored (see app/services/volume_service.py).",
+    "description": "One docker volume belonging to a project. Derived from docker on every request —\nnothing about volumes is stored (see app/services/volume_service.py).",
     "properties": {
      "anonymous": {
       "default": false,
@@ -2309,7 +2309,7 @@
     "type": "object"
    },
    "VolumesResponse": {
-    "description": "GET /projects/{name}/volumes \u2014 measured sizes, unlike the project list's cache.",
+    "description": "GET /projects/{name}/volumes — measured sizes, unlike the project list's cache.",
     "properties": {
      "project": {
       "title": "Project",
@@ -2376,7 +2376,7 @@
     ]
    },
    "post": {
-    "description": "Takes a consistent copy with `sqlite3 .backup` (falling back to a file copy when the\nCLI is absent), gzips it into an archive and ships it when a destination is configured.\nThe server's `.env` is deliberately **not** included \u2014 it holds the target credentials.",
+    "description": "Takes a consistent copy with `sqlite3 .backup` (falling back to a file copy when the\nCLI is absent), gzips it into an archive and ships it when a destination is configured.\nThe server's `.env` is deliberately **not** included — it holds the target credentials.",
     "operationId": "create_database_backup_backups_database_post",
     "requestBody": {
      "content": {
@@ -2618,7 +2618,7 @@
   },
   "/backups/targets": {
    "get": {
-    "description": "Names, types and hosts only \u2014 passwords and key paths never leave the server.",
+    "description": "Names, types and hosts only — passwords and key paths never leave the server.",
     "operationId": "list_backup_targets_backups_targets_get",
     "responses": {
      "200": {
@@ -2692,7 +2692,7 @@
   },
   "/git/add": {
    "post": {
-    "description": "Deploy a project from a git clone URL. Clones the repo into the project dir, scans\nthe root for a Dockerfile / docker-compose.yml (compose wins) and wires nginx/SSL/ports\nexactly like an upload, then launches an async build+run job. The response carries a\n`ws_path` \u2014 connect to `WS /git/deploy/{name}` to stream the build log live.\n\nIdempotent: a new name creates the project; an existing name re-clones + redeploys it\n(a fresh blue/green version), so `deploy NAME <git-url>` behaves like a re-upload.\n\n**Admin only** \u2014 this call names the repository, so it is how a project's origin is set\nor changed. A guest token redeploys from the origin already recorded, via\n`POST /projects/{name}/redeploy`.",
+    "description": "Deploy a project from a git clone URL. Clones the repo into the project dir, scans\nthe root for a Dockerfile / docker-compose.yml (compose wins) and wires nginx/SSL/ports\nexactly like an upload, then launches an async build+run job. The response carries a\n`ws_path` — connect to `WS /git/deploy/{name}` to stream the build log live.\n\nIdempotent: a new name creates the project; an existing name re-clones + redeploys it\n(a fresh blue/green version), so `deploy NAME <git-url>` behaves like a re-upload.\n\n**Admin only** — this call names the repository, so it is how a project's origin is set\nor changed. A guest token redeploys from the origin already recorded, via\n`POST /projects/{name}/redeploy`.",
     "operationId": "add_git_project_git_add_post",
     "requestBody": {
      "content": {
@@ -2780,6 +2780,88 @@
     "summary": "Health",
     "tags": [
      "system"
+    ]
+   }
+  },
+  "/nodes": {
+   "get": {
+    "operationId": "list_nodes_nodes_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     }
+    },
+    "summary": "List Nodes",
+    "tags": [
+     "nodes"
+    ]
+   }
+  },
+  "/nodes/register": {
+   "post": {
+    "operationId": "register_node_nodes_register_post",
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Register Node",
+    "tags": [
+     "nodes"
+    ]
+   }
+  },
+  "/nodes/{node_id}/heartbeat": {
+   "post": {
+    "operationId": "node_heartbeat_nodes__node_id__heartbeat_post",
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Node Heartbeat",
+    "tags": [
+     "nodes"
+    ]
+   }
+  },
+  "/nodes/{node_name}": {
+   "delete": {
+    "operationId": "remove_node_nodes__node_name__delete",
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Remove Node",
+    "tags": [
+     "nodes"
+    ]
+   },
+   "get": {
+    "operationId": "get_node_nodes__node_name__get",
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Node",
+    "tags": [
+     "nodes"
+    ]
+   }
+  },
+  "/nodes/{node_name}/ping": {
+   "post": {
+    "operationId": "ping_node_nodes__node_name__ping_post",
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Ping Node",
+    "tags": [
+     "nodes"
     ]
    }
   },
@@ -2872,7 +2954,7 @@
   },
   "/projects/": {
    "get": {
-    "description": "Every project for an admin token; only the ones in its scope for a guest token \u2014 a\nguest must not learn that the server's other projects exist.",
+    "description": "Every project for an admin token; only the ones in its scope for a guest token — a\nguest must not learn that the server's other projects exist.",
     "operationId": "list_projects_projects__get",
     "responses": {
      "200": {
@@ -2903,7 +2985,7 @@
   },
   "/projects/order": {
    "put": {
-    "description": "Rewrite `display_order` so the named projects appear in the order given.\n\nDeclared before the `/{project_name}` routes so the literal path wins the match. It\nreturns a bare status rather than the project list because `project_response` inspects\ndocker for every project's volumes \u2014 far too heavy for something a drag fires.",
+    "description": "Rewrite `display_order` so the named projects appear in the order given.\n\nDeclared before the `/{project_name}` routes so the literal path wins the match. It\nreturns a bare status rather than the project list because `project_response` inspects\ndocker for every project's volumes — far too heavy for something a drag fires.",
     "operationId": "reorder_projects_projects_order_put",
     "requestBody": {
      "content": {
@@ -2950,7 +3032,7 @@
   },
   "/projects/{project_name}": {
    "delete": {
-    "description": "Full teardown: stop+remove container(s)/image(s), drop the files dir, remove the\nproject's docker volumes, remove the nginx config, and delete the DB row. Every phase runs\neven if an earlier one fails, so a project is never left half-deleted (e.g. an nginx config\nstill pointing at an already-removed container).\n\n`delete_volumes` (default **true**) is the one destructive choice a caller has here: the\ndata in a volume exists only once, and nothing else in freeholdy can bring it back. Pass\n`?delete_volumes=false` to leave the volumes on disk \u2014 `docker volume ls` still shows them\nafterwards, and a project redeployed under the same name picks them straight back up.\nEither way, every volume removed or kept is named in `details`.",
+    "description": "Full teardown: stop+remove container(s)/image(s), drop the files dir, remove the\nproject's docker volumes, remove the nginx config, and delete the DB row. Every phase runs\neven if an earlier one fails, so a project is never left half-deleted (e.g. an nginx config\nstill pointing at an already-removed container).\n\n`delete_volumes` (default **true**) is the one destructive choice a caller has here: the\ndata in a volume exists only once, and nothing else in freeholdy can bring it back. Pass\n`?delete_volumes=false` to leave the volumes on disk — `docker volume ls` still shows them\nafterwards, and a project redeployed under the same name picks them straight back up.\nEither way, every volume removed or kept is named in `details`.",
     "operationId": "delete_project_projects__project_name__delete",
     "parameters": [
      {
@@ -3261,7 +3343,7 @@
     ]
    },
    "post": {
-    "description": "Archives the version's image(s), the project's volumes, its env files and its project\ntree into one tar under `{DATA_DIR}/backups/{project}/`, then ships it when a destination\nis configured.\n\nRead-only towards docker, so it runs on its own job key and may overlap a deploy.\n**Volumes are captured as they are now** \u2014 docker keeps no per-version volume state, so\nbacking up an older version pairs that version's image with today's data.",
+    "description": "Archives the version's image(s), the project's volumes, its env files and its project\ntree into one tar under `{DATA_DIR}/backups/{project}/`, then ships it when a destination\nis configured.\n\nRead-only towards docker, so it runs on its own job key and may overlap a deploy.\n**Volumes are captured as they are now** — docker keeps no per-version volume state, so\nbacking up an older version pairs that version's image with today's data.",
     "operationId": "create_project_backup_projects__project_name__backups_post",
     "parameters": [
      {
@@ -3311,7 +3393,7 @@
       "HTTPBearer": []
      }
     ],
-    "summary": "Back the project up now \u2014 stream WS /projects/{name}/backup",
+    "summary": "Back the project up now — stream WS /projects/{name}/backup",
     "tags": [
      "backups"
     ]
@@ -3382,7 +3464,7 @@
   },
   "/projects/{project_name}/backups/upload/complete": {
    "post": {
-    "description": "Loads the archive's images under the project's **next** version number and writes an\n`archived` `ProjectVersion` for it (compose additionally gets that version's file\nsnapshot). Nothing is started: the version shows up in the versions list, and activating\nit is the ordinary `POST /projects/{name}/rollback` \u2014 add `restore_data: true` there to\nput the archive's volume contents and env back at the same time.\n\nAdmin-only: an archive decides what the project's next version contains, so it belongs\nwith the other deploy endpoints that name a source.",
+    "description": "Loads the archive's images under the project's **next** version number and writes an\n`archived` `ProjectVersion` for it (compose additionally gets that version's file\nsnapshot). Nothing is started: the version shows up in the versions list, and activating\nit is the ordinary `POST /projects/{name}/rollback` — add `restore_data: true` there to\nput the archive's volume contents and env back at the same time.\n\nAdmin-only: an archive decides what the project's next version contains, so it belongs\nwith the other deploy endpoints that name a source.",
     "operationId": "complete_backup_upload_projects__project_name__backups_upload_complete_post",
     "parameters": [
      {
@@ -3669,7 +3751,7 @@
       "HTTPBearer": []
      }
     ],
-    "summary": "docker compose down \u2014 returns immediately, poll /compose/status",
+    "summary": "docker compose down — returns immediately, poll /compose/status",
     "tags": [
      "compose"
     ]
@@ -3821,7 +3903,7 @@
       "HTTPBearer": []
      }
     ],
-    "summary": "Clear the project's .env file \u2014 applied on next container start",
+    "summary": "Clear the project's .env file — applied on next container start",
     "tags": [
      "env"
     ]
@@ -3921,7 +4003,7 @@
       "HTTPBearer": []
      }
     ],
-    "summary": "Replace the project's .env file \u2014 saved only, applied on next container start",
+    "summary": "Replace the project's .env file — saved only, applied on next container start",
     "tags": [
      "env"
     ]
@@ -3990,7 +4072,7 @@
   },
   "/projects/{project_name}/redeploy": {
    "post": {
-    "description": "Redeploy from the git URL + branch the project already records \u2014 no body, no URL.\n\nThis is the deploy a **guest** token gets: it can rebuild its project from that\nproject's own repo, but it cannot point the project somewhere else or push it arbitrary\nfiles (uploads and `POST /git/add` are admin-only). Cuts a fresh blue/green version like\nany other deploy; stream it over `WS /projects/{name}/deploy`.",
+    "description": "Redeploy from the git URL + branch the project already records — no body, no URL.\n\nThis is the deploy a **guest** token gets: it can rebuild its project from that\nproject's own repo, but it cannot point the project somewhere else or push it arbitrary\nfiles (uploads and `POST /git/add` are admin-only). Cuts a fresh blue/green version like\nany other deploy; stream it over `WS /projects/{name}/deploy`.",
     "operationId": "redeploy_project_projects__project_name__redeploy_post",
     "parameters": [
      {
@@ -4085,7 +4167,7 @@
   },
   "/projects/{project_name}/rollback": {
    "post": {
-    "description": "Make an earlier version active again. Dockerfile: its container is brought up (docker\nstart for an inactive version, docker run from the retained image for an archived one)\nand nginx switches to it. Compose: the current stack is downed, the version's file\nsnapshot restored + re-provisioned, and its retained images brought back up. Statuses\nre-shuffle either way. The response carries a `ws_path` \u2014 connect to\n`WS /projects/{name}/deploy` to stream the rollback log live.",
+    "description": "Make an earlier version active again. Dockerfile: its container is brought up (docker\nstart for an inactive version, docker run from the retained image for an archived one)\nand nginx switches to it. Compose: the current stack is downed, the version's file\nsnapshot restored + re-provisioned, and its retained images brought back up. Statuses\nre-shuffle either way. The response carries a `ws_path` — connect to\n`WS /projects/{name}/deploy` to stream the rollback log live.",
     "operationId": "rollback_projects__project_name__rollback_post",
     "parameters": [
      {
@@ -4135,7 +4217,7 @@
       "HTTPBearer": []
      }
     ],
-    "summary": "Roll back to an inactive or archived version \u2014 stream WS /deploy",
+    "summary": "Roll back to an inactive or archived version — stream WS /deploy",
     "tags": [
      "versions"
     ]
@@ -4587,7 +4669,7 @@
       "HTTPBearer": []
      }
     ],
-    "summary": "Stop the project's container \u2014 poll /status",
+    "summary": "Stop the project's container — poll /status",
     "tags": [
      "container"
     ]
@@ -4595,7 +4677,7 @@
   },
   "/projects/{project_name}/upload": {
    "post": {
-    "description": "Single entry point for getting files into a project. Each upload's multipart filename\ncarries its path relative to the project root; the tree is recreated under the one\nper-project directory. After writing, the root is scanned for a manifest:\n\n  - `docker-compose.yml` (or compose.yaml / compose.yml) \u2192 compose mode (wins over a\n    Dockerfile), provisioned via `provision_compose`.\n  - `Dockerfile` \u2192 dockerfile mode: nginx/port setup + EXPOSE \u2192 container_port + WebSocket\n    detection; no EXPOSE \u2192 a headless worker (no port, no nginx).\n\nA project's mode is fixed by its first provisioning upload; uploading the other manifest\ntype later is rejected (remove + recreate to change mode). Uploads with no manifest are a\nplain file sync (the mode stays as-is / \"pending\"). The project is created on first\nupload if it does not exist yet (deploy auto-creates).",
+    "description": "Single entry point for getting files into a project. Each upload's multipart filename\ncarries its path relative to the project root; the tree is recreated under the one\nper-project directory. After writing, the root is scanned for a manifest:\n\n  - `docker-compose.yml` (or compose.yaml / compose.yml) → compose mode (wins over a\n    Dockerfile), provisioned via `provision_compose`.\n  - `Dockerfile` → dockerfile mode: nginx/port setup + EXPOSE → container_port + WebSocket\n    detection; no EXPOSE → a headless worker (no port, no nginx).\n\nA project's mode is fixed by its first provisioning upload; uploading the other manifest\ntype later is rejected (remove + recreate to change mode). Uploads with no manifest are a\nplain file sync (the mode stays as-is / \"pending\"). The project is created on first\nupload if it does not exist yet (deploy auto-creates).",
     "operationId": "upload_projects__project_name__upload_post",
     "parameters": [
      {
@@ -4653,7 +4735,7 @@
   },
   "/projects/{project_name}/upload/chunk": {
    "post": {
-    "description": "Write one raw chunk (the request body) into the staged zip at `offset`. Offset\naddressing makes this idempotent and order-independent. The project need not exist yet \u2014\n`_staging_zip_path` slug-validates the name; the row is created on `complete`.",
+    "description": "Write one raw chunk (the request body) into the staged zip at `offset`. Offset\naddressing makes this idempotent and order-independent. The project need not exist yet —\n`_staging_zip_path` slug-validates the name; the row is created on `complete`.",
     "operationId": "upload_chunk_projects__project_name__upload_chunk_post",
     "parameters": [
      {
@@ -4934,7 +5016,7 @@
   },
   "/projects/{project_name}/volumes": {
    "get": {
-    "description": "Unlike the `volumes` field of `GET /projects`, this always returns measured sizes \u2014\nit waits for the `du` rather than reporting `pending`.",
+    "description": "Unlike the `volumes` field of `GET /projects`, this always returns measured sizes —\nit waits for the `du` rather than reporting `pending`.",
     "operationId": "list_volumes_projects__project_name__volumes_get",
     "parameters": [
      {
@@ -5270,7 +5352,7 @@
   },
   "/projects/{project_name}/volumes/{volume}/upload/complete": {
    "post": {
-    "description": "Replaces the volume's contents with the archive: the containers are stopped, the\nvolume is wiped and extracted into, and the containers start again \u2014 streamed as a job\nunder the project's normal key, so `ws_path` / `/status` report it like a deploy.",
+    "description": "Replaces the volume's contents with the archive: the containers are stopped, the\nvolume is wiped and extracted into, and the containers start again — streamed as a job\nunder the project's normal key, so `ws_path` / `/status` report it like a deploy.",
     "operationId": "complete_upload_projects__project_name__volumes__volume__upload_complete_post",
     "parameters": [
      {
@@ -5510,7 +5592,7 @@
   },
   "/tokens/me": {
    "get": {
-    "description": "What this token is allowed to do \u2014 the only token endpoint a guest may call.\n\nIn DEBUG mode auth is disabled and there is no row, so report a synthetic admin\nidentity rather than 401-ing a caller the rest of the API is letting through.",
+    "description": "What this token is allowed to do — the only token endpoint a guest may call.\n\nIn DEBUG mode auth is disabled and there is no row, so report a synthetic admin\nidentity rather than 401-ing a caller the rest of the API is letting through.",
     "operationId": "whoami_tokens_me_get",
     "responses": {
      "200": {

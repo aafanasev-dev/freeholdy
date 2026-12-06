@@ -38,8 +38,12 @@ func runToken(args []string) error {
 		if *name == "" {
 			return fmt.Errorf("token generate: --name is required")
 		}
-		if *role != models.RoleAdmin && *role != models.RoleGuest {
-			return fmt.Errorf("token generate: --role must be admin or guest")
+		if *role != models.RoleAdmin && *role != models.RoleGuest && *role != models.RoleNode {
+			return fmt.Errorf("token generate: --role must be admin, guest or node")
+		}
+		if *role == models.RoleNode && len(projects) > 0 {
+			fmt.Println("❌  A node token cannot be scoped to projects — drop --project.")
+			os.Exit(1)
 		}
 		if *role == models.RoleGuest && len(projects) == 0 {
 			fmt.Println("❌  A guest token must be scoped to a project: pass --project NAME (repeat it for several).")

@@ -152,7 +152,7 @@ func (s *Server) volumeAccess(ctx context.Context, project, volume string) (*mod
 }
 
 func (s *Server) prepareDownload(ctx context.Context, in *volumePath) (*body[volumeDownloadOut], error) {
-	_, info, err := s.volumeAccess(ctx, in.ProjectName, in.Volume)
+	p, info, err := s.volumeAccess(ctx, in.ProjectName, in.Volume)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +163,7 @@ func (s *Server) prepareDownload(ctx context.Context, in *volumePath) (*body[vol
 	sweepVolumeStaging(in.ProjectName)
 	id := randomHex(16)
 	path, _ := volumeStagingPath(in.ProjectName, "dl", id)
-	success, msg := core.TarVolume(in.Volume, path)
+	success, msg := core.TarVolume(core.HostFor(p), in.Volume, path)
 	if !success {
 		os.Remove(path)
 		return nil, Err(http.StatusInternalServerError, msg)

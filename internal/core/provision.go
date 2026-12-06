@@ -153,7 +153,7 @@ func ProvisionDockerfile(p *models.Project, containerPort *int, domainPrefix *st
 	if containerPort != nil {
 		p.ContainerPort = intPtr(*containerPort)
 	}
-	res := nginx.Setup(name, []nginx.Endpoint{{Subdomain: p.EffectiveDomain(), LocalPort: *p.LocalPort, Websocket: p.Websocket}})
+	res := nginx.Setup(name, []nginx.Endpoint{{Upstream: HostFor(p).BindIP(), Subdomain: p.EffectiveDomain(), LocalPort: *p.LocalPort, Websocket: p.Websocket}})
 	if res.Error != "" {
 		*p = snapshot
 		nginx.RemoveConfig(name)
@@ -205,7 +205,7 @@ func ApplyWebsocket(p *models.Project, ws bool) {
 	}
 	p.Websocket = ws
 	if p.SSLEnabled && p.LocalPort != nil {
-		nginx.WriteSSLConfig(p.Name, []nginx.Endpoint{{Subdomain: p.EffectiveDomain(), LocalPort: *p.LocalPort, Websocket: ws}})
+		nginx.WriteSSLConfig(p.Name, []nginx.Endpoint{{Upstream: HostFor(p).BindIP(), Subdomain: p.EffectiveDomain(), LocalPort: *p.LocalPort, Websocket: ws}})
 	}
 }
 
@@ -460,7 +460,7 @@ func ProvisionCompose(p *models.Project, composeText string, domainPrefix *strin
 		}
 		svc.LocalPort = intPtr(port)
 		rows[svc.Name] = row
-		endpoints = append(endpoints, nginx.Endpoint{Subdomain: row.EffectiveDomain(), LocalPort: port,
+		endpoints = append(endpoints, nginx.Endpoint{Upstream: HostOf(name).BindIP(), Subdomain: row.EffectiveDomain(), LocalPort: port,
 			Websocket: svc.Websocket, Proxy: proxy, Service: svc.Name})
 	}
 
@@ -469,7 +469,7 @@ func ProvisionCompose(p *models.Project, composeText string, domainPrefix *strin
 		rollback()
 		return nil, err
 	}
-	composePath, _, err := compose.WriteFiles(name, composeText, services, envFiles)
+	composePath, _, err := compose.WriteFiles(name, composeText, HostOf(name).BindIP(), services, envFiles)
 	if err != nil {
 		rollback()
 		return nil, err
@@ -517,12 +517,12 @@ func ReapplyNginx(p *models.Project) (res nginx.SetupResult, skipped bool, err e
 		}
 		for _, s := range services {
 			if s.Exposed && s.LocalPort != nil && *s.LocalPort != 0 {
-				endpoints = append(endpoints, nginx.Endpoint{Subdomain: s.EffectiveDomain(), LocalPort: *s.LocalPort,
+				endpoints = append(endpoints, nginx.Endpoint{Upstream: HostFor(p).BindIP(), Subdomain: s.EffectiveDomain(), LocalPort: *s.LocalPort,
 					Websocket: s.Websocket, Proxy: s.Proxy, Service: s.Name})
 			}
 		}
 	case p.DeployMode == "dockerfile" && p.LocalPort != nil && *p.LocalPort != 0 && p.EffectiveDomain() != "":
-		endpoints = []nginx.Endpoint{{Subdomain: p.EffectiveDomain(), LocalPort: *p.LocalPort, Websocket: p.Websocket}}
+		endpoints = []nginx.Endpoint{{Upstream: HostFor(p).BindIP(), Subdomain: p.EffectiveDomain(), LocalPort: *p.LocalPort, Websocket: p.Websocket}}
 	}
 	if len(endpoints) == 0 {
 		return nginx.SetupResult{Success: true, SSL: map[string]nginx.CertResult{}}, true, nil

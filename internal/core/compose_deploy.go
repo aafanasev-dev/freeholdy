@@ -5,15 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
-	"syscall"
 
 	"github.com/aafanasev-dev/freeholdy/internal/apierr"
 	"github.com/aafanasev-dev/freeholdy/internal/config"
+	"github.com/aafanasev-dev/freeholdy/internal/host"
 	"github.com/aafanasev-dev/freeholdy/internal/jobs"
 	"github.com/aafanasev-dev/freeholdy/internal/models"
 	"github.com/aafanasev-dev/freeholdy/internal/runner"
@@ -73,15 +72,13 @@ func aborted(jobKey string) bool {
 // runPhase runs one subprocess of a multi-phase job, appending its output to the job log
 // and pointing the job at it so an abort stops the right process. stdinPath feeds a file
 // on stdin ("" = none).
-func runPhase(jobKey, logPath string, argv []string, stdinPath string) int {
+func runPhase(h host.Host, jobKey, logPath string, argv []string, stdinPath string) int {
 	f, err := os.OpenFile(logPath, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o644)
 	if err != nil {
 		return -1
 	}
 	defer f.Close()
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Stdout, cmd.Stderr = f, f
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	c := host.StartCmd{Argv: argv, Stdout: f, Stderr: f}
 	if stdinPath != "" {
 		in, err := os.Open(stdinPath)
 		if err != nil {
@@ -89,14 +86,15 @@ func runPhase(jobKey, logPath string, argv []string, stdinPath string) int {
 			return -1
 		}
 		defer in.Close()
-		cmd.Stdin = in
+		c.Stdin = in
 	}
-	if err := cmd.Start(); err != nil {
+	proc, err := h.Start(c)
+	if err != nil {
 		fmt.Fprintf(f, "failed to start %s: %v\n", argv[0], err)
 		return -1
 	}
-	jobs.SetProcess(jobKey, cmd.Process)
-	return jobs.ExitCodeOf(cmd, cmd.Wait())
+	jobs.SetProcess(jobKey, proc)
+	return proc.Wait()
 }
 
 func registerMulti(jobKey, operation string, argv []string) string {
@@ -116,7 +114,7 @@ type composeSpec struct {
 // {image after build/pull, has build}. Build-only services get compose's default
 // `{project}-{service}` tag.
 func resolveComposeServices(name, projectDir, envFile string) (map[string]composeSpec, error) {
-	r := runner.RunCmd(runner.Cmd{Argv: composeFilesCmd(name, projectDir, false, envFile, "config", "--format", "json")})
+	r := SyncedHost(name).Run(runner.Cmd{Argv: composeFilesCmd(name, projectDir, false, envFile, "config", "--format", "json")})
 	if r.Err != nil || r.Code != 0 {
 		msg := strings.TrimSpace(r.Stderr)
 		if r.Err != nil && msg == "" {
@@ -161,7 +159,7 @@ func writePinFile(projectDir, name string, n int, services []string) error {
 // composeVersionImageTags lists the retained `freeholdy_{name}_{svc}:v{version}` tags on
 // disk (every version when version is nil).
 func composeVersionImageTags(name string, version *int) []string {
-	r := runner.Run("docker", "images", "--format", "{{.Repository}}:{{.Tag}}")
+	r := run(HostOf(name), "docker", "images", "--format", "{{.Repository}}:{{.Tag}}")
 	if !r.OK() {
 		return nil
 	}
@@ -182,7 +180,7 @@ func composeVersionImageTags(name string, version *int) []string {
 
 func removeComposeVersionArtifacts(name string, version int) {
 	for _, tag := range composeVersionImageTags(name, &version) {
-		docker.RemoveImage(tag)
+		docker.RemoveImage(HostOf(name), tag)
 	}
 	os.RemoveAll(ComposeSnapshotDir(name, version))
 }
@@ -192,7 +190,7 @@ func removeComposeVersionArtifacts(name string, version int) {
 func RemoveAllComposeVersionArtifacts(name string) int {
 	tags := composeVersionImageTags(name, nil)
 	for _, tag := range tags {
-		docker.RemoveImage(tag)
+		docker.RemoveImage(HostOf(name), tag)
 	}
 	os.RemoveAll(composeVersionsRoot(name))
 	return len(tags)
@@ -219,7 +217,7 @@ func composeVerify(p *models.Project, log func(string)) bool {
 	services, _ := models.ListServices(DB, p.ID)
 	ok := true
 	for _, s := range services {
-		st := docker.ContainerStatus(s.ContainerName)
+		st := docker.ContainerStatus(HostFor(p), s.ContainerName)
 		if (s.Exposed && st != "running") || (!s.Exposed && st == "not_found") {
 			logf(log, "── service '%s' (%s) is %s ──", s.Name, s.ContainerName, st)
 			ok = false
@@ -281,7 +279,7 @@ func composeRecoverPrevious(name string, prev int, jobKey, logPath string, log f
 		return
 	}
 	logf(log, "── recovering previous v%d from %s ──", prev, snap)
-	code := runPhase(jobKey, logPath, composeFilesCmd(name, snap, true, "", "up", "-d", "--no-build"), "")
+	code := runPhase(SyncedHost(name), jobKey, logPath, composeFilesCmd(name, snap, true, "", "up", "-d", "--no-build"), "")
 	if code == 0 {
 		logf(log, "── recovery succeeded — v%d is serving again ──", prev)
 	} else {
@@ -320,7 +318,7 @@ func composeDeployJob(projectID int64, name string, n int, prev *int, projectDir
 		log(msg)
 		if cleanupTags {
 			for _, t := range greenTags {
-				docker.RemoveImage(t)
+				docker.RemoveImage(HostOf(name), t)
 			}
 		}
 		finishCode(jobKey, code, aborted(jobKey))
@@ -345,7 +343,7 @@ func composeDeployJob(projectID int64, name string, n int, prev *int, projectDir
 	}
 
 	log("── docker compose build ──")
-	code := runPhase(jobKey, logPath, composeFilesCmd(name, projectDir, false, envFile, "build", "--progress=plain"), "")
+	code := runPhase(SyncedHost(name), jobKey, logPath, composeFilesCmd(name, projectDir, false, envFile, "build", "--progress=plain"), "")
 	if aborted(jobKey) || code != 0 {
 		fail(or1(code), fmt.Sprintf("── build failed (exit %d) — current version kept ──", code), true)
 		return
@@ -363,7 +361,7 @@ func composeDeployJob(projectID int64, name string, n int, prev *int, projectDir
 		for _, img := range sortedKeys(pullSet) {
 			lines = append(lines, "docker pull "+q(img))
 		}
-		code = runPhase(jobKey, logPath, []string{"bash", "-c", strings.Join(lines, "\n")}, "")
+		code = runPhase(SyncedHost(name), jobKey, logPath, []string{"bash", "-c", strings.Join(lines, "\n")}, "")
 		if aborted(jobKey) || code != 0 {
 			fail(or1(code), fmt.Sprintf("── pull failed (exit %d) — current version kept ──", code), true)
 			return
@@ -374,7 +372,7 @@ func composeDeployJob(projectID int64, name string, n int, prev *int, projectDir
 	names := sortedKeys(services)
 	for _, svc := range names {
 		tag := ComposeVersionTag(name, svc, n)
-		r := runner.Run("docker", "tag", services[svc].Image, tag)
+		r := run(HostOf(name), "docker", "tag", services[svc].Image, tag)
 		if !r.OK() {
 			fail(1, fmt.Sprintf("── tagging %s → %s failed: %s — current version kept ──",
 				services[svc].Image, tag, strings.TrimSpace(r.Stderr)), true)
@@ -392,13 +390,13 @@ func composeDeployJob(projectID int64, name string, n int, prev *int, projectDir
 	}
 
 	log("── switching: docker compose down ──")
-	code = runPhase(jobKey, logPath, composeFilesCmd(name, projectDir, false, envFile, "down"), "")
+	code = runPhase(SyncedHost(name), jobKey, logPath, composeFilesCmd(name, projectDir, false, envFile, "down"), "")
 	if aborted(jobKey) || code != 0 {
 		fail(or1(code), fmt.Sprintf("── down failed (exit %d) ──", code), true)
 		return
 	}
 	logf(log, "── switching: docker compose up (v%d) ──", n)
-	code = runPhase(jobKey, logPath, composeFilesCmd(name, projectDir, true, envFile, "up", "-d", "--no-build"), "")
+	code = runPhase(SyncedHost(name), jobKey, logPath, composeFilesCmd(name, projectDir, true, envFile, "up", "-d", "--no-build"), "")
 	if aborted(jobKey) || code != 0 {
 		logf(log, "── up failed (exit %d) ──", code)
 		if prev != nil {
@@ -436,7 +434,7 @@ func composeDeployJob(projectID int64, name string, n int, prev *int, projectDir
 // --no-build` on the pin file when there is one) so an edited env is picked up.
 func ComposeRestart(name, projectDir, envFile string) (string, error) {
 	pins := fileExists(filepath.Join(projectDir, compose.PinFile))
-	_, err := jobs.Spawn(ComposeJobKey(name), "compose_up",
+	_, err := jobs.Spawn(SyncedHost(name), ComposeJobKey(name), "compose_up",
 		composeFilesCmd(name, projectDir, pins, envFile, "up", "-d", "--no-build"))
 	return ComposeJobKey(name), err
 }
@@ -457,7 +455,7 @@ func ComposeMissingImages(name, projectDir, envFile string) []string {
 	}
 	var missing []string
 	for _, svc := range sortedKeys(images) {
-		if !docker.ImageExists(images[svc]) {
+		if !docker.ImageExists(HostOf(name), images[svc]) {
 			missing = append(missing, svc)
 		}
 	}
@@ -505,9 +503,9 @@ func volumeRestoreJob(name, mode, container, volume, tarPath, projectDir, jobKey
 	code := 0
 	switch {
 	case mode == "compose":
-		code = runPhase(jobKey, logPath, composeFilesCmd(name, projectDir, false, envFile, "stop"), "")
+		code = runPhase(SyncedHost(name), jobKey, logPath, composeFilesCmd(name, projectDir, false, envFile, "stop"), "")
 	case container != "":
-		code = runPhase(jobKey, logPath, []string{"docker", "stop", "--time", "10", container}, "")
+		code = runPhase(SyncedHost(name), jobKey, logPath, []string{"docker", "stop", "--time", "10", container}, "")
 	}
 	if aborted(jobKey) {
 		c := code
@@ -523,7 +521,7 @@ func volumeRestoreJob(name, mode, container, volume, tarPath, projectDir, jobKey
 	}
 
 	log("── wiping volume and extracting archive ──")
-	restoreCode := runPhase(jobKey, logPath, VolumeRestoreCmd(volume), tarPath)
+	restoreCode := runPhase(SyncedHost(name), jobKey, logPath, VolumeRestoreCmd(volume), tarPath)
 	ForgetSizes([]string{volume})
 	if restoreCode != 0 {
 		logf(log, "── extract failed (exit %d) — starting containers anyway ──", restoreCode)
@@ -534,9 +532,9 @@ func volumeRestoreJob(name, mode, container, volume, tarPath, projectDir, jobKey
 	switch {
 	case mode == "compose":
 		pins := fileExists(filepath.Join(projectDir, compose.PinFile))
-		code = runPhase(jobKey, logPath, composeFilesCmd(name, projectDir, pins, envFile, "up", "-d", "--no-build"), "")
+		code = runPhase(SyncedHost(name), jobKey, logPath, composeFilesCmd(name, projectDir, pins, envFile, "up", "-d", "--no-build"), "")
 	case container != "":
-		code = runPhase(jobKey, logPath, []string{"docker", "start", container}, "")
+		code = runPhase(SyncedHost(name), jobKey, logPath, []string{"docker", "start", container}, "")
 	}
 	if code != 0 {
 		fail(code, fmt.Sprintf("── containers failed to start (exit %d) ──", code))
@@ -597,7 +595,7 @@ func composeRollbackJob(projectID int64, name string, version int, projectDir, j
 	envFile := currentEnvFile()
 	if fileExists(compose.OverrideFilePath(name)) {
 		log("── docker compose down (current version) ──")
-		code := runPhase(jobKey, logPath, composeFilesCmd(name, projectDir, false, envFile, "down"), "")
+		code := runPhase(SyncedHost(name), jobKey, logPath, composeFilesCmd(name, projectDir, false, envFile, "down"), "")
 		if aborted(jobKey) || code != 0 {
 			fail(or1(code), fmt.Sprintf("── down failed (exit %d) — rollback stopped ──", code))
 			return
@@ -633,7 +631,7 @@ func composeRollbackJob(projectID int64, name string, version int, projectDir, j
 
 	envFile = currentEnvFile()
 	logf(log, "── docker compose up (v%d) ──", version)
-	code := runPhase(jobKey, logPath, composeFilesCmd(name, projectDir, true, envFile, "up", "-d", "--no-build"), "")
+	code := runPhase(SyncedHost(name), jobKey, logPath, composeFilesCmd(name, projectDir, true, envFile, "up", "-d", "--no-build"), "")
 	if aborted(jobKey) || code != 0 {
 		fail(or1(code), fmt.Sprintf("── up failed (exit %d) ──", code))
 		return
@@ -701,14 +699,14 @@ func backfillComposeProject(p *models.Project) bool {
 	}
 	images := map[string]string{}
 	for _, s := range services {
-		r := runner.Run("docker", "inspect", "--format", "{{.Image}}", s.ContainerName)
+		r := run(HostOf(name), "docker", "inspect", "--format", "{{.Image}}", s.ContainerName)
 		if !r.OK() {
 			return false
 		}
 		images[s.Name] = strings.TrimSpace(r.Stdout)
 	}
 	for _, svc := range sortedKeys(images) {
-		if r := runner.Run("docker", "tag", images[svc], ComposeVersionTag(name, svc, 1)); !r.OK() {
+		if r := run(HostOf(name), "docker", "tag", images[svc], ComposeVersionTag(name, svc, 1)); !r.OK() {
 			return false
 		}
 	}

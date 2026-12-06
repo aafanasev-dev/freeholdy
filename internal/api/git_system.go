@@ -51,6 +51,7 @@ type gitAddIn struct {
 		GitURL string  `json:"git_url" required:"true"`
 		Branch *string `json:"branch"`
 		Env    *string `json:"env"`
+		Node   string  `json:"node" doc:"Deploy to this node instead of the main machine (a new project only; empty keeps it where it is)."`
 	}
 }
 
@@ -95,6 +96,10 @@ func (s *Server) addGitProject(ctx context.Context, in *gitAddIn) (*created[Plug
 		}
 		id := p.ID
 		undo = func() { models.DeleteProject(s.DB, id) }
+	}
+	if err := core.PlaceProject(p, b.Node); err != nil {
+		undo()
+		return nil, err
 	}
 	if _, err := core.ApplyDeployEnv(p, b.Env); err != nil {
 		undo()

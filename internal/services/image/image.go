@@ -319,12 +319,16 @@ func HostArchitecture() string {
 	return NormArch(r.Stdout)
 }
 
-// CheckRunnable refuses an image this host cannot execute.
-func CheckRunnable(info *Info) error {
+// CheckRunnable refuses an image the target host cannot execute. hostArch is the
+// target's architecture; "" asks this machine's docker.
+func CheckRunnable(info *Info, hostArch string) error {
 	if info.OS != nil && *info.OS != "" && *info.OS != "linux" {
 		return userErr("The image is built for '%s', but this host runs linux containers", *info.OS)
 	}
-	host := HostArchitecture()
+	host := NormArch(hostArch)
+	if host == "" {
+		host = HostArchitecture()
+	}
 	if host != "" && info.Architecture != nil && *info.Architecture != host {
 		return userErr("The image is built for %s, but this server is %s — rebuild it with "+
 			"`docker build --platform linux/%s`", *info.Architecture, host, host)

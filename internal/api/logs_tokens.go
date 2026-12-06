@@ -97,10 +97,10 @@ func (s *Server) getLogs(ctx context.Context, in *logsIn) (*body[logsOut], error
 		return nil, err
 	}
 	if p.DeployMode == "compose" {
-		success, out := docker.ComposeLogs(p.Name, compose.ProjectDir(p.Name), in.Tail, env.ProjectEnvFile(s.DB, p))
+		success, out := docker.ComposeLogs(core.HostFor(p), p.Name, compose.ProjectDir(p.Name), in.Tail, env.ProjectEnvFile(s.DB, p))
 		return logsResponse(p.Name, nil, nil, in.Tail, success, out)
 	}
-	success, out := docker.ContainerLogs(models.Deref(p.ContainerName), in.Tail)
+	success, out := docker.ContainerLogs(core.HostFor(p), models.Deref(p.ContainerName), in.Tail)
 	return logsResponse(p.Name, nil, p.ContainerName, in.Tail, success, out)
 }
 
@@ -123,7 +123,7 @@ func (s *Server) getServiceLogs(ctx context.Context, in *serviceLogsIn) (*body[l
 	if svc == nil {
 		return nil, Err(http.StatusNotFound, fmt.Sprintf("Service '%s' not found in project '%s'", in.ServiceName, p.Name))
 	}
-	success, out := docker.ContainerLogs(svc.ContainerName, in.Tail)
+	success, out := docker.ContainerLogs(core.HostFor(p), svc.ContainerName, in.Tail)
 	return logsResponse(p.Name, &svc.Name, &svc.ContainerName, in.Tail, success, out)
 }
 
@@ -188,7 +188,7 @@ func (s *Server) resolveProjects(names []string) ([]int64, error) {
 type createTokenIn struct {
 	Body struct {
 		Name     string   `json:"name" required:"true"`
-		Role     string   `json:"role" enum:"admin,guest" default:"admin"`
+		Role     string   `json:"role" enum:"admin,guest,node" default:"admin"`
 		Projects []string `json:"projects"`
 	}
 }
@@ -216,6 +216,9 @@ func (s *Server) createToken(ctx context.Context, in *createTokenIn) (*created[t
 	}
 	if b.Role == models.RoleAdmin && len(projects) > 0 {
 		return nil, Body422("an admin token cannot be scoped to projects")
+	}
+	if b.Role == models.RoleNode && len(projects) > 0 {
+		return nil, Body422("a node token cannot be scoped to projects")
 	}
 	if _, err := s.requireAdmin(ctx); err != nil {
 		return nil, err

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"regexp"
 	"sort"
 	"strconv"
@@ -15,6 +14,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/aafanasev-dev/freeholdy/internal/config"
+	"github.com/aafanasev-dev/freeholdy/internal/host"
 	"github.com/aafanasev-dev/freeholdy/internal/models"
 	"github.com/aafanasev-dev/freeholdy/internal/runner"
 	"github.com/aafanasev-dev/freeholdy/internal/services/compose"
@@ -75,8 +75,8 @@ func helperCmd(volume string, readOnly, stdin bool, args ...string) []string {
 	return append(cmd, args...)
 }
 
-func dockerShort(timeout time.Duration, args ...string) (bool, string) {
-	r := runner.RunCmd(runner.Cmd{Argv: args, Timeout: timeout})
+func dockerShort(h host.Host, timeout time.Duration, args ...string) (bool, string) {
+	r := h.Run(runner.Cmd{Argv: args, Timeout: timeout})
 	if r.Err != nil {
 		return false, r.Err.Error()
 	}
@@ -87,9 +87,9 @@ func dockerShort(timeout time.Duration, args ...string) (bool, string) {
 }
 
 // ExistingVolumes is every volume the daemon knows.
-func ExistingVolumes() map[string]bool {
+func ExistingVolumes(h host.Host) map[string]bool {
 	out := map[string]bool{}
-	ok, text := dockerShort(inspectTimeout, "docker", "volume", "ls", "--format", "{{.Name}}")
+	ok, text := dockerShort(h, inspectTimeout, "docker", "volume", "ls", "--format", "{{.Name}}")
 	if ok {
 		for _, n := range strings.Fields(text) {
 			out[n] = true
@@ -100,8 +100,8 @@ func ExistingVolumes() map[string]bool {
 
 type mount struct{ name, target string }
 
-func containerVolumeMounts(container string) []mount {
-	ok, text := dockerShort(inspectTimeout, "docker", "inspect", "-f", "{{json .Mounts}}", container)
+func containerVolumeMounts(h host.Host, container string) []mount {
+	ok, text := dockerShort(h, inspectTimeout, "docker", "inspect", "-f", "{{json .Mounts}}", container)
 	if !ok || text == "" {
 		return nil
 	}
@@ -122,8 +122,8 @@ func containerVolumeMounts(container string) []mount {
 	return out
 }
 
-func composeLabelledVolumes(project string) map[string]string {
-	ok, text := dockerShort(inspectTimeout, "docker", "volume", "ls",
+func composeLabelledVolumes(h host.Host, project string) map[string]string {
+	ok, text := dockerShort(h, inspectTimeout, "docker", "volume", "ls",
 		"--filter", "label=com.docker.compose.project="+project,
 		"--format", `{{.Name}}	{{.Label "com.docker.compose.volume"}}`)
 	found := map[string]string{}
@@ -261,6 +261,7 @@ func appendUnique(list []string, s string) []string {
 // containers, volumes labelled with its compose project, and the compose file's top-level
 // `volumes:`. withSizes fills sizes (pending while measured in the background unless wait).
 func ListProjectVolumes(p *models.Project, withSizes, wait bool) []VolumeInfo {
+	h := HostFor(p)
 	found := map[string]*VolumeInfo{}
 	anonSet := map[string]bool{}
 	touch := func(name string) *VolumeInfo {
@@ -284,7 +285,7 @@ func ListProjectVolumes(p *models.Project, withSizes, wait bool) []VolumeInfo {
 		containers = append(containers, owner{*p.ContainerName, p.Name})
 	}
 	for _, c := range containers {
-		for _, m := range containerVolumeMounts(c.container) {
+		for _, m := range containerVolumeMounts(h, c.container) {
 			e := touch(m.name)
 			e.Services = appendUnique(e.Services, c.service)
 			isAnon := anonRE.MatchString(m.name)
@@ -296,13 +297,13 @@ func ListProjectVolumes(p *models.Project, withSizes, wait bool) []VolumeInfo {
 		}
 	}
 	if p.DeployMode == "compose" {
-		for name, key := range composeLabelledVolumes(p.Name) {
+		for name, key := range composeLabelledVolumes(h, p.Name) {
 			e := touch(name)
 			if e.Label == name {
 				e.Label = key
 			}
 		}
-		live := ExistingVolumes()
+		live := ExistingVolumes(h)
 		for name, spec := range declaredComposeVolumes(p.Name) {
 			e := touch(name)
 			e.Label = spec.label
@@ -325,7 +326,7 @@ func ListProjectVolumes(p *models.Project, withSizes, wait bool) []VolumeInfo {
 			e.Anonymous = anonRE.MatchString(n)
 		}
 		if withSizes && e.Exists {
-			e.SizeBytes, e.SizeStatus = VolumeSize(n, wait, false)
+			e.SizeBytes, e.SizeStatus = VolumeSize(h, n, wait, false)
 		} else {
 			e.SizeBytes, e.SizeStatus = nil, "unknown"
 		}
@@ -348,8 +349,8 @@ func FindVolume(p *models.Project, name string) *VolumeInfo {
 	return nil
 }
 
-func measure(name string) *int64 {
-	ok, out := dockerShort(sizeTimeout, helperCmd(name, true, false, "du", "-sb", "/v")...)
+func measure(h host.Host, name string) *int64 {
+	ok, out := dockerShort(h, sizeTimeout, helperCmd(name, true, false, "du", "-sb", "/v")...)
 	if !ok {
 		return nil
 	}
@@ -373,7 +374,7 @@ func sizeStatus(s *int64) string {
 
 // VolumeSize is (bytes, ok|pending|unknown), cached for a minute; a miss is measured in
 // the background unless wait.
-func VolumeSize(name string, wait, refresh bool) (*int64, string) {
+func VolumeSize(h host.Host, name string, wait, refresh bool) (*int64, string) {
 	sizeMu.Lock()
 	cached, have := sizeCache[name]
 	if have && !refresh && time.Since(cached.at) < sizeCacheTTL {
@@ -392,7 +393,7 @@ func VolumeSize(name string, wait, refresh bool) (*int64, string) {
 		sizePending[name] = true
 		sizeMu.Unlock()
 		go func() {
-			s := measure(name)
+			s := measure(h, name)
 			sizeMu.Lock()
 			sizeCache[name] = sizeEntry{time.Now(), s}
 			delete(sizePending, name)
@@ -401,7 +402,7 @@ func VolumeSize(name string, wait, refresh bool) (*int64, string) {
 		return prev, "pending"
 	}
 	sizeMu.Unlock()
-	s := measure(name)
+	s := measure(h, name)
 	sizeMu.Lock()
 	sizeCache[name] = sizeEntry{time.Now(), s}
 	delete(sizePending, name)
@@ -419,33 +420,31 @@ func ForgetSizes(names []string) {
 }
 
 // TarVolume writes the whole volume to dest as an uncompressed tar.
-func TarVolume(name, dest string) (bool, string) {
+func TarVolume(h host.Host, name, dest string) (bool, string) {
 	out, err := os.Create(dest)
 	if err != nil {
 		return false, fmt.Sprintf("Archiving volume '%s' failed: %v", name, err)
 	}
 	argv := helperCmd(name, true, false, "tar", "cf", "-", "-C", "/v", ".")
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Stdout = out
 	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	done := make(chan error, 1)
-	if err := cmd.Start(); err != nil {
+	proc, err := h.Start(host.StartCmd{Argv: argv, Stdout: out, Stderr: &stderr})
+	if err != nil {
 		out.Close()
 		return false, fmt.Sprintf("Archiving volume '%s' failed: %v", name, err)
 	}
-	go func() { done <- cmd.Wait() }()
-	var werr error
+	done := make(chan int, 1)
+	go func() { done <- proc.Wait() }()
+	var code int
 	select {
-	case werr = <-done:
+	case code = <-done:
 	case <-time.After(archiveTimeout):
-		cmd.Process.Kill()
+		proc.Terminate(0)
 		<-done
 		out.Close()
 		return false, fmt.Sprintf("Archiving volume '%s' failed: timed out after %d seconds", name, int(archiveTimeout.Seconds()))
 	}
 	out.Close()
-	if werr != nil {
+	if code != 0 {
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {
 			msg = "docker run failed"
@@ -464,10 +463,10 @@ func VolumeRestoreCmd(name string) []string {
 }
 
 // RemoveVolumes runs `docker volume rm` on each; returns (details, errors), never fails.
-func RemoveVolumes(names []string) ([]string, []string) {
+func RemoveVolumes(h host.Host, names []string) ([]string, []string) {
 	var details, errs []string
 	for _, n := range names {
-		ok, out := dockerShort(inspectTimeout, "docker", "volume", "rm", n)
+		ok, out := dockerShort(h, inspectTimeout, "docker", "volume", "rm", n)
 		if ok {
 			details = append(details, fmt.Sprintf("Volume '%s' removed", n))
 		} else {

@@ -51,7 +51,7 @@ func LaunchRestart(p *models.Project) (string, string, error) {
 		for _, s := range rows {
 			svcs = append(svcs, compose.Service{Name: s.Name, Exposed: s.Exposed, LocalPort: s.LocalPort, ContainerPort: s.ContainerPort})
 		}
-		if _, err := compose.WriteOverride(p.Name, svcs, envFiles); err != nil {
+		if _, err := compose.WriteOverride(p.Name, HostFor(p).BindIP(), svcs, envFiles); err != nil {
 			return "", "", err
 		}
 		key, err := ComposeRestart(p.Name, projectDir, envFile)
@@ -61,7 +61,7 @@ func LaunchRestart(p *models.Project) (string, string, error) {
 		return "", "", apierr.Newf(http.StatusBadRequest, "Project '%s' has no container yet — deploy it first", p.Name)
 	}
 	key := DeployJobKey(p.Name)
-	if _, err := docker.StartContainer(*p.ContainerName, *p.ImageName, p.LocalPort, p.ContainerPort, key, envFile); err != nil {
+	if _, err := docker.StartContainer(SyncedHost(p.Name), *p.ContainerName, *p.ImageName, p.LocalPort, p.ContainerPort, key, envFile); err != nil {
 		return "", "", err
 	}
 	return key, fmt.Sprintf("Recreating container '%s' — poll /status", *p.ContainerName), nil

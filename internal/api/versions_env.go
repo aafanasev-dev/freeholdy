@@ -88,7 +88,7 @@ func (s *Server) composeStackStatus(p *models.Project) string {
 	}
 	allRunning, anyExposed, allMissing, anyError := true, false, true, false
 	for _, svc := range services {
-		st := docker.ContainerStatus(svc.ContainerName)
+		st := docker.ContainerStatus(core.HostFor(p), svc.ContainerName)
 		if svc.Exposed {
 			anyExposed = true
 			if st != "running" {
@@ -138,7 +138,7 @@ func (s *Server) versionsResponse(p *models.Project) (versionsOut, error) {
 				st = stack
 			}
 		} else {
-			st = docker.ContainerStatus(models.Deref(v.ContainerName))
+			st = docker.ContainerStatus(core.HostFor(p), models.Deref(v.ContainerName))
 		}
 		out.Versions = append(out.Versions, versionInfo{Version: v.Version, Status: v.Status, ImageName: v.ImageName,
 			ContainerName: v.ContainerName, LocalPort: v.LocalPort, ContainerStatus: st, CreatedAt: v.CreatedAt,

@@ -258,6 +258,9 @@ Key settings:
 | `CORS_ORIGINS` | localhost dev ports | Browser origins allowed to call the API; `https://{BASE_DOMAIN}` and `https://ui.{BASE_DOMAIN}` are injected automatically |
 | `DEFAULT_BACKUP_KEEP` | `5` | Backup archives kept on disk per project (and for the database) |
 | `BACKUP_TARGET_*` | — | Optional remote backup destinations — see [Backups](#backups) |
+| `WG_PORT` | `51820` | UDP port of the WireGuard hub that [nodes](#nodes-running-projects-on-other-machines) connect to |
+| `WG_ENDPOINT` | `api.{BASE_DOMAIN}:{WG_PORT}` | Address nodes dial, if the API host name does not reach this box |
+| `WG_DISABLED` | `false` | Never touch WireGuard (local testing; nodes then need `NODE_LISTEN`) |
 
 ---
 
@@ -629,6 +632,22 @@ holding the database open:
 ```bash
 sudo ./scripts/restore_db.sh freeholdy-db.tar   # stops the service, swaps the file, starts it
 ```
+
+---
+
+## Nodes: running projects on other machines
+
+A **node** is another machine, such as a VM or an Ubuntu box behind NAT, that runs projects for this server. It runs the small `freeholdy-node` agent and joins this server over **WireGuard**. Each project then runs on the node, while this server keeps the API, the web UI, the database, nginx and the certificates. nginx proxies the project's subdomain through the tunnel to the node.
+
+1. Open UDP **51820** (`WG_PORT`) on this server. `install.sh` / `update.sh` install `wireguard-tools` and open the port in an active `ufw`; a cloud firewall has to be opened by hand.
+2. In the web UI, go to **Nodes → ＋ Add node**, which mints a `node` token. Run the command it shows on the new machine:
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/aafanasev-dev/freeholdy/main/node/install.sh \
+     | sudo bash -s -- --domain your_domain.com --token <node token>
+   ```
+3. The node appears as **connected**, with its CPU, RAM and disk. Choose it under **Run on** when you deploy or install a plugin, or pass `fhcli deploy … --node NAME` / `fhcli plugin-add … --node NAME`.
+
+A project stays on the host of its first deploy. Everything else works the same on a node as on this server: redeploys, rollbacks, env, logs, exec, volumes and backups, whose archives are kept here. See [`node/README.md`](node/README.md) for updating a node, how it reconnects when its IP changes, and the limits.
 
 ---
 

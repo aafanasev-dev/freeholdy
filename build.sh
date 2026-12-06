@@ -29,6 +29,8 @@
 #   --out PATH             write the binary exactly here instead (CI) — no symlink
 #   --arch amd64|arm64     cross-compile for that architecture (default: the container's)
 #   --no-link              build bin/freeholdy.<NAME> but leave the bin/freeholdy symlink
+#   --target NAME          which binary: freeholdy (default) or freeholdy-node, the
+#                          FreeholdyNode agent (./cmd/NAME → bin/NAME.<VERSION>)
 #
 # By default a build writes <src>/bin/freeholdy.<NAME> and then points the symlink
 # <src>/bin/freeholdy at it (see scripts/binary_lib.sh). A failed build changes neither.
@@ -61,6 +63,7 @@ OUT=""
 REV=""
 ARCH=""
 LINK=1
+TARGET="freeholdy"
 EXTRA=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -69,6 +72,7 @@ while [[ $# -gt 0 ]]; do
         --version-name|--rev) REV="${2:?$1 needs a value}"; shift 2 ;;
         --arch) ARCH="${2:?--arch needs amd64 or arm64}"; shift 2 ;;
         --no-link) LINK=0; shift ;;
+        --target) TARGET="${2:?--target needs freeholdy or freeholdy-node}"; shift 2 ;;
         -h|--help) sed -n '2,/^set -euo/p' "$0" | sed -e 's/^# \{0,1\}//' -e '$d'; exit 0 ;;
         *) EXTRA+=("$1"); shift ;;
     esac
@@ -142,23 +146,25 @@ case "$COMMAND" in
         ensure_image; ensure_container; trap cleanup EXIT; copy_source
         [[ -n "$REV" ]] || REV="$(version_name "$SRC")"
         [[ "$REV" =~ ^[A-Za-z0-9._+-]+$ ]] || die "bad version name '$REV'"
+        [[ "$TARGET" == freeholdy || "$TARGET" == freeholdy-node ]] || die "unknown --target '$TARGET'"
+        [[ -d "$SRC/cmd/$TARGET" ]] || die "$SRC has no cmd/$TARGET"
         LINK_DIR=""
         if [[ -z "$OUT" ]]; then
-            OUT="$SRC/bin/freeholdy.$REV"
+            OUT="$SRC/bin/$TARGET.$REV"
             [[ "$LINK" -eq 1 ]] && LINK_DIR="$SRC/bin"
         fi
         GOENV=()
         [[ -n "$ARCH" ]] && GOENV=(-e "GOOS=linux" -e "GOARCH=$ARCH")
-        info "building freeholdy $REV${ARCH:+ for linux/$ARCH}…"
-        in_container "${GOENV[@]}" -- go build -ldflags "-s -w -X main.commit=$REV" -o "$WORK/out/freeholdy" ./cmd/freeholdy
+        info "building $TARGET $REV${ARCH:+ for linux/$ARCH}…"
+        in_container "${GOENV[@]}" -- go build -ldflags "-s -w -X main.commit=$REV" -o "$WORK/out/$TARGET" "./cmd/$TARGET"
         mkdir -p "$(dirname "$OUT")"
-        docker cp "$CONTAINER:$WORK/out/freeholdy" "$OUT.new" >/dev/null
+        docker cp "$CONTAINER:$WORK/out/$TARGET" "$OUT.new" >/dev/null
         chmod 0755 "$OUT.new"
         mv -f "$OUT.new" "$OUT"
         info "built $OUT"
         if [[ -n "$LINK_DIR" ]]; then
-            link_binary "$LINK_DIR" "freeholdy.$REV"
-            info "bin/freeholdy -> freeholdy.$REV"
+            link_binary "$LINK_DIR" "$TARGET.$REV" "$TARGET"
+            info "bin/$TARGET -> $TARGET.$REV"
         fi
         echo "$OUT"
         ;;

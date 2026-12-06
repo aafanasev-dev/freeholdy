@@ -5,9 +5,9 @@ import (
 	"os"
 	"strings"
 
+	"github.com/aafanasev-dev/freeholdy/internal/host"
 	"github.com/aafanasev-dev/freeholdy/internal/jobs"
 	"github.com/aafanasev-dev/freeholdy/internal/models"
-	"github.com/aafanasev-dev/freeholdy/internal/runner"
 	"github.com/aafanasev-dev/freeholdy/internal/services/compose"
 	"github.com/aafanasev-dev/freeholdy/internal/services/docker"
 	"github.com/aafanasev-dev/freeholdy/internal/services/env"
@@ -33,7 +33,7 @@ func teardownCompose(p *models.Project, details, errs *[]string) {
 	jobs.Abort(ComposeJobKey(name))
 	cdir := absProjectDir(name)
 	if fileExists(compose.OverrideFilePath(name)) {
-		r := runner.Run(docker.ComposeCmd(name, cdir, env.ProjectEnvFile(DB, p), "down", "--rmi", "all")...)
+		r := run(HostFor(p), docker.ComposeCmd(name, cdir, env.ProjectEnvFile(DB, p), "down", "--rmi", "all")...)
 		status := "ok"
 		if !r.OK() {
 			status = "warning"
@@ -45,8 +45,8 @@ func teardownCompose(p *models.Project, details, errs *[]string) {
 	}
 	services, _ := models.ListServices(DB, p.ID)
 	for _, s := range services {
-		if docker.ContainerStatus(s.ContainerName) != "not_found" {
-			ok, msg := docker.RemoveContainer(s.ContainerName)
+		if docker.ContainerStatus(HostOf(name), s.ContainerName) != "not_found" {
+			ok, msg := docker.RemoveContainer(HostOf(name), s.ContainerName)
 			record(ok, msg, details, errs)
 		}
 	}
@@ -69,21 +69,21 @@ func teardownDockerfile(p *models.Project, details, errs *[]string) {
 	for _, v := range versions {
 		if c := deref(v.ContainerName); c != "" && !seenC[c] {
 			seenC[c] = true
-			ok, msg := docker.RemoveContainer(c)
+			ok, msg := docker.RemoveContainer(HostFor(p), c)
 			record(ok, msg, details, errs)
 		}
 		if i := deref(v.ImageName); i != "" && !seenI[i] {
 			seenI[i] = true
-			ok, msg := docker.RemoveImage(i)
+			ok, msg := docker.RemoveImage(HostFor(p), i)
 			record(ok, msg, details, errs)
 		}
 	}
 	if c := deref(p.ContainerName); c != "" && !seenC[c] {
-		ok, msg := docker.RemoveContainer(c)
+		ok, msg := docker.RemoveContainer(HostFor(p), c)
 		record(ok, msg, details, errs)
 	}
 	if i := deref(p.ImageName); i != "" && !seenI[i] {
-		ok, msg := docker.RemoveImage(i)
+		ok, msg := docker.RemoveImage(HostFor(p), i)
 		record(ok, msg, details, errs)
 	}
 	pdir := absProjectDir(p.Name)
@@ -95,7 +95,7 @@ func teardownDockerfile(p *models.Project, details, errs *[]string) {
 	RemoveBackupScope(p.Name)
 }
 
-func teardownVolumes(volumes []VolumeInfo, del bool, details, errs *[]string) {
+func teardownVolumes(h host.Host, volumes []VolumeInfo, del bool, details, errs *[]string) {
 	if len(volumes) == 0 {
 		return
 	}
@@ -116,7 +116,7 @@ func teardownVolumes(volumes []VolumeInfo, del bool, details, errs *[]string) {
 		*details = append(*details, "External volumes kept (not owned by this project): "+strings.Join(external, ", "))
 	}
 	if len(removable) > 0 {
-		d, e := RemoveVolumes(removable)
+		d, e := RemoveVolumes(h, removable)
 		*details = append(*details, d...)
 		*errs = append(*errs, e...)
 	}
@@ -162,8 +162,17 @@ func DeleteProject(p *models.Project, deleteVolumes bool) (DeleteResult, error) 
 			teardownDockerfile(p, &details, &errs)
 		}
 	})
-	guard(&errs, "Volume teardown error", func() { teardownVolumes(volumes, deleteVolumes, &details, &errs) })
+	guard(&errs, "Volume teardown error", func() { teardownVolumes(HostFor(p), volumes, deleteVolumes, &details, &errs) })
 	TeardownNginx(name, &details, &errs)
+	if h := HostFor(p); h.Name() != "" {
+		// The node's mirror of the project's trees (the main server already removed its own).
+		for _, t := range projectTrees(name)[1:] {
+			if err := h.RemoveAll(t); err != nil {
+				errs = append(errs, fmt.Sprintf("Removing %s on node '%s': %v", t, h.Name(), err))
+			}
+		}
+		details = append(details, fmt.Sprintf("Project files removed from node '%s'", h.Name()))
+	}
 	if err := models.DeleteProject(DB, p.ID); err != nil {
 		return DeleteResult{}, err
 	}

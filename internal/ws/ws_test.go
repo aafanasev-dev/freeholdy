@@ -3,6 +3,7 @@ package ws
 import (
 	"context"
 	"encoding/json"
+	"github.com/aafanasev-dev/freeholdy/internal/host"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -117,7 +118,7 @@ func TestRunSessionInteractive(t *testing.T) {
 		if err != nil {
 			return
 		}
-		code, err := RunSession(c, []string{"bash", "-c", `read -p "name? " n; echo "hello $n"; exit 7`},
+		code, err := RunSession(c, host.LocalHost(), []string{"bash", "-c", `read -p "name? " n; echo "hello $n"; exit 7`},
 			"/", os.Environ(), "t:session", "install", false)
 		if err != nil || code == nil {
 			c.Reject(1011, "no code")
@@ -145,7 +146,7 @@ func TestRunSessionInteractive(t *testing.T) {
 }
 
 func TestStreamJob(t *testing.T) {
-	jobs.Spawn("t:stream", "build", []string{"bash", "-c", "echo step1; sleep 0.3; echo step2; exit 2"})
+	jobs.Spawn(host.LocalHost(), "t:stream", "build", []string{"bash", "-c", "echo step1; sleep 0.3; echo step2; exit 2"})
 	cl := dial(t, func(w http.ResponseWriter, r *http.Request) {
 		c, err := Accept(w, r)
 		if err != nil {

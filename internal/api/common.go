@@ -15,6 +15,7 @@ import (
 	"github.com/aafanasev-dev/freeholdy/internal/config"
 	"github.com/aafanasev-dev/freeholdy/internal/core"
 	"github.com/aafanasev-dev/freeholdy/internal/db"
+	"github.com/aafanasev-dev/freeholdy/internal/host"
 	"github.com/aafanasev-dev/freeholdy/internal/jobs"
 	"github.com/aafanasev-dev/freeholdy/internal/models"
 	"github.com/aafanasev-dev/freeholdy/internal/services/docker"
@@ -67,6 +68,7 @@ type ProjectResponse struct {
 	GitBranch      *string           `json:"git_branch"`
 	DisplayOrder   int               `json:"display_order"`
 	Source         *string           `json:"source"`
+	Node           *string           `json:"node" doc:"The node the project runs on; null = the main machine."`
 	LastDeployedAt *db.Time          `json:"last_deployed_at"`
 	Container      *ContainerInfo    `json:"container"`
 	Services       []ServiceInfo     `json:"services"`
@@ -112,12 +114,12 @@ type PluginAddResponse struct {
 
 // ── converters ──────────────────────────────────────────────────────────────────
 
-func containerStatus(container, image string) string {
+func containerStatus(h host.Host, container, image string) string {
 	if container == "" {
 		return "not_found"
 	}
-	st := docker.ContainerStatus(container)
-	if st == "not_found" && image != "" && !docker.ImageExists(image) {
+	st := docker.ContainerStatus(h, container)
+	if st == "not_found" && image != "" && !docker.ImageExists(h, image) {
 		st = "no_image"
 	}
 	return st
@@ -144,7 +146,7 @@ func (s *Server) projectResponse(p *models.Project) ProjectResponse {
 	out := ProjectResponse{
 		Name: p.Name, Type: p.Type, DeployMode: p.DeployMode, CreatedAt: p.CreatedAt,
 		GitURL: core.PublicGitURL(p.GitURL), GitBranch: p.GitBranch, DisplayOrder: p.DisplayOrder,
-		Source: p.Source, Services: []ServiceInfo{},
+		Source: p.Source, Node: optStr(core.NodeName(p)), Services: []ServiceInfo{},
 	}
 	if t, err := models.LastDeployedAt(s.DB, p.ID); err == nil && t.Valid() {
 		out.LastDeployedAt = &t
@@ -155,7 +157,7 @@ func (s *Server) projectResponse(p *models.Project) ProjectResponse {
 			Exposed: p.LocalPort != nil, Subdomain: optStr(p.EffectiveDomain()), CustomDomain: p.CustomDomain,
 			LocalPort: p.LocalPort, ContainerPort: p.ContainerPort, ImageName: p.ImageName,
 			ContainerName: p.ContainerName, SSLEnabled: p.SSLEnabled, Websocket: p.Websocket,
-			ContainerStatus: containerStatus(models.Deref(p.ContainerName), models.Deref(p.ImageName)),
+			ContainerStatus: containerStatus(core.HostFor(p), models.Deref(p.ContainerName), models.Deref(p.ImageName)),
 			EnvCount:        envCount(envFiles, env.ProjectScope),
 		}
 	case "compose":
@@ -177,7 +179,7 @@ func serviceInfo(p *models.Project, svc *models.ComposeService, envFiles []*mode
 	info := ServiceInfo{
 		Name: svc.Name, Exposed: svc.Exposed, Subdomain: optStr(svc.EffectiveDomain()), CustomDomain: svc.CustomDomain,
 		LocalPort: svc.LocalPort, ContainerPort: svc.ContainerPort, ContainerName: svc.ContainerName,
-		SSLEnabled: svc.SSLEnabled, Websocket: svc.Websocket, ContainerStatus: containerStatus(svc.ContainerName, ""),
+		SSLEnabled: svc.SSLEnabled, Websocket: svc.Websocket, ContainerStatus: containerStatus(core.HostFor(p), svc.ContainerName, ""),
 		EnvCount: envCount(envFiles, svc.Name), Proxy: proxy,
 	}
 	if proxy == "tcp" && svc.Exposed {

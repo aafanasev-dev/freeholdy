@@ -1,0 +1,150 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/aafanasev-dev/freeholdy/internal/core"
+	"github.com/aafanasev-dev/freeholdy/internal/host"
+	"github.com/aafanasev-dev/freeholdy/internal/nodeapi"
+)
+
+var nodesTag = []string{"nodes"}
+
+func (s *Server) registerNodes() {
+	reg(s, http.MethodPost, "/nodes/register", "register_node_nodes_register_post",
+		"Register (or re-register) a FreeholdyNode agent (node token)", nodesTag, s.registerNode)
+	reg(s, http.MethodPost, "/nodes/{node_id}/heartbeat", "node_heartbeat_nodes__node_id__heartbeat_post",
+		"A node agent's heartbeat (node secret)", nodesTag, s.nodeHeartbeat)
+	reg(s, http.MethodGet, "/nodes", "list_nodes_nodes_get", "List nodes with hardware and connection state (admin only)",
+		nodesTag, s.listNodes)
+	reg(s, http.MethodGet, "/nodes/{node_name}", "get_node_nodes__node_name__get", "One node (admin only)",
+		nodesTag, s.getNode)
+	reg(s, http.MethodPost, "/nodes/{node_name}/ping", "ping_node_nodes__node_name__ping_post",
+		"Ask a node's agent directly over WireGuard (admin only)", nodesTag, s.pingNode)
+	reg(s, http.MethodDelete, "/nodes/{node_name}", "remove_node_nodes__node_name__delete",
+		"Remove a node that runs no project (admin only)", nodesTag, s.removeNode)
+}
+
+// NodeResponse is one node as the web UI and fhcli show it.
+type NodeResponse struct {
+	ID            int64         `json:"id"`
+	Name          string        `json:"name"`
+	Status        string        `json:"status" doc:"connected | tunnel_down | offline | registering"`
+	WGIP          string        `json:"wg_ip"`
+	Endpoint      *string       `json:"endpoint"`
+	PublicIP      *string       `json:"public_ip"`
+	Hardware      host.Hardware `json:"hardware"`
+	Projects      int           `json:"projects"`
+	RegisteredAt  *string       `json:"registered_at"`
+	LastSeenAt    *string       `json:"last_seen_at"`
+	LastHandshake *string       `json:"last_handshake"`
+	PingMS        *int64        `json:"ping_ms,omitempty"`
+}
+
+func nodeResponse(st core.NodeStatus) NodeResponse {
+	n := st.Node
+	r := NodeResponse{ID: n.ID, Name: n.Name, Status: st.Status, WGIP: n.WGIP, Endpoint: n.Endpoint,
+		PublicIP: n.PublicIP, Hardware: n.Hardware, Projects: st.Projects}
+	if n.RegisteredAt.Valid() {
+		r.RegisteredAt = ptr(n.RegisteredAt.ISO())
+	}
+	if n.LastSeenAt.Valid() {
+		r.LastSeenAt = ptr(n.LastSeenAt.ISO())
+	}
+	if st.LastHandshake != nil {
+		r.LastHandshake = ptr(st.LastHandshake.UTC().Format(time.RFC3339))
+	}
+	return r
+}
+
+type registerNodeIn struct {
+	Body nodeapi.RegisterRequest
+}
+
+func (s *Server) registerNode(ctx context.Context, in *registerNodeIn) (*body[nodeapi.RegisterResponse], error) {
+	plain, _ := ctx.Value(bearerKey).(string)
+	ip, _ := ctx.Value(clientIPKey).(string)
+	resp, err := core.RegisterNode(in.Body, plain, ip)
+	if err != nil {
+		return nil, err
+	}
+	return ok(*resp)
+}
+
+type heartbeatIn struct {
+	NodeID int64 `path:"node_id"`
+	Body   nodeapi.HeartbeatRequest
+}
+
+func (s *Server) nodeHeartbeat(ctx context.Context, in *heartbeatIn) (*body[nodeapi.HeartbeatResponse], error) {
+	plain, _ := ctx.Value(bearerKey).(string)
+	ip, _ := ctx.Value(clientIPKey).(string)
+	resp, err := core.NodeHeartbeat(in.NodeID, strings.TrimSpace(plain), in.Body, ip)
+	if err != nil {
+		return nil, err
+	}
+	return ok(*resp)
+}
+
+func (s *Server) listNodes(ctx context.Context, _ *struct{}) (*body[[]NodeResponse], error) {
+	if _, err := s.requireAdmin(ctx); err != nil {
+		return nil, err
+	}
+	list, err := core.ListNodeStatus()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]NodeResponse, 0, len(list))
+	for _, st := range list {
+		out = append(out, nodeResponse(st))
+	}
+	return ok(out)
+}
+
+type nodePath struct {
+	NodeName string `path:"node_name"`
+}
+
+func (s *Server) getNode(ctx context.Context, in *nodePath) (*body[NodeResponse], error) {
+	if _, err := s.requireAdmin(ctx); err != nil {
+		return nil, err
+	}
+	st, err := core.GetNodeStatus(in.NodeName)
+	if err != nil {
+		return nil, err
+	}
+	if st == nil {
+		return nil, Err(http.StatusNotFound, "Node '"+in.NodeName+"' not found")
+	}
+	return ok(nodeResponse(*st))
+}
+
+func (s *Server) pingNode(ctx context.Context, in *nodePath) (*body[NodeResponse], error) {
+	if _, err := s.requireAdmin(ctx); err != nil {
+		return nil, err
+	}
+	_, took, err := core.PingNode(in.NodeName)
+	if err != nil {
+		return nil, err
+	}
+	st, err := core.GetNodeStatus(in.NodeName)
+	if err != nil || st == nil {
+		return nil, err
+	}
+	r := nodeResponse(*st)
+	r.PingMS = ptr(took.Milliseconds())
+	return ok(r)
+}
+
+func (s *Server) removeNode(ctx context.Context, in *nodePath) (*body[StatusMessage], error) {
+	if _, err := s.requireAdmin(ctx); err != nil {
+		return nil, err
+	}
+	if err := core.RemoveNode(in.NodeName); err != nil {
+		return nil, err
+	}
+	return ok(StatusMessage{Status: "ok", Message: "Node '" + in.NodeName + "' removed"})
+}

@@ -33,6 +33,9 @@ func (s *Server) requireToken(ctx context.Context) (*models.Token, error) {
 	if t == nil {
 		return nil, &HTTPError{Status: http.StatusUnauthorized, Detail: "Invalid or inactive token", Headers: authHeaders}
 	}
+	if t.Role == models.RoleNode {
+		return nil, Err(http.StatusForbidden, "A node token may only register a node")
+	}
 	return t, nil
 }
 

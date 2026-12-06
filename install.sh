@@ -476,7 +476,8 @@ step_mark_started system_packages
 
 export DEBIAN_FRONTEND=noninteractive
 # Supporting packages installed in BOTH modes.
-APT_PACKAGES=( git certbot python3-certbot-nginx python3 python3-venv python3-pip curl )
+# wireguard-tools: the hub FreeholdyNode agents connect to (internal/services/wg).
+APT_PACKAGES=( git certbot python3-certbot-nginx python3 python3-venv python3-pip curl wireguard-tools )
 # Only a FRESH box provisions the system services themselves.
 if [[ "$MODE" == "fresh" ]]; then
     APT_PACKAGES+=( nginx docker.io )
@@ -500,7 +501,7 @@ fi
 # Skip anything already installed (by dpkg, or by an equivalent binary on PATH —
 # e.g. docker provided by docker-ce, not docker.io; installing docker.io on top
 # would break apt with a pkgProblemResolver conflict).
-declare -A PKG_BIN=( [git]=git [nginx]=nginx [certbot]=certbot [python3]=python3 [curl]=curl [docker.io]=docker )
+declare -A PKG_BIN=( [git]=git [nginx]=nginx [certbot]=certbot [python3]=python3 [curl]=curl [docker.io]=docker [wireguard-tools]=wg )
 TO_INSTALL=()
 for pkg in "${APT_PACKAGES[@]}"; do
     if dpkg -s "$pkg" &>/dev/null; then
@@ -654,6 +655,11 @@ mkdir -p "$USER_HOME"
 chown "$SERVICE_USER":"$SERVICE_USER" "$USER_HOME"
 
 step_mark_done service_user
+fi
+
+# WireGuard hub port for FreeholdyNode agents (only when a firewall is active).
+if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
+    ufw allow 51820/udp >/dev/null 2>&1 && ok "ufw: UDP 51820 open for nodes (WG_PORT)"
 fi
 
 # ── 5. Permissions: docker group + surgical nginx perms + sudoers ───────────────

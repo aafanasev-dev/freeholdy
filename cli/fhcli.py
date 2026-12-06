@@ -602,6 +602,8 @@ def list_projects():
         type_style = "magenta" if ptype == "system" else "dim"
         is_compose = project.get("deploy_mode") == "compose"
         mode_chip = "  [green]· compose[/]" if is_compose else ""
+        if project.get("node"):
+            mode_chip += f"  [magenta]· node {project['node']}[/]"
         table = Table(
             box=box.ROUNDED,
             title=f"[bold cyan]{project['name']}[/]  [{type_style}]· {ptype}[/]{mode_chip}",
@@ -706,7 +708,9 @@ def list_plugins():
     default=True,
     help="Stream provision logs live (default: on). Use --no-follow to fire-and-forget.",
 )
-def plugin_add(plugin: str, project: str, follow: bool):
+@click.option("--node", "node", default=None, metavar="NODE",
+              help="Install it on this FreeholdyNode instead of the main server.")
+def plugin_add(plugin: str, project: str, follow: bool, node: str | None):
     """Create a new project from a plugin, then build + run its container.
 
     Runs the plugin's install.sh (if any), builds the image, and starts the
@@ -716,11 +720,15 @@ def plugin_add(plugin: str, project: str, follow: bool):
     Examples:
       fhcli plugin-add freeholdy-help mysite
       fhcli plugin-add freeholdy-help mysite --no-follow
+      fhcli plugin-add postgresql pg --node box1
     """
     _validate_project_name(project)
     console.print(f"Installing plugin [cyan]{plugin}[/] as project [bold cyan]{project}[/]…")
     with console.status("Creating project (certbot runs during creation)…"):
-        data = _post_or_409(f"/plugins/{plugin}/add", json={"project_name": project})
+        body = {"project_name": project}
+        if node:
+            body["node"] = node
+        data = _post_or_409(f"/plugins/{plugin}/add", json=body)
 
     if data is None:
         # 409: the project already exists. For an interactive plugin that's the retry
@@ -790,6 +798,45 @@ def plugin_add(plugin: str, project: str, follow: bool):
 
 
 # ── git key ────────────────────────────────────────────────────────────────────
+
+@cli.command("nodes")
+def list_nodes():
+    """List FreeholdyNode machines: status, WireGuard address, capacity and projects."""
+    nodes = _get("/nodes")
+    if not nodes:
+        console.print("[dim]No nodes. Add one: fhcli token-create mynode --role node, then on the "
+                      "machine run node/install.sh --domain DOMAIN --token TOKEN[/]")
+        return
+    colors = {"connected": "green", "tunnel_down": "yellow", "registering": "cyan", "offline": "red"}
+    table = Table(box=box.SIMPLE_HEAD)
+    for col in ("name", "status", "wg ip", "cpu", "ram free", "disk free", "proj"):
+        table.add_column(col, no_wrap=True)
+    for n in nodes:
+        hw = n.get("hardware") or {}
+        st = n.get("status", "?")
+        table.add_row(
+            n["name"], f"[{colors.get(st, 'white')}]{st}[/]", n.get("wg_ip") or "",
+            f"{hw.get('cpus') or '?'}×{hw.get('arch') or ''}",
+            f"{_fmt_size(hw.get('ram_avail'))}/{_fmt_size(hw.get('ram_total'))}",
+            f"{_fmt_size(hw.get('disk_avail'))}/{_fmt_size(hw.get('disk_total'))}",
+            str(n.get("projects", 0)),
+        )
+    console.print(table)
+
+
+@cli.command("node-remove")
+@click.argument("node")
+@click.option("--yes", "-y", is_flag=True, default=False, help="Skip confirmation prompt.")
+def node_remove(node: str, yes: bool):
+    """Remove a node and its WireGuard peer (refused while projects run on it).
+
+    The machine itself is untouched — stop the agent there with
+    `systemctl disable --now freeholdy-node`."""
+    if not yes:
+        click.confirm(f"Remove node '{node}'?", abort=True)
+    data = _delete(f"/nodes/{node}")
+    console.print(f"[green]✓[/] {data.get('message', 'removed')}")
+
 
 @cli.command("get-git-key")
 def get_git_key():
@@ -909,7 +956,7 @@ def list_tokens():
 
 @cli.command("token-create")
 @click.argument("name")
-@click.option("--role", type=click.Choice(["admin", "guest"]), default="admin",
+@click.option("--role", type=click.Choice(["admin", "guest", "node"]), default="admin",
               show_default=True, help="admin = full access; guest = one project only.")
 @click.option("--project", "-P", multiple=True,
               help="Project a guest token may act on (required with --role guest; repeat "
@@ -1111,7 +1158,7 @@ def _send_chunks(project: str, upload_id: str, path: str) -> int:
 
 
 def _chunked_upload(project: str, file_pairs: list[tuple[str, str]],
-                    env: str | None = None) -> dict:
+                    env: str | None = None, node: str | None = None) -> dict:
     """Zip the files, send the archive in CHUNK_SIZE pieces with a progress bar, and ask
     the server to reassemble + unzip + provision. Returns the completion response dict.
 
@@ -1134,6 +1181,8 @@ def _chunked_upload(project: str, file_pairs: list[tuple[str, str]],
             body = {"upload_id": upload_id, "total_size": total}
             if env:
                 body["env"] = env
+            if node:
+                body["node"] = node
             return _post(f"/projects/{project}/upload/complete", json=body)
     finally:
         os.unlink(tmp.name)
@@ -1168,12 +1217,14 @@ def _print_git_summary(data: dict) -> None:
 
 
 def _deploy_git(name: str, git_url: str, branch: str | None, follow: bool,
-                env: str | None = None) -> None:
+                env: str | None = None, node: str | None = None) -> None:
     """Deploy from a git repo: POST /git/add (clone + provision + build/run), then stream."""
     console.print(f"Cloning [cyan]{git_url}[/] into project [bold cyan]{name}[/]…")
     body = {"name": name, "git_url": git_url, "branch": branch}
     if env:
         body["env"] = env
+    if node:
+        body["node"] = node
     with console.status("Cloning + provisioning (certbot runs during deploy)…"):
         data = _post("/git/add", json=body)
     _print_git_summary(data)
@@ -1197,7 +1248,7 @@ def _deploy_git(name: str, git_url: str, branch: str | None, follow: bool,
 
 
 def _deploy_path(project: str, path: str, dest: str, follow: bool,
-                 env: str | None = None) -> None:
+                 env: str | None = None, node: str | None = None) -> None:
     """Deploy from a local file/folder: chunk-upload (provision + build/run), then stream."""
     file_pairs = _collect_files(path, dest)
     if not file_pairs:
@@ -1205,7 +1256,7 @@ def _deploy_path(project: str, path: str, dest: str, follow: bool,
         return
 
     console.print(f"Uploading [bold]{len(file_pairs)}[/] file(s) → [cyan]{project}[/]…")
-    data = _chunked_upload(project, file_pairs, env)
+    data = _chunked_upload(project, file_pairs, env, node)
     _report_upload(data)
 
     ws_path = data.get("ws_path")
@@ -1262,7 +1313,8 @@ def _docker_save(ref: str) -> str:
 
 
 def _deploy_image(project: str, archive: str, port: int | None, headless: bool,
-                  websocket: bool | None, follow: bool, env: str | None, source_label: str) -> None:
+                  websocket: bool | None, follow: bool, env: str | None, source_label: str,
+                  node: str | None = None) -> None:
     """Deploy a `docker save` archive: chunk-upload it raw, let the server inspect it, check
     the port choice against what the image EXPOSEs, then complete (load + tag + run) and
     stream the deploy log."""
@@ -1280,7 +1332,8 @@ def _deploy_image(project: str, archive: str, port: int | None, headless: bool,
     try:
         with console.status("Inspecting image…"):
             info = _post(f"/projects/{project}/upload/inspect-image",
-                         json={"upload_id": upload_id, "total_size": total}, timeout=600)
+                         json={"upload_id": upload_id, "total_size": total,
+                               **({"node": node} if node else {})}, timeout=600)
     except SystemExit:
         discard()
         raise
@@ -1311,6 +1364,8 @@ def _deploy_image(project: str, archive: str, port: int | None, headless: bool,
         body["websocket"] = websocket
     if env:
         body["env"] = env
+    if node:
+        body["node"] = node
     try:
         with console.status("Provisioning (certbot may run)…"):
             data = _post(f"/projects/{project}/upload/complete", json=body, timeout=600)
@@ -1356,9 +1411,12 @@ def _deploy_image(project: str, archive: str, port: int | None, headless: bool,
               help="Image only: no port, no URL — a background worker.")
 @click.option("--websocket/--no-websocket", default=None,
               help="Image only: nginx WebSocket upgrade headers (default: guessed from the image).")
+@click.option("--node", "node", default=None, metavar="NODE",
+              help="Run it on this FreeholdyNode (see `fhcli nodes`) instead of the main server. "
+                   "Fixed at creation: a project stays on the host it was first deployed to.")
 def deploy(name: str, source: str | None, branch: str | None, dest: str, follow: bool,
            env_file: str | None, image_ref: str | None, port: int | None, headless: bool,
-           websocket: bool | None):
+           websocket: bool | None, node: str | None):
     """Deploy a project from a local file/folder or a git repo. Creates it if new, redeploys
     if it already exists (a fresh blue/green version).
 
@@ -1393,6 +1451,7 @@ def deploy(name: str, source: str | None, branch: str | None, dest: str, follow:
       fhcli deploy myapp ./myapp.tar --port 8000              # a `docker save` archive
       fhcli deploy myapp --image myapp:latest --port 8000     # a local image
       fhcli deploy mybot --image mybot:latest --headless      # an image with no URL
+      fhcli deploy myapp ./myapp --node box1                  # run it on a node
     """
     _validate_project_name(name)
     env = _read_env_file(env_file) if env_file else None
@@ -1412,7 +1471,7 @@ def deploy(name: str, source: str | None, branch: str | None, dest: str, follow:
         archive = _docker_save(image_ref) if image_ref else source
         try:
             _deploy_image(name, archive, port, headless, websocket, follow, env,
-                          image_ref or source)
+                          image_ref or source, node)
         finally:
             if image_ref and os.path.exists(archive):
                 os.unlink(archive)
@@ -1422,7 +1481,7 @@ def deploy(name: str, source: str | None, branch: str | None, dest: str, follow:
         sys.exit(1)
 
     if _looks_like_git_url(source):
-        _deploy_git(name, source, branch, follow, env)
+        _deploy_git(name, source, branch, follow, env, node)
         return
 
     if not os.path.exists(source):
@@ -1431,7 +1490,7 @@ def deploy(name: str, source: str | None, branch: str | None, dest: str, follow:
             f"clone URL (https://…, ssh://…, or git@host:path)."
         )
         sys.exit(1)
-    _deploy_path(name, source, dest, follow, env)
+    _deploy_path(name, source, dest, follow, env, node)
 
 
 # Build + run is launched automatically by `fhcli deploy` (the server streams it back over

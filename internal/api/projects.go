@@ -467,6 +467,7 @@ type uploadCompleteIn struct {
 		ContainerPort *int    `json:"container_port"`
 		Headless      bool    `json:"headless"`
 		Websocket     *bool   `json:"websocket"`
+		Node          string  `json:"node" doc:"Deploy to this node instead of the main machine (a new project only; empty keeps it where it is)."`
 	}
 }
 
@@ -502,6 +503,10 @@ func (s *Server) uploadComplete(ctx context.Context, in *uploadCompleteIn) (*bod
 	}
 	p, _, err := core.GetOrCreateProject(name)
 	if err != nil {
+		os.Remove(zipPath)
+		return nil, err
+	}
+	if err := core.PlaceProject(p, b.Node); err != nil {
 		os.Remove(zipPath)
 		return nil, err
 	}
@@ -576,10 +581,23 @@ type imageInspectOut struct {
 	RepoTags     []string `json:"repo_tags"`
 }
 
-func inspectStagedImage(path string) (*image.Info, error) {
+// inspectStagedImage reads an uploaded archive and checks it can run on the target:
+// the main machine, or the named node.
+func inspectStagedImage(path, node string) (*image.Info, error) {
+	arch := ""
+	if node != "" {
+		n, err := models.GetNode(core.DB, node)
+		if err != nil {
+			return nil, err
+		}
+		if n == nil {
+			return nil, Err(http.StatusBadRequest, fmt.Sprintf("Node '%s' not found", node))
+		}
+		arch = n.Hardware.Arch
+	}
 	info, err := image.Inspect(path)
 	if err == nil {
-		err = image.CheckRunnable(info)
+		err = image.CheckRunnable(info, arch)
 	}
 	if err != nil {
 		var ue *image.UserError
@@ -596,6 +614,7 @@ type inspectImageIn struct {
 	Body        struct {
 		UploadID  string `json:"upload_id" required:"true"`
 		TotalSize *int64 `json:"total_size"`
+		Node      string `json:"node" doc:"Check the image against this node's architecture."`
 	}
 }
 
@@ -621,7 +640,7 @@ func (s *Server) uploadInspectImage(ctx context.Context, in *inspectImageIn) (*b
 	if err != nil {
 		return nil, err
 	}
-	info, err := inspectStagedImage(p)
+	info, err := inspectStagedImage(p, in.Body.Node)
 	if err != nil {
 		return nil, err
 	}
@@ -640,12 +659,15 @@ func (s *Server) completeImageUpload(name, staged string, in *uploadCompleteIn) 
 			os.Remove(archive)
 		}
 	}()
-	info, err := inspectStagedImage(staged)
+	info, err := inspectStagedImage(staged, b.Node)
 	if err != nil {
 		return UploadResponse{}, err
 	}
 	p, _, err := core.GetOrCreateProject(name)
 	if err != nil {
+		return UploadResponse{}, err
+	}
+	if err := core.PlaceProject(p, b.Node); err != nil {
 		return UploadResponse{}, err
 	}
 	if p.DeployMode == "compose" {

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -13,6 +12,7 @@ import (
 	"github.com/aafanasev-dev/freeholdy/internal/apierr"
 	"github.com/aafanasev-dev/freeholdy/internal/config"
 	"github.com/aafanasev-dev/freeholdy/internal/core"
+	"github.com/aafanasev-dev/freeholdy/internal/host"
 	"github.com/aafanasev-dev/freeholdy/internal/jobs"
 	"github.com/aafanasev-dev/freeholdy/internal/models"
 	"github.com/aafanasev-dev/freeholdy/internal/services/compose"
@@ -65,6 +65,7 @@ type addPluginIn struct {
 	PluginName string `path:"plugin_name"`
 	Body       struct {
 		ProjectName string `json:"project_name" required:"true"`
+		Node        string `json:"node" doc:"Install on this node instead of the main machine."`
 	}
 }
 
@@ -79,12 +80,18 @@ func (s *Server) addPlugin(ctx context.Context, in *addPluginIn) (*created[Plugi
 	if pl == nil {
 		return nil, Err(http.StatusNotFound, fmt.Sprintf("Plugin '%s' not found", in.PluginName))
 	}
+	nodeID, err := core.ResolveNode(in.Body.Node)
+	if err != nil {
+		return nil, err
+	}
+	if nodeID != nil && pl.Type == "system" {
+		return nil, Err(http.StatusBadRequest, fmt.Sprintf("Plugin '%s' is part of freeholdy itself and runs on the main machine", pl.Name))
+	}
 	var out PluginAddResponse
-	var err error
 	if pl.DeployMode == "compose" {
-		out, err = s.addComposePlugin(pl, in.Body.ProjectName)
+		out, err = s.addComposePlugin(pl, in.Body.ProjectName, nodeID)
 	} else {
-		out, err = s.addDockerfilePlugin(pl, in.Body.ProjectName)
+		out, err = s.addDockerfilePlugin(pl, in.Body.ProjectName, nodeID)
 	}
 	if err != nil {
 		return nil, err
@@ -116,11 +123,12 @@ func (s *Server) assertNewProject(name string) error {
 
 func resolvePrefix(pl *plugin.Plugin, project string) *string { return pl.ResolveDomainPrefix(project) }
 
-func (s *Server) createDockerfileProject(pl *plugin.Plugin, name string) (*models.Project, error) {
+func (s *Server) createDockerfileProject(pl *plugin.Plugin, name string, nodeID *int64) (*models.Project, error) {
 	if err := s.assertNewProject(name); err != nil {
 		return nil, err
 	}
 	p := models.NewProject(name)
+	p.NodeID = nodeID
 	p.Type = pl.Type
 	p.DisplayOrder = core.NextDisplayOrder()
 	p.Source = ptr("plugin")
@@ -143,8 +151,8 @@ func (s *Server) createDockerfileProject(pl *plugin.Plugin, name string) (*model
 	return p, p.Save(s.DB)
 }
 
-func (s *Server) addDockerfilePlugin(pl *plugin.Plugin, name string) (PluginAddResponse, error) {
-	p, err := s.createDockerfileProject(pl, name)
+func (s *Server) addDockerfilePlugin(pl *plugin.Plugin, name string, nodeID *int64) (PluginAddResponse, error) {
+	p, err := s.createDockerfileProject(pl, name, nodeID)
 	if err != nil {
 		return PluginAddResponse{}, err
 	}
@@ -189,11 +197,12 @@ func installEnv(pl *plugin.Plugin, project, projectDir string) []string {
 	)
 }
 
-func (s *Server) stageComposePlugin(pl *plugin.Plugin, name string) (*models.Project, string, error) {
+func (s *Server) stageComposePlugin(pl *plugin.Plugin, name string, nodeID *int64) (*models.Project, string, error) {
 	if err := s.assertNewProject(name); err != nil {
 		return nil, "", err
 	}
 	p := models.NewProject(name)
+	p.NodeID = nodeID
 	p.Type = pl.Type
 	p.DeployMode = "compose"
 	p.DisplayOrder = core.NextDisplayOrder()
@@ -215,11 +224,16 @@ func (s *Server) stageComposePlugin(pl *plugin.Plugin, name string) (*models.Pro
 	return p, dir, nil
 }
 
-func runInstallPhase(script, dir string, env []string, phase string) {
-	cmd := exec.Command("bash", script, phase)
-	cmd.Dir, cmd.Env = dir, env
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	cmd.Run()
+// runInstallPhase runs a plugin install.sh phase on the project's host, synchronously.
+// On a node the project's files are mirrored there first and what install.sh generated
+// (.env, secrets) is brought back afterwards, so the main server's copy stays the truth.
+func runInstallPhase(name, script, dir string, env []string, phase string) {
+	h := core.SyncedHost(name)
+	proc, err := h.Start(host.StartCmd{Argv: []string{"bash", script, phase}, Dir: dir, Env: env, Stdout: os.Stdout, Stderr: os.Stderr})
+	if err == nil {
+		proc.Wait()
+	}
+	core.PullProject(name)
 }
 
 // finishComposePlugin: provision nginx/SSL per exposed service, deploy, and run the post
@@ -244,13 +258,13 @@ func (s *Server) finishComposePlugin(pl *plugin.Plugin, p *models.Project, dir s
 		return "", err
 	}
 	if script != "" && fileExistsAPI(script) {
-		go runInstallPhase(script, dir, env, "post")
+		go runInstallPhase(p.Name, script, dir, env, "post")
 	}
 	return key, nil
 }
 
-func (s *Server) addComposePlugin(pl *plugin.Plugin, name string) (PluginAddResponse, error) {
-	p, dir, err := s.stageComposePlugin(pl, name)
+func (s *Server) addComposePlugin(pl *plugin.Plugin, name string, nodeID *int64) (PluginAddResponse, error) {
+	p, dir, err := s.stageComposePlugin(pl, name, nodeID)
 	if err != nil {
 		return PluginAddResponse{}, err
 	}
@@ -262,7 +276,7 @@ func (s *Server) addComposePlugin(pl *plugin.Plugin, name string) (PluginAddResp
 	if pl.HasInstall {
 		script = filepath.Join(dir, "install.sh")
 		if fileExistsAPI(script) {
-			runInstallPhase(script, dir, env, "pre")
+			runInstallPhase(p.Name, script, dir, env, "pre")
 		}
 	}
 	key, err := s.finishComposePlugin(pl, p, dir, env, script)
@@ -340,7 +354,8 @@ func (s *Server) installSession(w http.ResponseWriter, r *http.Request) {
 	}
 	defer ws.Release(key)
 	c.Send("ready")
-	code, err := ws.RunSession(c, argv, dir, env, key, "install", false)
+	code, err := ws.RunSession(c, core.SyncedHost(name), argv, dir, env, key, "install", false)
+	core.PullProject(name)
 	if err != nil {
 		c.Reject(1011, err.Error())
 		return

@@ -13,8 +13,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"net"
 	"net/http"
 	"os"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humachi"
@@ -32,7 +34,21 @@ type Server struct {
 
 type ctxKey int
 
-const bearerKey ctxKey = 1
+const (
+	bearerKey ctxKey = 1
+	// clientIPKey is the caller's address: nginx's X-Real-IP, else the socket peer.
+	clientIPKey ctxKey = 2
+)
+
+func clientIP(req *http.Request) string {
+	if ip := strings.TrimSpace(req.Header.Get("X-Real-IP")); ip != "" {
+		return ip
+	}
+	if h, _, err := net.SplitHostPort(req.RemoteAddr); err == nil {
+		return h
+	}
+	return req.RemoteAddr
+}
 
 // New builds the router with every route registered.
 func New(conn *sql.DB) *Server {
@@ -41,6 +57,7 @@ func New(conn *sql.DB) *Server {
 	r.Use(cors, slashAliases, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			ctx := context.WithValue(req.Context(), bearerKey, bearer(req))
+			ctx = context.WithValue(ctx, clientIPKey, clientIP(req))
 			next.ServeHTTP(w, req.WithContext(ctx))
 		})
 	})
@@ -71,6 +88,7 @@ func New(conn *sql.DB) *Server {
 	s.registerBackups()
 	s.registerPlugins()
 	s.registerGitSystem()
+	s.registerNodes()
 	return s
 }
 

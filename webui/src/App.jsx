@@ -753,12 +753,15 @@ const InstallPluginModal = ({ token, plugin, onClose, onInstalled }) => {
   const [name, setName] = useState(plugin.name);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const allNodes = useNodes(token);
+  const nodes = plugin.type === "system" ? [] : allNodes;   // freeholdy's own parts stay here
+  const [node, setNode] = useState("");
 
   const submit = async () => {
     if (!name.trim()) return setError("Project name is required");
     setError(""); setBusy(true);
     try {
-      const data = await mkApi(token).post(`/plugins/${plugin.name}/add`, { project_name: name.trim() });
+      const data = await mkApi(token).post(`/plugins/${plugin.name}/add`, { project_name: name.trim(), ...(node ? { node } : {}) });
       onInstalled(data);
       onClose();
     } catch (e) { setError(e.message); }
@@ -774,6 +777,8 @@ const InstallPluginModal = ({ token, plugin, onClose, onInstalled }) => {
       <Field label="PROJECT NAME" style={{ marginBottom: "12px" }}>
         <TextIn value={name} onChange={setName} placeholder="myapp" />
       </Field>
+      <TargetPicker nodes={nodes} value={node} onChange={setNode}
+        note="Web traffic reaches it through this server. Ports the plugin publishes itself (mail, UDP media, VPN…) open on the node's own address — forward them on its router if it is behind NAT." />
       {error && <Err msg={error} />}
       <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "12px" }}>
         <Btn v="ghost" onClick={onClose} disabled={busy}>cancel</Btn>
@@ -809,7 +814,7 @@ const stripRoot = (p) => p.split("/").slice(1).join("/") || p;
 // redeploy) and DeployForm (new project). Mirrors `fhcli deploy` with a local path.
 // `env` (optional dotenv text) is stored server-side before provisioning, so the first
 // container this deploy starts already has those variables — see DeployForm.
-const chunkedDeploy = async (api, project, entries, onProgress, env = null) => {
+const chunkedDeploy = async (api, project, entries, onProgress, env = null, node = "") => {
   const fileMap = {};
   for (const { file, rel } of entries) fileMap[rel] = new Uint8Array(await file.arrayBuffer());
   const zipped = await new Promise((resolve, reject) =>
@@ -826,6 +831,7 @@ const chunkedDeploy = async (api, project, entries, onProgress, env = null) => {
   }
   const body = { upload_id: uploadId, total_size: total };
   if (env) body.env = env;
+  if (node) body.node = node;
   return api.post(`/projects/${project}/upload/complete`, body);
 };
 
@@ -863,7 +869,7 @@ const ProgressBar = ({ progress, label = "sending" }) => progress ? (
 // (2) the user picks the port nginx proxies to (or none: a background worker) and confirms
 // the WebSocket guess, and `upload/complete` with `kind: "image"` provisions + launches.
 // A staged archive that is never deployed is discarded (button, or on unmount).
-const ImageDeploy = ({ token, project, env, onDeployed, onCancel, disabled }) => {
+const ImageDeploy = ({ token, project, env, node = "", onDeployed, onCancel, disabled }) => {
   const [file, setFile] = useState(null);
   const [progress, setProgress] = useState(null);
   const [staged, setStaged] = useState(null);     // { project, uploadId, total, info }
@@ -891,7 +897,7 @@ const ImageDeploy = ({ token, project, env, onDeployed, onCancel, disabled }) =>
       const { uploadId, total } = await chunkedSend(api, project, file, setProgress);
       const st = { project, uploadId, total, info: null };
       stagedRef.current = st;
-      const info = await api.post(`/projects/${project}/upload/inspect-image`, { upload_id: uploadId, total_size: total });
+      const info = await api.post(`/projects/${project}/upload/inspect-image`, { upload_id: uploadId, total_size: total, ...(node ? { node } : {}) });
       st.info = info;
       setStaged({ ...st });
       setChoice(info.ports.length ? String(info.ports[0]) : "headless");
@@ -911,6 +917,7 @@ const ImageDeploy = ({ token, project, env, onDeployed, onCancel, disabled }) =>
       const body = { upload_id: st.uploadId, total_size: st.total, kind: "image", container_port: port, headless };
       if (!headless) body.websocket = ws;
       if (env) body.env = env;
+      if (node) body.node = node;
       const data = await mkApi(token).post(`/projects/${st.project}/upload/complete`, body);
       stagedRef.current = null;   // consumed by the server
       saveProjectDeploy(st.project, { srcKind: "image", gitUrl: "", branch: "", label: `image ${file.name}` });
@@ -1061,7 +1068,7 @@ const UploadModal = ({ token, project, onClose, onUploaded, onDeploy }) => {
       if (mode === "git") {
         if (!gitUrl.trim()) { setBusy(false); return setError("Git URL is required"); }
         // Same idempotent get-or-create-then-redeploy path as DeployForm's git tab.
-        const data = await mkApi(token).post("/git/add", { name: project, git_url: gitUrl.trim(), branch: branch.trim() || null, env: env.trim() || null });
+        const data = await mkApi(token).post("/git/add", { name: project, git_url: gitUrl.trim(), branch: branch.trim() || null, env: env.trim() || null, ...(node ? { node } : {}) });
         saveProjectDeploy(project, { srcKind: "git", gitUrl: gitUrl.trim(), branch: branch.trim(), label: gitUrl.trim() });
         onDeploy && onDeploy(data);   // git always provisions → stream the build in InstallPane
         onClose();
@@ -2182,6 +2189,10 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
             )}
             <SourceIcon source={project.source} />
             <span style={{ color: C.txt, fontFamily: C.ff, fontSize: "16px", fontWeight: 600 }}>{project.name}</span>
+            {project.node && (
+              <span title={`Runs on node ${project.node} (proxied over WireGuard)`}
+                style={{ color: C.purple, background: C.purpleFill, border: `1px solid ${C.purpleBd}`, fontFamily: C.ff, fontSize: "11px", letterSpacing: "0.08em", padding: "1px 7px", borderRadius: "7px" }}>🖧 {project.node}</span>
+            )}
             {isCompose && (
               <span style={{ color: C.blue, background: C.blueFill, border: `1px solid ${C.blueBd}`, fontFamily: C.ff, fontSize: "11px", letterSpacing: "0.08em", padding: "1px 7px", borderRadius: "7px" }}>compose</span>
             )}
@@ -2376,6 +2387,8 @@ const DeployForm = ({ token, onDeployed, onSynced, onCancel }) => {
   const [result, setResult] = useState(null);
   const recentGit = useMemo(() => getRecentGitUrls(), []);
   const dirRef = useRef();
+  const nodes = useNodes(token);
+  const [node, setNode] = useState("");          // "" = this server
 
   // React drops the non-standard directory attributes, so set them on mount / mode switch.
   useEffect(() => {
@@ -2403,7 +2416,7 @@ const DeployForm = ({ token, onDeployed, onSynced, onCancel }) => {
         onDeployed(data);   // git always provisions (or 400s) → stream the build
       } else {
         if (!entries.length) { setBusy(false); return setError("Select a file or folder first"); }
-        const data = await chunkedDeploy(api, name.trim(), entries, setProgress, env.trim() || null);
+        const data = await chunkedDeploy(api, name.trim(), entries, setProgress, env.trim() || null, node);
         saveProjectDeploy(name.trim(), { srcKind, gitUrl: "", branch: "", label: describeSelection(srcKind, entries, rootName) });
         if (data.provisioned && data.ws_path) { onDeployed(data); return; }
         setResult(data); onSynced && onSynced();   // no manifest — plain file sync, nothing built
@@ -2437,6 +2450,9 @@ const DeployForm = ({ token, onDeployed, onSynced, onCancel }) => {
             <span style={{ color: C.dim }}> · created automatically if new</span>
           </div>
         </Field>
+
+        <TargetPicker nodes={nodes} value={node} onChange={setNode}
+          note="Builds and runs on that machine; this server keeps the files, nginx and the certificate, and proxies over WireGuard." />
 
         <div style={{ display: "flex", gap: "8px" }}>
           {tab("files", "files / folder")}
@@ -2493,7 +2509,7 @@ const DeployForm = ({ token, onDeployed, onSynced, onCancel }) => {
         />
 
         {mode === "image" ? (
-          <ImageDeploy token={token} project={/^[a-z0-9][a-z0-9-]*[a-z0-9]$/.test(slug) ? slug : ""} env={env.trim() || null}
+          <ImageDeploy token={token} project={/^[a-z0-9][a-z0-9-]*[a-z0-9]$/.test(slug) ? slug : ""} env={env.trim() || null} node={node}
                        onDeployed={onDeployed} onCancel={onCancel} />
         ) : <>
         <div style={{ color: C.muted, fontFamily: C.ff, fontSize: "12px", lineHeight: "1.6", background: C.s1, border: `1px solid ${C.bd}`, borderRadius: "14px", padding: "10px 12px" }}>
@@ -2656,6 +2672,216 @@ const ProjectPicker = ({ projects, selected, onToggle }) => (
 // back — everything else 403s server-side (app/auth.py). The scope can be changed later
 // without re-minting (PUT /tokens/{id}/projects). The plaintext exists only in the create
 // response, so it is shown once, here.
+// ── Nodes (FreeholdyNode agents) ──────────────────────────────────────────────
+// Remote machines joined over WireGuard. A node runs the projects deployed to it; nginx
+// on this server still terminates TLS and proxies over the tunnel.
+const NODE_STATUS = {
+  connected:   { color: C.green, label: "connected" },
+  tunnel_down: { color: C.amber, label: "tunnel down" },
+  registering: { color: C.blue,  label: "registering" },
+  offline:     { color: C.red,   label: "offline" },
+};
+
+const ago = (iso) => {
+  if (!iso) return "never";
+  const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.round(s / 60)}m ago`;
+  if (s < 86400) return `${Math.round(s / 3600)}h ago`;
+  return `${Math.round(s / 86400)}d ago`;
+};
+
+// A capacity gauge: used share of total, coloured by how full it is.
+const Gauge = ({ label, total, avail }) => {
+  const used = total && avail != null ? total - avail : null;
+  const pct = total ? Math.round((used / total) * 100) : 0;
+  const col = pct >= 90 ? C.red : pct >= 75 ? C.amber : C.money;
+  return (
+    <div style={{ minWidth: 0 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12px", color: C.muted, fontFamily: C.ff }}>
+        <span>{label}</span>
+        <span style={{ color: C.txt }}>{total ? `${fmtSize(avail)} free of ${fmtSize(total)}` : "—"}</span>
+      </div>
+      <div style={{ background: C.s3, borderRadius: "999px", height: "6px", overflow: "hidden", marginTop: "6px" }}>
+        <div style={{ background: col, height: "100%", width: `${pct}%` }} />
+      </div>
+    </div>
+  );
+};
+
+const NodeCard = ({ node, onPing, onRemove, busy }) => {
+  const st = NODE_STATUS[node.status] || { color: C.muted, label: node.status };
+  const hw = node.hardware || {};
+  const row = (k, v) => (
+    <div style={{ display: "flex", gap: "8px", fontSize: "12px", fontFamily: C.ff }}>
+      <span style={{ color: C.dim, minWidth: 92 }}>{k}</span>
+      <span style={{ color: C.txt, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{v || "—"}</span>
+    </div>
+  );
+  return (
+    <div style={{ background: C.s1, border: `1px solid ${C.bd}`, borderRadius: "14px", padding: "16px", boxShadow: C.shadow, display: "flex", flexDirection: "column", gap: "12px" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>
+          <span style={{ fontSize: "18px" }}>🖧</span>
+          <span style={{ color: C.txt, fontSize: "16px", fontWeight: 600 }}>{node.name}</span>
+          <span style={{ color: st.color, fontSize: "12px", display: "flex", alignItems: "center", gap: "5px", fontFamily: C.ff }}>
+            <span style={{ fontSize: "9px" }}>●</span>{st.label}
+          </span>
+        </div>
+        <div style={{ display: "flex", gap: "6px" }}>
+          <Btn sm onClick={onPing} busy={busy === "ping"} title="Ask the agent directly over WireGuard">ping</Btn>
+          <Btn sm v="danger" onClick={onRemove} disabled={node.projects > 0}
+               title={node.projects > 0 ? "Remove its projects first" : "Remove this node and its WireGuard peer"}>remove</Btn>
+        </div>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+        <Gauge label="RAM" total={hw.ram_total} avail={hw.ram_avail} />
+        <Gauge label="Disk" total={hw.disk_total} avail={hw.disk_avail} />
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "4px 16px" }}>
+        {row("CPU", hw.cpus ? `${hw.cpus} × ${hw.cpu_model || hw.arch}` : null)}
+        {row("load", hw.load1)}
+        {row("system", [hw.os, hw.arch].filter(Boolean).join(" · "))}
+        {row("docker", hw.docker_version)}
+        {row("WireGuard", node.wg_ip)}
+        {row("endpoint", node.endpoint || node.public_ip)}
+        {row("last seen", ago(node.last_seen_at))}
+        {row("handshake", node.last_handshake ? ago(node.last_handshake) : "none yet")}
+        {row("projects", String(node.projects))}
+        {row("agent", hw.agent_version)}
+      </div>
+      {node.ping_ms != null && (
+        <div style={{ color: C.green, fontSize: "12px", fontFamily: C.ff }}>agent answered in {node.ping_ms} ms</div>
+      )}
+    </div>
+  );
+};
+
+const NodesPanel = ({ token }) => {
+  const [nodes, setNodes] = useState(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(null);       // { name, what }
+  const [confirm, setConfirm] = useState(null); // node awaiting removal
+  const [invite, setInvite] = useState(null);   // { token } of a freshly minted node token
+  const [copied, setCopied] = useState("");
+  const client = mkApi(token);
+
+  const load = async () => {
+    try { setNodes(await client.get("/nodes")); setError(""); }
+    catch (e) { setError(e.message); }
+  };
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 15000);
+    return () => clearInterval(t);
+  }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  const ping = async (n) => {
+    setBusy({ name: n.name, what: "ping" }); setError("");
+    try {
+      const d = await client.post(`/nodes/${n.name}/ping`);
+      setNodes(list => list.map(x => x.name === n.name ? d : x));
+    } catch (e) { setError(`${n.name}: ${e.message}`); }
+    finally { setBusy(null); }
+  };
+
+  const remove = async () => {
+    const n = confirm;
+    setBusy({ name: n.name, what: "remove" });
+    try { await client.del(`/nodes/${n.name}`); setConfirm(null); load(); }
+    catch (e) { setError(e.message); setConfirm(null); }
+    finally { setBusy(null); }
+  };
+
+  const addNode = async () => {
+    setError("");
+    try {
+      const d = await client.post("/tokens", { name: `node ${new Date().toISOString().slice(0, 16).replace("T", " ")}`, role: "node", projects: [] });
+      setInvite(d); setCopied("");
+    } catch (e) { setError(e.message); }
+  };
+
+  const command = invite
+    ? `curl -fsSL https://raw.githubusercontent.com/aafanasev-dev/freeholdy/main/node/install.sh | sudo bash -s -- --domain ${DOMAIN} --token ${invite.token}`
+    : "";
+  const copy = (what, text) => {
+    navigator.clipboard?.writeText(text).then(() => setCopied(what)).catch(() => {});
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", flexWrap: "wrap" }}>
+        <div style={{ color: C.muted, fontSize: "13px", fontFamily: C.ff, maxWidth: 720 }}>
+          Nodes are other machines — VMs or boxes behind NAT — that run projects for this server.
+          They connect over WireGuard; nginx here keeps serving their subdomains. Pick a node as the
+          target when you deploy.
+        </div>
+        <Btn v="primary" onClick={addNode}>＋ Add node</Btn>
+      </div>
+      <Err msg={error} />
+      {invite && (
+        <div style={{ background: C.s1, border: `1px solid ${C.moneyBd}`, borderRadius: "14px", padding: "16px", display: "flex", flexDirection: "column", gap: "10px" }}>
+          <div style={{ color: C.txt, fontWeight: 600 }}>Run this on the new machine (Ubuntu, as root):</div>
+          <code style={{ background: C.s3, borderRadius: "10px", padding: "10px 12px", fontFamily: C.mono, fontSize: "12px", color: C.txt, wordBreak: "break-all" }}>{command}</code>
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+            <Btn sm v="primary" onClick={() => copy("cmd", command)}>{copied === "cmd" ? "copied ✓" : "copy command"}</Btn>
+            <Btn sm onClick={() => copy("tok", invite.token)}>{copied === "tok" ? "copied ✓" : "copy token only"}</Btn>
+            <Btn sm onClick={() => setInvite(null)}>done</Btn>
+            <span style={{ color: C.dim, fontSize: "12px", fontFamily: C.ff }}>
+              The token is shown once. It can only register nodes — revoke it in Tokens when you are done.
+              This server needs UDP 51820 open.
+            </span>
+          </div>
+        </div>
+      )}
+      {nodes === null ? (
+        <div style={{ color: C.muted, fontFamily: C.ff, fontSize: "13px" }}>loading nodes…</div>
+      ) : nodes.length === 0 ? (
+        <div style={{ border: `1px dashed ${C.bd}`, borderRadius: "14px", padding: "40px", textAlign: "center", color: C.dim, fontFamily: C.ff, fontSize: "13px" }}>
+          no nodes yet — use <span style={{ color: C.txt }}>＋ Add node</span> to connect a machine
+        </div>
+      ) : (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(420px, 1fr))", gap: "14px" }}>
+          {nodes.map(n => (
+            <NodeCard key={n.name} node={n}
+              busy={busy?.name === n.name ? busy.what : null}
+              onPing={() => ping(n)} onRemove={() => setConfirm(n)} />
+          ))}
+        </div>
+      )}
+      {confirm && (
+        <ConfirmModal message={`Remove node '${confirm.name}'? Its WireGuard peer is dropped; the machine itself is left as it is (uninstall the agent there separately).`}
+          loading={busy?.what === "remove"} onConfirm={remove} onCancel={() => setConfirm(null)} />
+      )}
+    </div>
+  );
+};
+
+// A deploy target picker: the main machine or a connected node. Renders nothing until
+// at least one node exists, so a single-server setup sees no change.
+const useNodes = (token) => {
+  const [nodes, setNodes] = useState([]);
+  useEffect(() => {
+    mkApi(token).get("/nodes").then(setNodes).catch(() => setNodes([]));
+  }, [token]);
+  return nodes;
+};
+
+const TargetPicker = ({ nodes, value, onChange, note }) => !nodes.length ? null : (
+  <Field label="Run on">
+    <select value={value} onChange={e => onChange(e.target.value)}
+      style={{ background: C.s3, color: C.txt, border: `1px solid ${C.bd}`, borderRadius: "10px", padding: "8px 10px", fontFamily: C.ff, fontSize: "13px", width: "100%" }}>
+      <option value="">this server (main machine)</option>
+      {nodes.map(n => (
+        <option key={n.name} value={n.name} disabled={n.status !== "connected"}>
+          node {n.name}{n.status !== "connected" ? ` — ${(NODE_STATUS[n.status] || {}).label || n.status}` : ` — ${fmtSize(n.hardware?.ram_avail)} RAM, ${fmtSize(n.hardware?.disk_avail)} disk free`}
+        </option>
+      ))}
+    </select>
+    {note && value && <div style={{ color: C.dim, fontSize: "12px", marginTop: "6px", fontFamily: C.ff }}>{note}</div>}
+  </Field>
+);
+
 const TokensPanel = ({ token, projects, me, onCancel }) => {
   const [tokens, setTokens] = useState(null);
   const [error, setError] = useState("");
@@ -3421,6 +3647,7 @@ const Dashboard = ({ token, onLogout }) => {
   const [showBaseDomain, setShowBaseDomain] = useState(false);
   const [showTokens, setShowTokens] = useState(false);
   const [showBackups, setShowBackups] = useState(false);
+  const [showNodes, setShowNodes] = useState(false);
   const [me, setMe] = useState(null);          // { id, name, role, projects[] } — GET /tokens/me
   const [railOpen, setRailOpen] = useState(false);   // mobile: off-canvas nav rail
   const [activeLog, setActiveLog] = useState(null);
@@ -3561,11 +3788,12 @@ const Dashboard = ({ token, onLogout }) => {
   // The left-rail panels are mutually exclusive and replace the projects view. Keeping the
   // reset in one place means adding a panel is one setter here rather than an edit inside
   // every other nav item's onClick. `showOnly()` with no setter is the Projects view.
-  const PANELS = [setShowTokens, setShowBackups, setShowDeploy, setShowPlugins];
+  const PANELS = [setShowTokens, setShowBackups, setShowDeploy, setShowPlugins, setShowNodes];
   const showOnly = (setter) => { PANELS.forEach(set => set(set === setter)); };
 
-  const projectsView = !showTokens && !showBackups && !showDeploy && !showPlugins;
+  const projectsView = !showTokens && !showBackups && !showDeploy && !showPlugins && !showNodes;
   const sectionTitle = showTokens ? "Tokens"
+    : showNodes ? "Nodes"
     : showBackups ? "Backups"
     : showDeploy ? "Deploy"
     : showPlugins ? "Plugins"
@@ -3690,6 +3918,11 @@ const Dashboard = ({ token, onLogout }) => {
         <div style={{ flex: 1 }}>
           <NavItem icon="▣" label="Projects" active={projectsView}
             onClick={() => { showOnly(); setRailOpen(false); }} />
+          {isAdmin && (
+            <NavItem icon="🖧" label="Nodes" active={showNodes}
+              title="Other machines that run projects for this server, connected over WireGuard"
+              onClick={() => { showOnly(setShowNodes); setRailOpen(false); }} />
+          )}
           {/* Creating projects, installing plugins, the server SSH key and token management
               are all admin-only on the API — a guest never sees them. Backups are not: a guest
               may take, download and delete *manual* backups of the projects it is scoped to.
@@ -3769,6 +4002,8 @@ const Dashboard = ({ token, onLogout }) => {
           {showPlugins && (
             <PluginPanel token={token} onInstalled={handleInstalled} onCancel={() => showOnly()} />
           )}
+
+          {showNodes && <NodesPanel token={token} />}
 
           {showTokens && (
             <TokensPanel token={token} projects={projects} me={me} onCancel={() => setShowTokens(false)} />
