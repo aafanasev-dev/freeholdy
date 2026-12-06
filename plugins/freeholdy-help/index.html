@@ -339,15 +339,23 @@
     <a href="#deploy-git" class="sub">From git</a>
     <a href="#deploy-image" class="sub">From a prebuilt image</a>
     <a href="#deploy-plugins" class="sub">From plugins</a>
+    <a href="#deploy-compose" class="sub">Compose stacks</a>
+    <a href="#custom-domains" class="sub">Custom domains</a>
+    <a href="#tcp-endpoints" class="sub">Raw TCP endpoints</a>
+    <a href="#nginx-extra" class="sub">Custom nginx directives</a>
     <a href="#plugin-catalog">Plugin catalog</a>
+    <a href="#plugin-authoring" class="sub">Writing your own plugin</a>
     <a href="#versions-rollback">Versions &amp; rollback</a>
     <a href="#backups">Backups</a>
+    <a href="#backup-targets" class="sub">Backup destinations</a>
+    <a href="#restore-db" class="sub">Restoring the database</a>
     <a href="#env-vars">Environment variables</a>
     <a href="#env-scopes" class="sub">Scopes</a>
     <a href="#env-apply" class="sub">Applying changes</a>
     <a href="#env-first-start" class="sub">The first start</a>
     <a href="#logs-shell">Logs &amp; shell</a>
     <a href="#volumes">Volumes &amp; data</a>
+    <a href="#runtime">How projects run</a>
     <a href="#api">API</a>
     <a href="#api-endpoints" class="sub">Endpoints</a>
     <a href="#api-streaming" class="sub">Streaming logs</a>
@@ -388,11 +396,19 @@
             The web UI's project list. Each card is one project — a
             <code>dockerfile</code> project has a single container row; a <code>compose</code>
             project lists every service, with the internal ones marked
-            <code>unproxied</code> (no subdomain, no port of their own). Admins can drag a
-            card by its <code>⠿</code> handle to reorder the list; the order is saved on the
-            server, so every browser sees the same arrangement.
+            <code>unproxied</code> (no subdomain, no port of their own). A pictogram in front of
+            the name shows how the project was last deployed: from a folder, from git, from an
+            image archive, or as a plugin. Next to it are the creation and last-deploy dates.
           </figcaption>
         </figure>
+        <p>
+          The sort bar above the list offers <strong>manual</strong>, <strong>A–Z</strong>,
+          <strong>last deploy</strong> and <strong>install way</strong>. <em>manual</em> is the
+          order saved on the server: admins drag a card by its <code>⠿</code> handle, and every
+          browser sees the same arrangement. The other three only rearrange your current view.
+          They are never saved, and dragging is off while one of them is active. Clicking
+          <em>manual</em> loads the saved order again.
+        </p>
       </section>
 
       <section id="installation">
@@ -663,6 +679,14 @@ fhcli base-domain new-domain.com --reassign-custom-domains # also drop custom do
           Add <code>--env .env</code> to store the project's
           <a href="#env-vars">environment variables</a> before the container first starts.
         </p>
+        <p>
+          <strong>Plain file sync.</strong> A folder with neither a <code>Dockerfile</code> nor a
+          <code>docker-compose.yml</code> in its root is just copied to the server. Nothing is
+          built or started, and a new project stays <code>pending</code> until a manifest
+          arrives. <code>--dest DIR</code> uploads into a sub-directory of the project instead of
+          its root, for example to refresh static files:
+        </p>
+        <pre><code>fhcli deploy myapp ./assets --dest static</code></pre>
 
         <h2 id="deploy-git">From git</h2>
         <pre><code>fhcli deploy mysite https://github.com/owner/repo.git
@@ -751,6 +775,101 @@ fhcli plugin-add nextcloud mycloud  # install one as project "mycloud"</code></p
             close the page — reconnecting re-attaches to the same log.
           </figcaption>
         </figure>
+
+        <h2 id="deploy-compose">Compose stacks</h2>
+        <p>
+          In a <code>docker-compose.yml</code>, a service gets a URL only if it publishes a
+          <strong>TCP port</strong> (<code>ports:</code>). freeholdy binds that port to a free
+          local port, serves it at <code>{service}.{project}.your_domain.com</code> and issues its
+          certificate. Every other service runs as usual but is shown as
+          <code>unproxied</code>: internal databases and caches, UDP-only services, and services
+          on the host network. You can still see their status, read their logs and open a shell
+          in them.
+        </p>
+        <ul>
+          <li>Port bindings you write yourself are kept. A mail server's SMTP port or a UDP port
+              published by the stack stays published exactly as in your file.</li>
+          <li>WebSocket support is detected automatically: if a service's block mentions
+              <code>websocket</code>, <code>ws://</code> or <code>socket.io</code>, nginx gets the
+              upgrade headers. For a single-container project the <code>Dockerfile</code> is
+              scanned the same way.</li>
+          <li>A project's mode is fixed by its first deploy. To switch between
+              <code>Dockerfile</code> and compose, remove the project and deploy again.</li>
+        </ul>
+
+        <h2 id="custom-domains">Custom domains</h2>
+        <p>
+          Any project, or any exposed compose service, can be served at a domain of your own
+          instead of its auto-generated subdomain. Point the domain's DNS record at the server
+          first, then:
+        </p>
+        <pre><code>fhcli domain myapp app.acme.com        # a single-container project
+fhcli domain mystack acme.com -s web    # one service of a compose stack
+fhcli domain myapp --clear             # back to myapp.your_domain.com</code></pre>
+        <p>
+          freeholdy rewrites the nginx config and requests a Let's Encrypt certificate for the
+          new name. If DNS has not reached the server yet, the project is served over plain HTTP
+          until it does. Then run <code>fhcli ssl myapp</code> (single-container projects) or set
+          the domain again (compose services).
+        </p>
+        <p>
+          A custom domain stays across redeploys and rollbacks. When you
+          <a href="#base-domain">change the base domain</a>, custom domains are kept unless you
+          pass <code>--reassign-custom-domains</code>. A <a href="#deploy-folder">headless</a>
+          project has no URL, so it cannot have a domain.
+        </p>
+
+        <h2 id="tcp-endpoints">Raw TCP endpoints</h2>
+        <p>
+          The postgresql and kafka plugins serve plain TCP instead of HTTP, and any compose stack
+          of your own can do the same. Mark the service with a label:
+        </p>
+        <pre><code>services:
+  db:
+    image: postgres:17
+    ports: ["5432"]
+    labels:
+      freeholdy.proxy: tcp</code></pre>
+        <p>
+          The service still gets a subdomain and a Let's Encrypt certificate, but nginx proxies it
+          as a TCP stream. How clients reach it is set by an optional
+          <code>nginx-stream.json</code> in the project root:
+        </p>
+        <pre><code>{ "sni": true, "public_port": 6543, "alpn": "postgresql" }</code></pre>
+        <ul>
+          <li><strong><code>sni</code></strong> (the default when the file is absent) — clients
+              connect with TLS to the shared port <strong>5432</strong>. nginx picks the project by
+              hostname and terminates TLS with the certificate. Many projects share this one
+              port.</li>
+          <li><strong><code>public_port</code></strong> — a dedicated port passed straight
+              through to the service, which then does its own TLS, if any. It must be between
+              1024 and 65535, outside freeholdy's local port range (8100–8999 by default), not
+              80, 443 or the API port, and not already used by another TCP project.</li>
+          <li><strong><code>alpn</code></strong> — the ALPN protocol announced on the SNI
+              listener, for clients that require one.</li>
+        </ul>
+        <p>
+          Both <code>sni</code> and <code>public_port</code> can be on at once. This needs nginx's
+          <code>stream</code> module, which <code>install.sh</code> and <code>update.sh</code> set
+          up. Open the port(s) in your firewall.
+        </p>
+
+        <h2 id="nginx-extra">Custom nginx directives</h2>
+        <p>
+          Put an <code>nginx-extra.conf</code> in the project root and its contents are inserted
+          into every HTTPS <code>server {}</code> block nginx serves for the project. The file is
+          read again whenever the config is regenerated: on deploy, when a certificate is
+          re-issued with <code>fhcli ssl</code>, and when a domain changes.
+        </p>
+        <pre><code># nginx-extra.conf
+client_max_body_size 10G;
+add_header Strict-Transport-Security "max-age=31536000" always;
+location = /.well-known/carddav { return 301 /remote.php/dav; }</code></pre>
+        <p>
+          The port 80 block never gets it, because that block only redirects to HTTPS and answers
+          certificate challenges. The nextcloud plugin uses this file for large uploads, HSTS and
+          its DAV redirects.
+        </p>
       </section>
 
       <section id="plugin-catalog">
@@ -811,6 +930,58 @@ fhcli plugin-add nextcloud mycloud  # install one as project "mycloud"</code></p
         <div class="card">
           <h3>📖 freeholdy-help</h3>
           <p>This guide — a static page that also doubles as a smoke test for a fresh install.</p>
+        </div>
+
+        <h2 id="plugin-authoring">Writing your own plugin</h2>
+        <p>
+          A plugin is a folder under <code>plugins/</code> in the freeholdy checkout on the
+          server. The catalog lists whatever is there, so there is nothing to register.
+        </p>
+        <pre><code>plugins/myplugin/
+  plugin.json           # required: the manifest
+  Dockerfile            # dockerfile plugins …
+  docker-compose.yml    # … or compose plugins
+  install.sh            # optional: setup before (and after) the first start
+  ABOUT.md              # optional: the long description in the web UI
+  nginx-extra.conf      # optional: see Custom nginx directives
+  nginx-stream.json     # optional: see Raw TCP endpoints</code></pre>
+        <pre><code>{
+  "name": "myplugin",
+  "description": "One line for the catalog",
+  "deploy_mode": "dockerfile",
+  "container_port": 8080,
+  "type": "plugin",
+  "domain_prefix": "{project}",
+  "interactive": false
+}</code></pre>
+        <ul>
+          <li><code>deploy_mode</code> is <code>dockerfile</code> or <code>compose</code>.
+              <code>container_port</code> is needed for <code>dockerfile</code> only.</li>
+          <li><code>type</code> is <code>plugin</code> (the default), <code>user</code>, or
+              <code>system</code>, which hides the project from the web UI.</li>
+          <li><code>domain_prefix</code> sets the subdomain. <code>{project}</code> is replaced
+              with the project name, which is how a plugin meant to be installed several times
+              serves at <code>{project}.your_domain.com</code>.</li>
+          <li><code>"interactive": true</code> runs <code>install.sh</code> attached to your
+              terminal or browser, so it can ask questions. It requires an
+              <code>install.sh</code>.</li>
+        </ul>
+        <p>
+          <strong><code>install.sh</code></strong> runs in the project directory with
+          <code>PLUGIN_DIR</code> and <code>PROJECT_DIR</code> set. In a
+          <code>dockerfile</code> plugin it runs once, before the image is built. In a
+          <code>compose</code> plugin it runs twice. <code>install.sh pre</code> runs before the
+          stack starts, typically to write secrets into the project's <code>.env</code>.
+          <code>install.sh post</code> runs in the background once the containers are up, to
+          configure the app through its own API. Both phases also get
+          <code>PROJECT_NAME</code>, <code>BASE_DOMAIN</code> and <code>DATA_DIR</code>, and the
+          <code>post</code> phase gets <code>SERVICE_&lt;NAME&gt;_LOCAL_PORT</code> for each
+          exposed service. Only the <code>pre</code> phase can be interactive.
+        </p>
+        <div class="note">
+          <code>update.sh</code> resets the checkout and removes untracked files, so a plugin
+          folder that is not part of the repository is deleted by an update. Keep your plugins
+          in your own fork or branch, or copy them back after updating.
         </div>
       </section>
 
@@ -933,6 +1104,50 @@ fhcli rollback myapp 7 --restore-data     # activate it, data and all</code></pr
           freeholdy database is a backup scope of its own, with the same commands
           (<code>fhcli db-backup</code>).
         </p>
+        <h2 id="backup-targets">Backup destinations</h2>
+        <p>
+          A destination is a named block of <code>BACKUP_TARGET_&lt;name&gt;_&lt;FIELD&gt;</code>
+          lines in the server's <code>.env</code>. The fields are <code>TYPE</code>
+          (<code>rsync</code>, <code>ftp</code> or <code>ftps</code>), <code>HOST</code>,
+          <code>PORT</code>, <code>USER</code>, <code>PASSWORD</code>, <code>SSH_KEY</code>,
+          <code>PATH</code> and <code>TLS</code>:
+        </p>
+        <pre><code>BACKUP_TARGET_offsite_TYPE=rsync
+BACKUP_TARGET_offsite_HOST=backup.example.com
+BACKUP_TARGET_offsite_USER=freeholdy
+BACKUP_TARGET_offsite_SSH_KEY=/root/.ssh/backup_ed25519
+BACKUP_TARGET_offsite_PATH=/srv/backups
+
+BACKUP_TARGET_ftpbox_TYPE=ftp
+BACKUP_TARGET_ftpbox_HOST=ftp.example.com
+BACKUP_TARGET_ftpbox_USER=backup
+BACKUP_TARGET_ftpbox_PASSWORD=…
+BACKUP_TARGET_ftpbox_PATH=/backups
+BACKUP_TARGET_ftpbox_TLS=true</code></pre>
+        <pre><code>fhcli backup-targets               # what the server sees (never the secrets)
+fhcli backup-target-test offsite   # try a connection</code></pre>
+        <p>
+          <code>rsync</code> runs over ssh with the key file given in <code>SSH_KEY</code>, and
+          the <code>rsync</code> program must be installed on the server (the installer does not
+          add it). <code>TLS=true</code> on an <code>ftp</code> target behaves like
+          <code>ftps</code>. A failed upload <strong>never fails the backup</strong>: the archive
+          stays on the server and is marked with the destination's error message.
+        </p>
+
+        <h2 id="restore-db">Restoring the database</h2>
+        <p>
+          The freeholdy database is restored on the server, not through the API: the running
+          server holds the database open, so a script swaps it while the service is stopped.
+        </p>
+        <pre><code>fhcli db-backup-download 12 -o db.fhbak.tar     # from your workstation
+sudo ./scripts/restore_db.sh db.fhbak.tar        # on the server, from the repo root</code></pre>
+        <p>
+          The script stops the <code>freeholdy</code> service, keeps the current database next
+          to the restored one, puts the archive's copy in place and starts the service again.
+          The archive does not contain the server's <code>.env</code>, so backup destination
+          credentials are not restored with it.
+        </p>
+
         <p>
           Schedules, destinations and the database scope are <strong>admin only</strong>. A
           <a href="#api-guest-tokens">guest token</a> can take, download and delete
@@ -1111,6 +1326,27 @@ fhcli volume-upload myapp db-data db-data.tar        # REPLACE its contents with
         </p>
       </section>
 
+      <section id="runtime">
+        <h1>How projects run</h1>
+        <ul>
+          <li><strong>Only nginx is public.</strong> A container's port is bound to
+              <code>127.0.0.1</code>, so the internet reaches it only through nginx and HTTPS.
+              The exceptions are ports a compose file publishes itself and
+              <a href="#tcp-endpoints">TCP public ports</a>.</li>
+          <li><strong>They survive a reboot.</strong> Containers use the
+              <code>unless-stopped</code> restart policy, so docker brings them back when the
+              server restarts. A container you stopped stays stopped.</li>
+          <li><strong>Each project's data stays its own.</strong> See
+              <a href="#volumes">Volumes &amp; data</a>: new versions inherit the volumes of the
+              previous container.</li>
+          <li><strong>The shell is the best one available.</strong> <code>fhcli exec</code> and
+              the web UI open <code>bash</code> if the image has it, else <code>ash</code>, else
+              <code>sh</code>. Pass a command to run something else.</li>
+          <li><strong>Which freeholdy is this?</strong> <code>fhcli version</code> (or
+              <code>GET /version</code>) prints the server's version.</li>
+        </ul>
+      </section>
+
       <section id="api">
         <h1>API</h1>
         <p class="lead">
@@ -1163,7 +1399,7 @@ curl "$BASE/projects/myapp/status" -H "Authorization: Bearer $TOKEN"</code></pre
               <tr><td class="method">GET</td><td class="path"><code>/system/domain/status</code></td><td>Progress and log of that job. Admin only.</td></tr>
 
               <tr class="group"><td colspan="3">Projects &amp; deploys</td></tr>
-              <tr><td class="method">GET</td><td class="path"><code>/projects/</code></td><td>Every project with its container / service status.</td></tr>
+              <tr><td class="method">GET</td><td class="path"><code>/projects/</code></td><td>Every project with its container / service status, plus <code>source</code> (how it was last deployed: <code>folder</code>, <code>git</code>, <code>image</code> or <code>plugin</code>) and <code>last_deployed_at</code>.</td></tr>
               <tr><td class="method">PUT</td><td class="path"><code>/projects/order</code></td><td><code>{"names":[…]}</code> — the manual card order. Admin only.</td></tr>
               <tr><td class="method">DELETE</td><td class="path"><code>/projects/{name}</code></td><td>Full teardown — containers, images, versions, nginx config, files, DB row, and volumes (<code>?delete_volumes=false</code> keeps them).</td></tr>
               <tr><td class="method">POST</td><td class="path"><code>/projects/{name}/redeploy</code></td><td>Re-clone the project's stored git origin and deploy it. Open to guest tokens.</td></tr>
@@ -1198,8 +1434,15 @@ curl "$BASE/projects/myapp/status" -H "Authorization: Bearer $TOKEN"</code></pre
               <tr><td class="method">GET</td><td class="path"><code>/projects/{name}/backups</code></td><td>The project's archives, newest first, with sizes and contents.</td></tr>
               <tr><td class="method">POST</td><td class="path"><code>/projects/{name}/backups</code></td><td>Archive it now; returns a <code>ws_path</code> (<code>WS /projects/{name}/backup</code>).</td></tr>
               <tr><td class="method">GET</td><td class="path"><code>/projects/{name}/backups/{id}/download</code></td><td>Raw <code>[offset, offset+length)</code> pieces of one archive.</td></tr>
+              <tr><td class="method">DELETE</td><td class="path"><code>/projects/{name}/backups/{id}</code></td><td>Delete an archive (<code>?remote=true</code> also at the destination).</td></tr>
+              <tr><td class="method">POST</td><td class="path"><code>/projects/{name}/backups/upload/chunk</code></td><td>One raw piece of an archive to import (<code>?upload_id=&amp;offset=</code>). Admin only.</td></tr>
+              <tr><td class="method">POST</td><td class="path"><code>/projects/{name}/backups/upload/complete</code></td><td>Import it as a new archived version; returns a <code>ws_path</code>. Admin only.</td></tr>
               <tr><td class="method">GET</td><td class="path"><code>/projects/{name}/backup-config</code></td><td>The automatic schedule, destination and retention. <code>PUT</code> changes it. Admin only.</td></tr>
               <tr><td class="method">GET</td><td class="path"><code>/backups/database</code></td><td>The freeholdy database's own archives; <code>POST</code> takes one. Admin only.</td></tr>
+              <tr><td class="method">GET</td><td class="path"><code>/backups/database/{id}/download</code></td><td>Raw pieces of one database archive. <code>DELETE /backups/database/{id}</code> removes it. Admin only.</td></tr>
+              <tr><td class="method">GET</td><td class="path"><code>/backups/database/config</code></td><td>The database's automatic schedule; <code>PUT</code> changes it. Admin only.</td></tr>
+              <tr><td class="method">GET</td><td class="path"><code>/backups/targets</code></td><td>The destinations declared in the server's <code>.env</code> — names, types, hosts, never the secrets. Admin only.</td></tr>
+              <tr><td class="method">POST</td><td class="path"><code>/backups/targets/{name}/test</code></td><td>Try connecting to one destination. Admin only.</td></tr>
 
               <tr class="group"><td colspan="3">Environment variables</td></tr>
               <tr><td class="method">GET</td><td class="path"><code>/projects/{name}/env</code></td><td>The stored file: <code>content</code>, the <code>keys</code> in it, and <code>applied</code> (false → restart to apply).</td></tr>
@@ -1518,6 +1761,7 @@ fhcli token-projects 4                           # scope it to nothing</code></p
             <tbody>
               <tr class="group"><td colspan="2">Getting around</td></tr>
               <tr><td class="path"><code>health</code></td><td>Check the server is up and the token works.</td></tr>
+              <tr><td class="path"><code>version</code></td><td>The server's version and release stage.</td></tr>
               <tr><td class="path"><code>projects</code></td><td>List every project with its status and endpoints.</td></tr>
               <tr><td class="path"><code>status PROJECT</code></td><td>Container state plus the log of the last freeholdy operation.</td></tr>
 
@@ -1564,7 +1808,7 @@ fhcli token-projects 4                           # scope it to nothing</code></p
               <tr><td class="path"><code>db-backup</code></td><td>The same for the freeholdy database itself — plus <code>db-backups</code>, <code>db-backup-download</code>, <code>db-backup-delete</code>, <code>db-backup-config</code>. Admin only.</td></tr>
 
               <tr class="group"><td colspan="2">Tokens</td></tr>
-              <tr><td class="path"><code>whoami</code></td><td>What the configured token is allowed to do (role, and the project a guest is bound to).</td></tr>
+              <tr><td class="path"><code>whoami</code></td><td>What the configured token is allowed to do (role, and the projects a guest token covers).</td></tr>
               <tr><td class="path"><code>tokens</code></td><td>List every API token. Admin only.</td></tr>
               <tr><td class="path"><code>token-create NAME</code></td><td>Mint a token, shown once. <code>--role guest -P a -P b</code> scopes it to those projects.</td></tr>
               <tr><td class="path"><code>token-projects ID</code></td><td>Replace which projects a guest token may act on. The token itself is unchanged.</td></tr>
@@ -1572,7 +1816,7 @@ fhcli token-projects 4                           # scope it to nothing</code></p
 
               <tr class="group"><td colspan="2">Domains &amp; teardown</td></tr>
               <tr><td class="path"><code>ssl PROJECT</code></td><td>Re-run certbot for the project's domains.</td></tr>
-              <tr><td class="path"><code>domain PROJECT [DOMAIN]</code></td><td>Point a custom domain at it; <code>--clear</code> reverts to the subdomain.</td></tr>
+              <tr><td class="path"><code>domain PROJECT [DOMAIN]</code></td><td>Point a <a href="#custom-domains">custom domain</a> at it; <code>-s SERVICE</code> for one compose service, <code>--clear</code> reverts to the subdomain.</td></tr>
               <tr><td class="path"><code>base-domain [DOMAIN]</code></td><td>Show the base domain, or <a href="#base-domain">move the server</a> to a new one. <code>--no-reconfigure</code>, <code>--reassign-custom-domains</code>. Admin only.</td></tr>
               <tr><td class="path"><code>remove NAME</code></td><td>Full teardown — containers, images, versions, nginx config, files, <strong>and volumes</strong>. <code>--keep-volumes</code> leaves the data on disk.</td></tr>
             </tbody>

@@ -1,5 +1,5 @@
 {
-  "version": "1.8.2",
-  "type": "develop",
-  "description": "Latest version. Caution: It may still contain bugs. Not all plugins fully tested work."
+  "version": "2.0.0",
+  "type": "release",
+  "description": "Caution: It may still contain bugs. Not all plugins fully tested work."
 }
