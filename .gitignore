@@ -5,7 +5,7 @@ __pycache__/
 data/
 projects/
 dockerfiles/
-compose/
+/compose/
 nginx_configs/
 venv/
 .venv/
@@ -15,3 +15,6 @@ venv/
 cli/.env
 cli/venv/
 cli/__pycache__/
+
+# Go server binary, built by build.sh
+bin/

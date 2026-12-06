@@ -1,0 +1,5664 @@
+{
+ "components": {
+  "schemas": {
+   "BackupConfigResponse": {
+    "properties": {
+     "enabled": {
+      "default": false,
+      "title": "Enabled",
+      "type": "boolean"
+     },
+     "include_volumes": {
+      "default": true,
+      "title": "Include Volumes",
+      "type": "boolean"
+     },
+     "keep_local": {
+      "default": 5,
+      "title": "Keep Local",
+      "type": "integer"
+     },
+     "keep_remote": {
+      "default": 0,
+      "title": "Keep Remote",
+      "type": "integer"
+     },
+     "last_message": {
+      "default": "",
+      "title": "Last Message",
+      "type": "string"
+     },
+     "last_run_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Run At"
+     },
+     "last_status": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Status"
+     },
+     "on_deploy": {
+      "default": false,
+      "title": "On Deploy",
+      "type": "boolean"
+     },
+     "project": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Project"
+     },
+     "schedule_cron": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Schedule Cron"
+     },
+     "target_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Target Name"
+     }
+    },
+    "title": "BackupConfigResponse",
+    "type": "object"
+   },
+   "BackupCreateResponse": {
+    "properties": {
+     "backup": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/BackupInfo"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "job": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/DockerJobStatusResponse"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "message": {
+      "title": "Message",
+      "type": "string"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     },
+     "ws_path": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ws Path"
+     }
+    },
+    "required": [
+     "status",
+     "message"
+    ],
+    "title": "BackupCreateResponse",
+    "type": "object"
+   },
+   "BackupImportResponse": {
+    "description": "The result of importing an uploaded archive: a new **archived** version the client\nactivates with the ordinary rollback endpoint.",
+    "properties": {
+     "job": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/DockerJobStatusResponse"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "message": {
+      "title": "Message",
+      "type": "string"
+     },
+     "project": {
+      "title": "Project",
+      "type": "string"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     },
+     "version": {
+      "title": "Version",
+      "type": "integer"
+     },
+     "ws_path": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ws Path"
+     }
+    },
+    "required": [
+     "status",
+     "message",
+     "version",
+     "project"
+    ],
+    "title": "BackupImportResponse",
+    "type": "object"
+   },
+   "BackupInfo": {
+    "description": "One backup archive. `project` is None for the freeholdy database's own backups.",
+    "properties": {
+     "created_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Created At"
+     },
+     "filename": {
+      "title": "Filename",
+      "type": "string"
+     },
+     "has_env": {
+      "default": false,
+      "title": "Has Env",
+      "type": "boolean"
+     },
+     "has_images": {
+      "default": false,
+      "title": "Has Images",
+      "type": "boolean"
+     },
+     "has_project": {
+      "default": false,
+      "title": "Has Project",
+      "type": "boolean"
+     },
+     "has_volumes": {
+      "default": false,
+      "title": "Has Volumes",
+      "type": "boolean"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "imported": {
+      "default": false,
+      "title": "Imported",
+      "type": "boolean"
+     },
+     "kind": {
+      "default": "manual",
+      "title": "Kind",
+      "type": "string"
+     },
+     "message": {
+      "default": "",
+      "title": "Message",
+      "type": "string"
+     },
+     "project": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Project"
+     },
+     "remote_path": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Remote Path"
+     },
+     "remote_status": {
+      "default": "none",
+      "title": "Remote Status",
+      "type": "string"
+     },
+     "sha256": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sha256"
+     },
+     "size_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Size Bytes"
+     },
+     "status": {
+      "default": "creating",
+      "title": "Status",
+      "type": "string"
+     },
+     "target_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Target Name"
+     },
+     "version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Version"
+     }
+    },
+    "required": [
+     "id",
+     "filename"
+    ],
+    "title": "BackupInfo",
+    "type": "object"
+   },
+   "BackupTargetInfo": {
+    "description": "A destination declared in the server's `.env`. Secrets are never included \u2014 the API\nreports only whether a password or key is present.",
+    "properties": {
+     "has_password": {
+      "default": false,
+      "title": "Has Password",
+      "type": "boolean"
+     },
+     "has_ssh_key": {
+      "default": false,
+      "title": "Has Ssh Key",
+      "type": "boolean"
+     },
+     "host": {
+      "title": "Host",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "path": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Path"
+     },
+     "port": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Port"
+     },
+     "type": {
+      "title": "Type",
+      "type": "string"
+     },
+     "user": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "User"
+     }
+    },
+    "required": [
+     "name",
+     "type",
+     "host"
+    ],
+    "title": "BackupTargetInfo",
+    "type": "object"
+   },
+   "BackupTargetTestResponse": {
+    "properties": {
+     "message": {
+      "title": "Message",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "status",
+     "name",
+     "message"
+    ],
+    "title": "BackupTargetTestResponse",
+    "type": "object"
+   },
+   "BackupTargetsResponse": {
+    "properties": {
+     "targets": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/BackupTargetInfo"
+      },
+      "title": "Targets",
+      "type": "array"
+     }
+    },
+    "title": "BackupTargetsResponse",
+    "type": "object"
+   },
+   "BackupUploadCompleteRequest": {
+    "properties": {
+     "total_size": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Total Size"
+     },
+     "upload_id": {
+      "title": "Upload Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "upload_id"
+    ],
+    "title": "BackupUploadCompleteRequest",
+    "type": "object"
+   },
+   "BackupsResponse": {
+    "properties": {
+     "backups": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/BackupInfo"
+      },
+      "title": "Backups",
+      "type": "array"
+     },
+     "project": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Project"
+     },
+     "total_bytes": {
+      "default": 0,
+      "title": "Total Bytes",
+      "type": "integer"
+     }
+    },
+    "title": "BackupsResponse",
+    "type": "object"
+   },
+   "Body_upload_projects__project_name__upload_post": {
+    "properties": {
+     "files": {
+      "items": {
+       "format": "binary",
+       "type": "string"
+      },
+      "title": "Files",
+      "type": "array"
+     }
+    },
+    "required": [
+     "files"
+    ],
+    "title": "Body_upload_projects__project_name__upload_post",
+    "type": "object"
+   },
+   "ContainerInfo": {
+    "description": "The single container of a dockerfile-mode project.",
+    "properties": {
+     "container_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Container Name"
+     },
+     "container_port": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Container Port"
+     },
+     "container_status": {
+      "default": "not_found",
+      "title": "Container Status",
+      "type": "string"
+     },
+     "custom_domain": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Custom Domain"
+     },
+     "env_count": {
+      "default": 0,
+      "title": "Env Count",
+      "type": "integer"
+     },
+     "exposed": {
+      "default": true,
+      "title": "Exposed",
+      "type": "boolean"
+     },
+     "image_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Image Name"
+     },
+     "local_port": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Local Port"
+     },
+     "ssl_enabled": {
+      "default": false,
+      "title": "Ssl Enabled",
+      "type": "boolean"
+     },
+     "subdomain": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Subdomain"
+     },
+     "websocket": {
+      "default": false,
+      "title": "Websocket",
+      "type": "boolean"
+     }
+    },
+    "title": "ContainerInfo",
+    "type": "object"
+   },
+   "CreateBackupRequest": {
+    "properties": {
+     "include_volumes": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Include Volumes"
+     },
+     "upload": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Upload"
+     },
+     "version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Version"
+     }
+    },
+    "title": "CreateBackupRequest",
+    "type": "object"
+   },
+   "CreateTokenRequest": {
+    "description": "POST /tokens \u2014 mint a token. The plaintext is returned once and never again.",
+    "properties": {
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "projects": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Projects",
+      "type": "array"
+     },
+     "role": {
+      "$ref": "#/components/schemas/TokenRole",
+      "default": "admin"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "title": "CreateTokenRequest",
+    "type": "object"
+   },
+   "DockerJobStatusResponse": {
+    "description": "Returned by every async docker endpoint and by GET /status.",
+    "properties": {
+     "exit_code": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Exit Code"
+     },
+     "logs": {
+      "default": "",
+      "title": "Logs",
+      "type": "string"
+     },
+     "message": {
+      "title": "Message",
+      "type": "string"
+     },
+     "operation": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Operation"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "status",
+     "message"
+    ],
+    "title": "DockerJobStatusResponse",
+    "type": "object"
+   },
+   "DomainChangeRequest": {
+    "description": "Move the server to a new base domain (POST /system/domain).",
+    "properties": {
+     "domain": {
+      "title": "Domain",
+      "type": "string"
+     },
+     "reassign_custom_domains": {
+      "default": false,
+      "title": "Reassign Custom Domains",
+      "type": "boolean"
+     },
+     "reconfigure_projects": {
+      "default": true,
+      "title": "Reconfigure Projects",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "domain"
+    ],
+    "title": "DomainChangeRequest",
+    "type": "object"
+   },
+   "DomainInfoResponse": {
+    "properties": {
+     "api_domain": {
+      "title": "Api Domain",
+      "type": "string"
+     },
+     "base_domain": {
+      "title": "Base Domain",
+      "type": "string"
+     },
+     "job": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/DomainJob"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "ui_domain": {
+      "title": "Ui Domain",
+      "type": "string"
+     }
+    },
+    "required": [
+     "base_domain",
+     "api_domain",
+     "ui_domain"
+    ],
+    "title": "DomainInfoResponse",
+    "type": "object"
+   },
+   "DomainJob": {
+    "properties": {
+     "finished_at": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Finished At"
+     },
+     "log": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Log",
+      "type": "array"
+     },
+     "message": {
+      "default": "",
+      "title": "Message",
+      "type": "string"
+     },
+     "new_domain": {
+      "title": "New Domain",
+      "type": "string"
+     },
+     "old_domain": {
+      "title": "Old Domain",
+      "type": "string"
+     },
+     "phase": {
+      "title": "Phase",
+      "type": "string"
+     },
+     "reassign_custom_domains": {
+      "title": "Reassign Custom Domains",
+      "type": "boolean"
+     },
+     "reconfigure_projects": {
+      "title": "Reconfigure Projects",
+      "type": "boolean"
+     },
+     "started_at": {
+      "title": "Started At",
+      "type": "string"
+     },
+     "status": {
+      "enum": [
+       "running",
+       "done",
+       "error"
+      ],
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "status",
+     "phase",
+     "old_domain",
+     "new_domain",
+     "reconfigure_projects",
+     "reassign_custom_domains",
+     "started_at"
+    ],
+    "title": "DomainJob",
+    "type": "object"
+   },
+   "EnvResponse": {
+    "properties": {
+     "applied": {
+      "default": true,
+      "title": "Applied",
+      "type": "boolean"
+     },
+     "content": {
+      "default": "",
+      "title": "Content",
+      "type": "string"
+     },
+     "keys": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Keys",
+      "type": "array"
+     },
+     "message": {
+      "default": "",
+      "title": "Message",
+      "type": "string"
+     },
+     "project": {
+      "title": "Project",
+      "type": "string"
+     },
+     "service": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Service"
+     },
+     "status": {
+      "default": "ok",
+      "title": "Status",
+      "type": "string"
+     },
+     "updated_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Updated At"
+     }
+    },
+    "required": [
+     "project"
+    ],
+    "title": "EnvResponse",
+    "type": "object"
+   },
+   "GitAddRequest": {
+    "properties": {
+     "branch": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Branch"
+     },
+     "env": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Env"
+     },
+     "git_url": {
+      "title": "Git Url",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "git_url"
+    ],
+    "title": "GitAddRequest",
+    "type": "object"
+   },
+   "GitKeyResponse": {
+    "description": "The server's GitHub SSH public key (GET /git/key). Add the key to GitHub to clone\nprivate repos over SSH.",
+    "properties": {
+     "created": {
+      "title": "Created",
+      "type": "boolean"
+     },
+     "instructions": {
+      "title": "Instructions",
+      "type": "string"
+     },
+     "key_path": {
+      "title": "Key Path",
+      "type": "string"
+     },
+     "public_key": {
+      "title": "Public Key",
+      "type": "string"
+     }
+    },
+    "required": [
+     "public_key",
+     "created",
+     "key_path",
+     "instructions"
+    ],
+    "title": "GitKeyResponse",
+    "type": "object"
+   },
+   "HTTPValidationError": {
+    "properties": {
+     "detail": {
+      "items": {
+       "$ref": "#/components/schemas/ValidationError"
+      },
+      "title": "Detail",
+      "type": "array"
+     }
+    },
+    "title": "HTTPValidationError",
+    "type": "object"
+   },
+   "ImageInspectRequest": {
+    "description": "Body of POST /projects/{name}/upload/inspect-image.",
+    "properties": {
+     "total_size": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Total Size"
+     },
+     "upload_id": {
+      "title": "Upload Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "upload_id"
+    ],
+    "title": "ImageInspectRequest",
+    "type": "object"
+   },
+   "ImageInspectResponse": {
+    "description": "What a staged image archive declares \u2014 the facts a Dockerfile scan gives a\ndockerfile project, for the client to confirm (port choice, WebSocket).",
+    "properties": {
+     "architecture": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Architecture"
+     },
+     "os": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Os"
+     },
+     "ports": {
+      "default": [],
+      "items": {
+       "type": "integer"
+      },
+      "title": "Ports",
+      "type": "array"
+     },
+     "repo_tags": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Repo Tags",
+      "type": "array"
+     },
+     "udp_ports": {
+      "default": [],
+      "items": {
+       "type": "integer"
+      },
+      "title": "Udp Ports",
+      "type": "array"
+     },
+     "websocket": {
+      "default": false,
+      "title": "Websocket",
+      "type": "boolean"
+     }
+    },
+    "title": "ImageInspectResponse",
+    "type": "object"
+   },
+   "LogsResponse": {
+    "description": "A snapshot of what a container printed \u2014 the last N lines, not a live follow.",
+    "properties": {
+     "container": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Container"
+     },
+     "content": {
+      "default": "",
+      "title": "Content",
+      "type": "string"
+     },
+     "lines": {
+      "title": "Lines",
+      "type": "integer"
+     },
+     "message": {
+      "default": "",
+      "title": "Message",
+      "type": "string"
+     },
+     "project": {
+      "title": "Project",
+      "type": "string"
+     },
+     "service": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Service"
+     },
+     "status": {
+      "default": "ok",
+      "title": "Status",
+      "type": "string"
+     },
+     "tail": {
+      "title": "Tail",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "project",
+     "tail",
+     "lines"
+    ],
+    "title": "LogsResponse",
+    "type": "object"
+   },
+   "PluginAddRequest": {
+    "properties": {
+     "project_name": {
+      "title": "Project Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "project_name"
+    ],
+    "title": "PluginAddRequest",
+    "type": "object"
+   },
+   "PluginAddResponse": {
+    "properties": {
+     "job": {
+      "$ref": "#/components/schemas/DockerJobStatusResponse"
+     },
+     "message": {
+      "title": "Message",
+      "type": "string"
+     },
+     "project": {
+      "$ref": "#/components/schemas/ProjectResponse"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     },
+     "ws_path": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ws Path"
+     }
+    },
+    "required": [
+     "status",
+     "message",
+     "project",
+     "job"
+    ],
+    "title": "PluginAddResponse",
+    "type": "object"
+   },
+   "PluginResponse": {
+    "properties": {
+     "about": {
+      "default": "",
+      "title": "About",
+      "type": "string"
+     },
+     "container_port": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Container Port"
+     },
+     "deploy_mode": {
+      "default": "dockerfile",
+      "title": "Deploy Mode",
+      "type": "string"
+     },
+     "description": {
+      "title": "Description",
+      "type": "string"
+     },
+     "has_install": {
+      "title": "Has Install",
+      "type": "boolean"
+     },
+     "interactive": {
+      "default": false,
+      "title": "Interactive",
+      "type": "boolean"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "type": {
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "description",
+     "has_install",
+     "type"
+    ],
+    "title": "PluginResponse",
+    "type": "object"
+   },
+   "ProjectDeleteResponse": {
+    "properties": {
+     "details": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Details",
+      "type": "array"
+     },
+     "message": {
+      "title": "Message",
+      "type": "string"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "status",
+     "message",
+     "details"
+    ],
+    "title": "ProjectDeleteResponse",
+    "type": "object"
+   },
+   "ProjectResponse": {
+    "properties": {
+     "container": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ContainerInfo"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+     },
+     "deploy_mode": {
+      "title": "Deploy Mode",
+      "type": "string"
+     },
+     "display_order": {
+      "default": 0,
+      "title": "Display Order",
+      "type": "integer"
+     },
+     "git_branch": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Git Branch"
+     },
+     "git_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Git Url"
+     },
+     "last_deployed_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Deployed At"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "services": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/ServiceInfo"
+      },
+      "title": "Services",
+      "type": "array"
+     },
+     "source": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Source"
+     },
+     "type": {
+      "title": "Type",
+      "type": "string"
+     },
+     "volumes": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/VolumeInfo"
+      },
+      "title": "Volumes",
+      "type": "array"
+     }
+    },
+    "required": [
+     "name",
+     "type",
+     "deploy_mode",
+     "created_at"
+    ],
+    "title": "ProjectResponse",
+    "type": "object"
+   },
+   "ReorderProjectsRequest": {
+    "description": "PUT /projects/order \u2014 the full desired order of the projects the caller can see.\n\nA partial list is well defined: the named projects take positions 0..N-1 and every\nother project is pushed below them, keeping its relative order. That is what lets the\nweb UI send only what it renders (it filters `type: \"system\"` projects out).",
+    "properties": {
+     "names": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Names",
+      "type": "array"
+     }
+    },
+    "required": [
+     "names"
+    ],
+    "title": "ReorderProjectsRequest",
+    "type": "object"
+   },
+   "ReorderResponse": {
+    "properties": {
+     "message": {
+      "title": "Message",
+      "type": "string"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "status",
+     "message"
+    ],
+    "title": "ReorderResponse",
+    "type": "object"
+   },
+   "RollbackRequest": {
+    "properties": {
+     "backup_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Backup Id"
+     },
+     "restore_data": {
+      "default": false,
+      "title": "Restore Data",
+      "type": "boolean"
+     },
+     "version": {
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "version"
+    ],
+    "title": "RollbackRequest",
+    "type": "object"
+   },
+   "RollbackResponse": {
+    "properties": {
+     "job": {
+      "$ref": "#/components/schemas/DockerJobStatusResponse"
+     },
+     "message": {
+      "title": "Message",
+      "type": "string"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     },
+     "ws_path": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ws Path"
+     }
+    },
+    "required": [
+     "status",
+     "message",
+     "job"
+    ],
+    "title": "RollbackResponse",
+    "type": "object"
+   },
+   "ServiceInfo": {
+    "description": "One service of a compose-mode project. `exposed` services publish a TCP port and\nhave a subdomain/port/nginx endpoint; unexposed ones (host networking, UDP-only, or\ninternal-only) have those fields null and are tracked only for status + exec.",
+    "properties": {
+     "container_name": {
+      "title": "Container Name",
+      "type": "string"
+     },
+     "container_port": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Container Port"
+     },
+     "container_status": {
+      "default": "not_found",
+      "title": "Container Status",
+      "type": "string"
+     },
+     "custom_domain": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Custom Domain"
+     },
+     "env_count": {
+      "default": 0,
+      "title": "Env Count",
+      "type": "integer"
+     },
+     "exposed": {
+      "default": true,
+      "title": "Exposed",
+      "type": "boolean"
+     },
+     "local_port": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Local Port"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "proxy": {
+      "default": "http",
+      "title": "Proxy",
+      "type": "string"
+     },
+     "public_port": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Public Port"
+     },
+     "sni_port": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sni Port"
+     },
+     "ssl_enabled": {
+      "default": false,
+      "title": "Ssl Enabled",
+      "type": "boolean"
+     },
+     "subdomain": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Subdomain"
+     },
+     "websocket": {
+      "default": false,
+      "title": "Websocket",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "name",
+     "container_name"
+    ],
+    "title": "ServiceInfo",
+    "type": "object"
+   },
+   "SetBackupConfigRequest": {
+    "description": "Every field is optional \u2014 an omitted one keeps its stored value, so a client can\ntoggle one setting without having to read-modify-write the whole config.",
+    "properties": {
+     "enabled": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Enabled"
+     },
+     "include_volumes": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Include Volumes"
+     },
+     "keep_local": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Keep Local"
+     },
+     "keep_remote": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Keep Remote"
+     },
+     "on_deploy": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "On Deploy"
+     },
+     "schedule_cron": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Schedule Cron"
+     },
+     "target_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Target Name"
+     }
+    },
+    "title": "SetBackupConfigRequest",
+    "type": "object"
+   },
+   "SetBackupLimitRequest": {
+    "properties": {
+     "limit": {
+      "title": "Limit",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "limit"
+    ],
+    "title": "SetBackupLimitRequest",
+    "type": "object"
+   },
+   "SetDomainRequest": {
+    "description": "Set or clear a component's custom domain. None/empty clears it (reverts to the\nauto-generated subdomain).",
+    "properties": {
+     "custom_domain": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Custom Domain"
+     }
+    },
+    "title": "SetDomainRequest",
+    "type": "object"
+   },
+   "SetEnvRequest": {
+    "description": "The whole .env file, as text. Stored verbatim (comments and blank lines kept);\nfreeholdy renders the normalized KEY=value form when a container starts.",
+    "properties": {
+     "content": {
+      "default": "",
+      "title": "Content",
+      "type": "string"
+     }
+    },
+    "title": "SetEnvRequest",
+    "type": "object"
+   },
+   "SetTokenProjectsRequest": {
+    "description": "PUT /tokens/{id}/projects \u2014 replace a guest token's scope wholesale.\n\nAn empty list is allowed: it leaves the token able to authenticate but not to act,\nwhich is the same state it reaches when its last project is deleted.",
+    "properties": {
+     "projects": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Projects",
+      "type": "array"
+     }
+    },
+    "title": "SetTokenProjectsRequest",
+    "type": "object"
+   },
+   "SslResponse": {
+    "properties": {
+     "message": {
+      "title": "Message",
+      "type": "string"
+     },
+     "ssl_enabled": {
+      "title": "Ssl Enabled",
+      "type": "boolean"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "status",
+     "message",
+     "ssl_enabled"
+    ],
+    "title": "SslResponse",
+    "type": "object"
+   },
+   "TokenCreateResponse": {
+    "description": "POST /tokens \u2014 as TokenResponse, plus the one-and-only sight of the plaintext.",
+    "properties": {
+     "active": {
+      "title": "Active",
+      "type": "boolean"
+     },
+     "created_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Created At"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "projects": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Projects",
+      "type": "array"
+     },
+     "role": {
+      "$ref": "#/components/schemas/TokenRole"
+     },
+     "token": {
+      "title": "Token",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "role",
+     "active",
+     "token"
+    ],
+    "title": "TokenCreateResponse",
+    "type": "object"
+   },
+   "TokenResponse": {
+    "description": "A token row \u2014 never carries the hash, and never the plaintext.",
+    "properties": {
+     "active": {
+      "title": "Active",
+      "type": "boolean"
+     },
+     "created_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Created At"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "projects": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Projects",
+      "type": "array"
+     },
+     "role": {
+      "$ref": "#/components/schemas/TokenRole"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "role",
+     "active"
+    ],
+    "title": "TokenResponse",
+    "type": "object"
+   },
+   "TokenRole": {
+    "enum": [
+     "admin",
+     "guest"
+    ],
+    "title": "TokenRole",
+    "type": "string"
+   },
+   "UploadCompleteRequest": {
+    "description": "Body of POST /projects/{name}/upload/complete.\n\n`upload_id`/`total_size` were previously separate embedded Body params; a single model\naccepts the identical JSON object, so existing clients are unaffected.",
+    "properties": {
+     "container_port": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Container Port"
+     },
+     "env": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Env"
+     },
+     "headless": {
+      "default": false,
+      "title": "Headless",
+      "type": "boolean"
+     },
+     "kind": {
+      "default": "files",
+      "enum": [
+       "files",
+       "image"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "total_size": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Total Size"
+     },
+     "upload_id": {
+      "title": "Upload Id",
+      "type": "string"
+     },
+     "websocket": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Websocket"
+     }
+    },
+    "required": [
+     "upload_id"
+    ],
+    "title": "UploadCompleteRequest",
+    "type": "object"
+   },
+   "UploadResponse": {
+    "properties": {
+     "count": {
+      "title": "Count",
+      "type": "integer"
+     },
+     "deploy_mode": {
+      "title": "Deploy Mode",
+      "type": "string"
+     },
+     "files": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Files",
+      "type": "array"
+     },
+     "job": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/DockerJobStatusResponse"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "message": {
+      "title": "Message",
+      "type": "string"
+     },
+     "project": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ProjectResponse"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "provisioned": {
+      "default": false,
+      "title": "Provisioned",
+      "type": "boolean"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     },
+     "ws_path": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ws Path"
+     }
+    },
+    "required": [
+     "status",
+     "message",
+     "count",
+     "deploy_mode"
+    ],
+    "title": "UploadResponse",
+    "type": "object"
+   },
+   "ValidationError": {
+    "properties": {
+     "loc": {
+      "items": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "integer"
+        }
+       ]
+      },
+      "title": "Location",
+      "type": "array"
+     },
+     "msg": {
+      "title": "Message",
+      "type": "string"
+     },
+     "type": {
+      "title": "Error Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "loc",
+     "msg",
+     "type"
+    ],
+    "title": "ValidationError",
+    "type": "object"
+   },
+   "VersionInfo": {
+    "description": "One deployed version of a project (dockerfile or compose).",
+    "properties": {
+     "backup_count": {
+      "default": 0,
+      "title": "Backup Count",
+      "type": "integer"
+     },
+     "container_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Container Name"
+     },
+     "container_status": {
+      "default": "not_found",
+      "title": "Container Status",
+      "type": "string"
+     },
+     "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+     },
+     "image_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Image Name"
+     },
+     "local_port": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Local Port"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     },
+     "version": {
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "version",
+     "status",
+     "created_at"
+    ],
+    "title": "VersionInfo",
+    "type": "object"
+   },
+   "VersionsResponse": {
+    "properties": {
+     "backup_limit": {
+      "title": "Backup Limit",
+      "type": "integer"
+     },
+     "counts": {
+      "additionalProperties": true,
+      "title": "Counts",
+      "type": "object"
+     },
+     "project": {
+      "title": "Project",
+      "type": "string"
+     },
+     "version_counter": {
+      "title": "Version Counter",
+      "type": "integer"
+     },
+     "versions": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/VersionInfo"
+      },
+      "title": "Versions",
+      "type": "array"
+     }
+    },
+    "required": [
+     "project",
+     "backup_limit",
+     "version_counter",
+     "counts"
+    ],
+    "title": "VersionsResponse",
+    "type": "object"
+   },
+   "VolumeDownloadResponse": {
+    "description": "POST /projects/{name}/volumes/{volume}/download \u2014 the tar is staged server-side and\nfetched in pieces, mirroring the chunked upload in reverse.",
+    "properties": {
+     "download_id": {
+      "title": "Download Id",
+      "type": "string"
+     },
+     "filename": {
+      "title": "Filename",
+      "type": "string"
+     },
+     "message": {
+      "title": "Message",
+      "type": "string"
+     },
+     "size": {
+      "title": "Size",
+      "type": "integer"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "status",
+     "message",
+     "download_id",
+     "filename",
+     "size"
+    ],
+    "title": "VolumeDownloadResponse",
+    "type": "object"
+   },
+   "VolumeInfo": {
+    "description": "One docker volume belonging to a project. Derived from docker on every request \u2014\nnothing about volumes is stored (see app/services/volume_service.py).",
+    "properties": {
+     "anonymous": {
+      "default": false,
+      "title": "Anonymous",
+      "type": "boolean"
+     },
+     "exists": {
+      "default": true,
+      "title": "Exists",
+      "type": "boolean"
+     },
+     "external": {
+      "default": false,
+      "title": "External",
+      "type": "boolean"
+     },
+     "label": {
+      "title": "Label",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "services": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Services",
+      "type": "array"
+     },
+     "size_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Size Bytes"
+     },
+     "size_status": {
+      "default": "unknown",
+      "title": "Size Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "label"
+    ],
+    "title": "VolumeInfo",
+    "type": "object"
+   },
+   "VolumeRestoreResponse": {
+    "description": "The restore runs as a job under the project's own job key, so it reports like a\nrestart: poll /status (or /compose/status), or stream `ws_path`.",
+    "properties": {
+     "message": {
+      "title": "Message",
+      "type": "string"
+     },
+     "operation": {
+      "default": "volume_restore",
+      "title": "Operation",
+      "type": "string"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     },
+     "status_path": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Status Path"
+     },
+     "volume": {
+      "title": "Volume",
+      "type": "string"
+     },
+     "ws_path": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ws Path"
+     }
+    },
+    "required": [
+     "status",
+     "message",
+     "volume"
+    ],
+    "title": "VolumeRestoreResponse",
+    "type": "object"
+   },
+   "VolumeUploadCompleteRequest": {
+    "description": "Body of POST /projects/{name}/volumes/{volume}/upload/complete.",
+    "properties": {
+     "total_size": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Total Size"
+     },
+     "upload_id": {
+      "title": "Upload Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "upload_id"
+    ],
+    "title": "VolumeUploadCompleteRequest",
+    "type": "object"
+   },
+   "VolumesResponse": {
+    "description": "GET /projects/{name}/volumes \u2014 measured sizes, unlike the project list's cache.",
+    "properties": {
+     "project": {
+      "title": "Project",
+      "type": "string"
+     },
+     "total_bytes": {
+      "default": 0,
+      "title": "Total Bytes",
+      "type": "integer"
+     },
+     "volumes": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/VolumeInfo"
+      },
+      "title": "Volumes",
+      "type": "array"
+     }
+    },
+    "required": [
+     "project"
+    ],
+    "title": "VolumesResponse",
+    "type": "object"
+   }
+  },
+  "securitySchemes": {
+   "HTTPBearer": {
+    "scheme": "bearer",
+    "type": "http"
+   }
+  }
+ },
+ "info": {
+  "description": "Docker + Nginx orchestrator for pet projects on your_domain.com",
+  "title": "freeholdy",
+  "version": "0.1.0"
+ },
+ "openapi": "3.1.0",
+ "paths": {
+  "/backups/database": {
+   "get": {
+    "operationId": "list_database_backups_backups_database_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BackupsResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List backups of the freeholdy database itself",
+    "tags": [
+     "backups"
+    ]
+   },
+   "post": {
+    "description": "Takes a consistent copy with `sqlite3 .backup` (falling back to a file copy when the\nCLI is absent), gzips it into an archive and ships it when a destination is configured.\nThe server's `.env` is deliberately **not** included \u2014 it holds the target credentials.",
+    "operationId": "create_database_backup_backups_database_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CreateBackupRequest",
+        "default": {}
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BackupCreateResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Back the freeholdy database up now",
+    "tags": [
+     "backups"
+    ]
+   }
+  },
+  "/backups/database/config": {
+   "get": {
+    "operationId": "get_database_backup_config_backups_database_config_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BackupConfigResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Automatic-backup settings for the freeholdy database",
+    "tags": [
+     "backups"
+    ]
+   },
+   "put": {
+    "operationId": "set_database_backup_config_backups_database_config_put",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SetBackupConfigRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BackupConfigResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Change the database's automatic-backup settings",
+    "tags": [
+     "backups"
+    ]
+   }
+  },
+  "/backups/database/{backup_id}": {
+   "delete": {
+    "operationId": "delete_database_backup_backups_database__backup_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "backup_id",
+      "required": true,
+      "schema": {
+       "title": "Backup Id",
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Also delete the copy at the target",
+      "in": "query",
+      "name": "remote",
+      "required": false,
+      "schema": {
+       "default": false,
+       "description": "Also delete the copy at the target",
+       "title": "Remote",
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Delete a database backup archive",
+    "tags": [
+     "backups"
+    ]
+   }
+  },
+  "/backups/database/{backup_id}/download": {
+   "get": {
+    "operationId": "download_database_backup_backups_database__backup_id__download_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "backup_id",
+      "required": true,
+      "schema": {
+       "title": "Backup Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "offset",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "minimum": 0,
+       "title": "Offset",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "length",
+      "required": false,
+      "schema": {
+       "default": 1048576,
+       "maximum": 8388608,
+       "minimum": 1,
+       "title": "Length",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Fetch one piece of a database backup archive",
+    "tags": [
+     "backups"
+    ]
+   }
+  },
+  "/backups/targets": {
+   "get": {
+    "description": "Names, types and hosts only \u2014 passwords and key paths never leave the server.",
+    "operationId": "list_backup_targets_backups_targets_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BackupTargetsResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "The backup destinations declared in the server's .env",
+    "tags": [
+     "backups"
+    ]
+   }
+  },
+  "/backups/targets/{name}/test": {
+   "post": {
+    "operationId": "test_backup_target_backups_targets__name__test_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "name",
+      "required": true,
+      "schema": {
+       "title": "Name",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BackupTargetTestResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Check that a destination is reachable and the credentials work",
+    "tags": [
+     "backups"
+    ]
+   }
+  },
+  "/git/add": {
+   "post": {
+    "description": "Deploy a project from a git clone URL. Clones the repo into the project dir, scans\nthe root for a Dockerfile / docker-compose.yml (compose wins) and wires nginx/SSL/ports\nexactly like an upload, then launches an async build+run job. The response carries a\n`ws_path` \u2014 connect to `WS /git/deploy/{name}` to stream the build log live.\n\nIdempotent: a new name creates the project; an existing name re-clones + redeploys it\n(a fresh blue/green version), so `deploy NAME <git-url>` behaves like a re-upload.\n\n**Admin only** \u2014 this call names the repository, so it is how a project's origin is set\nor changed. A guest token redeploys from the origin already recorded, via\n`POST /projects/{name}/redeploy`.",
+    "operationId": "add_git_project_git_add_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/GitAddRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PluginAddResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Create a project from a git repo: clone, auto-detect, build + run (async)",
+    "tags": [
+     "git"
+    ]
+   }
+  },
+  "/git/key": {
+   "get": {
+    "description": "Return the server's GitHub SSH public key so it can be added to GitHub for cloning\nprivate repos over SSH. If no `Host github.com` key exists yet, an ed25519 keypair is\ngenerated and a matching ~/.ssh/config block is written; subsequent calls return the\nsame key (`created: false`).",
+    "operationId": "get_git_key_git_key_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/GitKeyResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get the server's GitHub SSH public key (creates one on first use)",
+    "tags": [
+     "git"
+    ]
+   }
+  },
+  "/health": {
+   "get": {
+    "operationId": "health_health_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Health",
+    "tags": [
+     "system"
+    ]
+   }
+  },
+  "/plugins/": {
+   "get": {
+    "operationId": "list_plugins_plugins__get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/PluginResponse"
+         },
+         "title": "Response List Plugins Plugins  Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Plugins",
+    "tags": [
+     "plugins"
+    ]
+   }
+  },
+  "/plugins/{plugin_name}/add": {
+   "post": {
+    "operationId": "add_plugin_plugins__plugin_name__add_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "plugin_name",
+      "required": true,
+      "schema": {
+       "title": "Plugin Name",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PluginAddRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PluginAddResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Create a project from a plugin, then build + run its container (async)",
+    "tags": [
+     "plugins"
+    ]
+   }
+  },
+  "/projects/": {
+   "get": {
+    "description": "Every project for an admin token; only the ones in its scope for a guest token \u2014 a\nguest must not learn that the server's other projects exist.",
+    "operationId": "list_projects_projects__get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ProjectResponse"
+         },
+         "title": "Response List Projects Projects  Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Projects",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
+  "/projects/order": {
+   "put": {
+    "description": "Rewrite `display_order` so the named projects appear in the order given.\n\nDeclared before the `/{project_name}` routes so the literal path wins the match. It\nreturns a bare status rather than the project list because `project_response` inspects\ndocker for every project's volumes \u2014 far too heavy for something a drag fires.",
+    "operationId": "reorder_projects_projects_order_put",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReorderProjectsRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ReorderResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Set the manual display order of projects",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
+  "/projects/{project_name}": {
+   "delete": {
+    "description": "Full teardown: stop+remove container(s)/image(s), drop the files dir, remove the\nproject's docker volumes, remove the nginx config, and delete the DB row. Every phase runs\neven if an earlier one fails, so a project is never left half-deleted (e.g. an nginx config\nstill pointing at an already-removed container).\n\n`delete_volumes` (default **true**) is the one destructive choice a caller has here: the\ndata in a volume exists only once, and nothing else in freeholdy can bring it back. Pass\n`?delete_volumes=false` to leave the volumes on disk \u2014 `docker volume ls` still shows them\nafterwards, and a project redeployed under the same name picks them straight back up.\nEither way, every volume removed or kept is named in `details`.",
+    "operationId": "delete_project_projects__project_name__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "delete_volumes",
+      "required": false,
+      "schema": {
+       "default": true,
+       "title": "Delete Volumes",
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectDeleteResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Delete Project",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
+  "/projects/{project_name}/abort": {
+   "post": {
+    "operationId": "abort_docker_job_projects__project_name__abort_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DockerJobStatusResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Abort the currently running docker operation for the project",
+    "tags": [
+     "container"
+    ]
+   }
+  },
+  "/projects/{project_name}/backup-config": {
+   "get": {
+    "description": "Admin-only, matching the `PUT`: the schedule, the destination and the retention counts\nare the operator's policy, and the destination name is one a guest has no way to act on.\nA guest gets the manual `POST /projects/{name}/backups` and the archive list instead.",
+    "operationId": "get_project_backup_config_projects__project_name__backup_config_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BackupConfigResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "The project's automatic-backup settings (admin only)",
+    "tags": [
+     "backups"
+    ]
+   },
+   "put": {
+    "description": "Omitted fields keep their stored value. `schedule_cron: \"\"` clears the timer and\n`target_name: \"\"` clears the destination. Lowering `keep_local` prunes immediately.",
+    "operationId": "set_project_backup_config_projects__project_name__backup_config_put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SetBackupConfigRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BackupConfigResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Change the project's automatic-backup settings",
+    "tags": [
+     "backups"
+    ]
+   }
+  },
+  "/projects/{project_name}/backup-limit": {
+   "put": {
+    "operationId": "set_backup_limit_projects__project_name__backup_limit_put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SetBackupLimitRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/VersionsResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Set how many archived versions to keep (oldest pruned immediately)",
+    "tags": [
+     "versions"
+    ]
+   }
+  },
+  "/projects/{project_name}/backups": {
+   "get": {
+    "operationId": "list_project_backups_projects__project_name__backups_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BackupsResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List the project's backup archives (newest first)",
+    "tags": [
+     "backups"
+    ]
+   },
+   "post": {
+    "description": "Archives the version's image(s), the project's volumes, its env files and its project\ntree into one tar under `{DATA_DIR}/backups/{project}/`, then ships it when a destination\nis configured.\n\nRead-only towards docker, so it runs on its own job key and may overlap a deploy.\n**Volumes are captured as they are now** \u2014 docker keeps no per-version volume state, so\nbacking up an older version pairs that version's image with today's data.",
+    "operationId": "create_project_backup_projects__project_name__backups_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CreateBackupRequest",
+        "default": {}
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BackupCreateResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Back the project up now \u2014 stream WS /projects/{name}/backup",
+    "tags": [
+     "backups"
+    ]
+   }
+  },
+  "/projects/{project_name}/backups/upload/chunk": {
+   "post": {
+    "operationId": "upload_backup_chunk_projects__project_name__backups_upload_chunk_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "upload_id",
+      "required": true,
+      "schema": {
+       "title": "Upload Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "offset",
+      "required": true,
+      "schema": {
+       "title": "Offset",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Append one piece of a backup archive at the given byte offset",
+    "tags": [
+     "backups"
+    ]
+   }
+  },
+  "/projects/{project_name}/backups/upload/complete": {
+   "post": {
+    "description": "Loads the archive's images under the project's **next** version number and writes an\n`archived` `ProjectVersion` for it (compose additionally gets that version's file\nsnapshot). Nothing is started: the version shows up in the versions list, and activating\nit is the ordinary `POST /projects/{name}/rollback` \u2014 add `restore_data: true` there to\nput the archive's volume contents and env back at the same time.\n\nAdmin-only: an archive decides what the project's next version contains, so it belongs\nwith the other deploy endpoints that name a source.",
+    "operationId": "complete_backup_upload_projects__project_name__backups_upload_complete_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/BackupUploadCompleteRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BackupImportResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Import the uploaded archive as a new archived version",
+    "tags": [
+     "backups"
+    ]
+   }
+  },
+  "/projects/{project_name}/backups/{backup_id}": {
+   "delete": {
+    "operationId": "delete_project_backup_projects__project_name__backups__backup_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "backup_id",
+      "required": true,
+      "schema": {
+       "title": "Backup Id",
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Also delete the copy at the target",
+      "in": "query",
+      "name": "remote",
+      "required": false,
+      "schema": {
+       "default": false,
+       "description": "Also delete the copy at the target",
+       "title": "Remote",
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Delete a backup archive (and optionally its remote copy)",
+    "tags": [
+     "backups"
+    ]
+   }
+  },
+  "/projects/{project_name}/backups/{backup_id}/download": {
+   "get": {
+    "operationId": "download_project_backup_projects__project_name__backups__backup_id__download_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "backup_id",
+      "required": true,
+      "schema": {
+       "title": "Backup Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "offset",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "minimum": 0,
+       "title": "Offset",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "length",
+      "required": false,
+      "schema": {
+       "default": 1048576,
+       "maximum": 8388608,
+       "minimum": 1,
+       "title": "Length",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Fetch one piece of a backup archive",
+    "tags": [
+     "backups"
+    ]
+   }
+  },
+  "/projects/{project_name}/compose/abort": {
+   "post": {
+    "operationId": "compose_abort_projects__project_name__compose_abort_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DockerJobStatusResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Abort the currently running docker compose operation",
+    "tags": [
+     "compose"
+    ]
+   }
+  },
+  "/projects/{project_name}/compose/down": {
+   "post": {
+    "operationId": "compose_down_projects__project_name__compose_down_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DockerJobStatusResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "docker compose down \u2014 returns immediately, poll /compose/status",
+    "tags": [
+     "compose"
+    ]
+   }
+  },
+  "/projects/{project_name}/compose/status": {
+   "get": {
+    "operationId": "compose_status_projects__project_name__compose_status_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DockerJobStatusResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Status + logs of the last docker compose operation",
+    "tags": [
+     "compose"
+    ]
+   }
+  },
+  "/projects/{project_name}/domain": {
+   "post": {
+    "description": "Point this dockerfile project at a custom domain instead of its auto subdomain.\nPass `custom_domain: null` (or empty) to revert to the subdomain. Rewrites the nginx\nconfig and issues a Let's Encrypt cert for the effective domain; if DNS doesn't yet\npoint here the project stays HTTP-only (ssl_enabled=False) and SSL can be retried.",
+    "operationId": "set_domain_projects__project_name__domain_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SetDomainRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Set or clear the project's custom domain (re-runs nginx + certbot)",
+    "tags": [
+     "container"
+    ]
+   }
+  },
+  "/projects/{project_name}/env": {
+   "delete": {
+    "operationId": "clear_env_projects__project_name__env_delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EnvResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Clear the project's .env file \u2014 applied on next container start",
+    "tags": [
+     "env"
+    ]
+   },
+   "get": {
+    "operationId": "get_env_projects__project_name__env_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EnvResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Read the project's .env file (dockerfile: the container's environment; compose: the file shared by every service)",
+    "tags": [
+     "env"
+    ]
+   },
+   "put": {
+    "operationId": "set_env_projects__project_name__env_put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SetEnvRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EnvResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Replace the project's .env file \u2014 saved only, applied on next container start",
+    "tags": [
+     "env"
+    ]
+   }
+  },
+  "/projects/{project_name}/logs": {
+   "get": {
+    "operationId": "get_logs_projects__project_name__logs_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     },
+     {
+      "description": "How many trailing lines to return.",
+      "in": "query",
+      "name": "tail",
+      "required": false,
+      "schema": {
+       "default": 200,
+       "description": "How many trailing lines to return.",
+       "maximum": 10000,
+       "minimum": 1,
+       "title": "Tail",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LogsResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Last N lines the project's container printed (compose: the whole stack)",
+    "tags": [
+     "logs"
+    ]
+   }
+  },
+  "/projects/{project_name}/redeploy": {
+   "post": {
+    "description": "Redeploy from the git URL + branch the project already records \u2014 no body, no URL.\n\nThis is the deploy a **guest** token gets: it can rebuild its project from that\nproject's own repo, but it cannot point the project somewhere else or push it arbitrary\nfiles (uploads and `POST /git/add` are admin-only). Cuts a fresh blue/green version like\nany other deploy; stream it over `WS /projects/{name}/deploy`.",
+    "operationId": "redeploy_project_projects__project_name__redeploy_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PluginAddResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Re-clone a git-backed project from its stored origin and redeploy it",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
+  "/projects/{project_name}/restart": {
+   "post": {
+    "operationId": "restart_project_projects__project_name__restart_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DockerJobStatusResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Recreate the project's container(s) from their existing images (no rebuild) so edited environment variables take effect",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
+  "/projects/{project_name}/rollback": {
+   "post": {
+    "description": "Make an earlier version active again. Dockerfile: its container is brought up (docker\nstart for an inactive version, docker run from the retained image for an archived one)\nand nginx switches to it. Compose: the current stack is downed, the version's file\nsnapshot restored + re-provisioned, and its retained images brought back up. Statuses\nre-shuffle either way. The response carries a `ws_path` \u2014 connect to\n`WS /projects/{name}/deploy` to stream the rollback log live.",
+    "operationId": "rollback_projects__project_name__rollback_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RollbackRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RollbackResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Roll back to an inactive or archived version \u2014 stream WS /deploy",
+    "tags": [
+     "versions"
+    ]
+   }
+  },
+  "/projects/{project_name}/services/{service_name}/domain": {
+   "post": {
+    "description": "Point one exposed service at a custom domain instead of its\n`{service}.{project}.{domain}` subdomain. Pass `custom_domain: null` (or empty) to\nrevert. Rewrites the whole project's nginx config and (re)issues certs for every\nexposed service; if DNS doesn't yet point here the service stays HTTP-only.",
+    "operationId": "set_service_domain_projects__project_name__services__service_name__domain_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "service_name",
+      "required": true,
+      "schema": {
+       "title": "Service Name",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SetDomainRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Set or clear a compose service's custom domain (re-runs nginx + certbot)",
+    "tags": [
+     "compose"
+    ]
+   }
+  },
+  "/projects/{project_name}/services/{service_name}/env": {
+   "delete": {
+    "operationId": "clear_service_env_projects__project_name__services__service_name__env_delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "service_name",
+      "required": true,
+      "schema": {
+       "title": "Service Name",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EnvResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Clear one compose service's .env file",
+    "tags": [
+     "env"
+    ]
+   },
+   "get": {
+    "operationId": "get_service_env_projects__project_name__services__service_name__env_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "service_name",
+      "required": true,
+      "schema": {
+       "title": "Service Name",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EnvResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Read one compose service's own .env file",
+    "tags": [
+     "env"
+    ]
+   },
+   "put": {
+    "operationId": "set_service_env_projects__project_name__services__service_name__env_put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "service_name",
+      "required": true,
+      "schema": {
+       "title": "Service Name",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SetEnvRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EnvResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Replace one compose service's .env file (wins over the project-level one)",
+    "tags": [
+     "env"
+    ]
+   }
+  },
+  "/projects/{project_name}/services/{service_name}/logs": {
+   "get": {
+    "operationId": "get_service_logs_projects__project_name__services__service_name__logs_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "service_name",
+      "required": true,
+      "schema": {
+       "title": "Service Name",
+       "type": "string"
+      }
+     },
+     {
+      "description": "How many trailing lines to return.",
+      "in": "query",
+      "name": "tail",
+      "required": false,
+      "schema": {
+       "default": 200,
+       "description": "How many trailing lines to return.",
+       "maximum": 10000,
+       "minimum": 1,
+       "title": "Tail",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LogsResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Last N lines one compose service's container printed",
+    "tags": [
+     "logs"
+    ]
+   }
+  },
+  "/projects/{project_name}/ssl": {
+   "post": {
+    "operationId": "issue_ssl_projects__project_name__ssl_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SslResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "(Re)issue the Let's Encrypt SSL certificate for the project",
+    "tags": [
+     "container"
+    ]
+   }
+  },
+  "/projects/{project_name}/status": {
+   "get": {
+    "operationId": "get_docker_status_projects__project_name__status_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DockerJobStatusResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Status + logs of the last docker operation for the project",
+    "tags": [
+     "container"
+    ]
+   }
+  },
+  "/projects/{project_name}/stop": {
+   "post": {
+    "operationId": "stop_container_projects__project_name__stop_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DockerJobStatusResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Stop the project's container \u2014 poll /status",
+    "tags": [
+     "container"
+    ]
+   }
+  },
+  "/projects/{project_name}/upload": {
+   "post": {
+    "description": "Single entry point for getting files into a project. Each upload's multipart filename\ncarries its path relative to the project root; the tree is recreated under the one\nper-project directory. After writing, the root is scanned for a manifest:\n\n  - `docker-compose.yml` (or compose.yaml / compose.yml) \u2192 compose mode (wins over a\n    Dockerfile), provisioned via `provision_compose`.\n  - `Dockerfile` \u2192 dockerfile mode: nginx/port setup + EXPOSE \u2192 container_port + WebSocket\n    detection; no EXPOSE \u2192 a headless worker (no port, no nginx).\n\nA project's mode is fixed by its first provisioning upload; uploading the other manifest\ntype later is rejected (remove + recreate to change mode). Uploads with no manifest are a\nplain file sync (the mode stays as-is / \"pending\"). The project is created on first\nupload if it does not exist yet (deploy auto-creates).",
+    "operationId": "upload_projects__project_name__upload_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "multipart/form-data": {
+       "schema": {
+        "$ref": "#/components/schemas/Body_upload_projects__project_name__upload_post"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/UploadResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Upload a file or folder, then auto-detect a Dockerfile/compose file and provision",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
+  "/projects/{project_name}/upload/chunk": {
+   "post": {
+    "description": "Write one raw chunk (the request body) into the staged zip at `offset`. Offset\naddressing makes this idempotent and order-independent. The project need not exist yet \u2014\n`_staging_zip_path` slug-validates the name; the row is created on `complete`.",
+    "operationId": "upload_chunk_projects__project_name__upload_chunk_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "upload_id",
+      "required": true,
+      "schema": {
+       "title": "Upload Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "offset",
+      "required": true,
+      "schema": {
+       "title": "Offset",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Append one piece of a chunked upload at the given byte offset",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
+  "/projects/{project_name}/upload/complete": {
+   "post": {
+    "description": "Finalize a chunked upload: validate the staged zip, extract every member under the\nproject dir (guarded against zip-slip by `_safe_join`), provision, and clean up. Creates\nthe project row if it does not exist yet (deploy auto-creates).\n\nAn optional `env` (dotenv text) is stored before provisioning, so the first container\nthis deploy starts already has those variables.",
+    "operationId": "upload_complete_projects__project_name__upload_complete_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UploadCompleteRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/UploadResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Reassemble + unzip a chunked upload, then auto-detect and provision",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
+  "/projects/{project_name}/upload/inspect-image": {
+   "post": {
+    "description": "Inspect a chunk-uploaded `docker save` archive without loading it: which TCP ports\nthe image EXPOSEs, whether it looks like it speaks WebSocket, its tags and platform. The\nstaged file is kept, so the client can show the user a port choice and then finish with\n`upload/complete` (`kind: \"image\"`), or discard it with `DELETE .../upload/{id}`. A\nplatform the host cannot run is rejected here already.",
+    "operationId": "upload_inspect_image_projects__project_name__upload_inspect_image_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ImageInspectRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ImageInspectResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Read the ports / WebSocket hint / platform of a staged docker image archive",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
+  "/projects/{project_name}/upload/{upload_id}": {
+   "delete": {
+    "operationId": "upload_abort_projects__project_name__upload__upload_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "upload_id",
+      "required": true,
+      "schema": {
+       "title": "Upload Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Abort a chunked upload and discard its staged data",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
+  "/projects/{project_name}/versions": {
+   "get": {
+    "operationId": "list_versions_projects__project_name__versions_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/VersionsResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List the project's blue/green versions (active / inactive / archived)",
+    "tags": [
+     "versions"
+    ]
+   }
+  },
+  "/projects/{project_name}/volumes": {
+   "get": {
+    "description": "Unlike the `volumes` field of `GET /projects`, this always returns measured sizes \u2014\nit waits for the `du` rather than reporting `pending`.",
+    "operationId": "list_volumes_projects__project_name__volumes_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     },
+     {
+      "description": "Re-measure sizes instead of using the cache",
+      "in": "query",
+      "name": "refresh",
+      "required": false,
+      "schema": {
+       "default": false,
+       "description": "Re-measure sizes instead of using the cache",
+       "title": "Refresh",
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/VolumesResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List the project's docker volumes with their measured sizes",
+    "tags": [
+     "volumes"
+    ]
+   }
+  },
+  "/projects/{project_name}/volumes/{volume}/download": {
+   "post": {
+    "operationId": "prepare_download_projects__project_name__volumes__volume__download_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "volume",
+      "required": true,
+      "schema": {
+       "title": "Volume",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/VolumeDownloadResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Archive a volume into staging and return an id to fetch it with",
+    "tags": [
+     "volumes"
+    ]
+   }
+  },
+  "/projects/{project_name}/volumes/{volume}/download/{download_id}": {
+   "delete": {
+    "operationId": "abort_download_projects__project_name__volumes__volume__download__download_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "volume",
+      "required": true,
+      "schema": {
+       "title": "Volume",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "download_id",
+      "required": true,
+      "schema": {
+       "title": "Download Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Discard a staged volume archive",
+    "tags": [
+     "volumes"
+    ]
+   },
+   "get": {
+    "description": "Raw `application/octet-stream` bytes `[offset, offset+length)` of the staged tar.\nOffset addressing (rather than a single streaming response) keeps every response small\nenough to survive a proxy, and gives clients a progress bar and resumability.",
+    "operationId": "download_chunk_projects__project_name__volumes__volume__download__download_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "volume",
+      "required": true,
+      "schema": {
+       "title": "Volume",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "download_id",
+      "required": true,
+      "schema": {
+       "title": "Download Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "offset",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "minimum": 0,
+       "title": "Offset",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "length",
+      "required": false,
+      "schema": {
+       "default": 1048576,
+       "maximum": 8388608,
+       "minimum": 1,
+       "title": "Length",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Fetch one piece of a staged volume archive",
+    "tags": [
+     "volumes"
+    ]
+   }
+  },
+  "/projects/{project_name}/volumes/{volume}/upload/chunk": {
+   "post": {
+    "operationId": "upload_chunk_projects__project_name__volumes__volume__upload_chunk_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "volume",
+      "required": true,
+      "schema": {
+       "title": "Volume",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "upload_id",
+      "required": true,
+      "schema": {
+       "title": "Upload Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "offset",
+      "required": true,
+      "schema": {
+       "title": "Offset",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Append one piece of a volume archive at the given byte offset",
+    "tags": [
+     "volumes"
+    ]
+   }
+  },
+  "/projects/{project_name}/volumes/{volume}/upload/complete": {
+   "post": {
+    "description": "Replaces the volume's contents with the archive: the containers are stopped, the\nvolume is wiped and extracted into, and the containers start again \u2014 streamed as a job\nunder the project's normal key, so `ws_path` / `/status` report it like a deploy.",
+    "operationId": "complete_upload_projects__project_name__volumes__volume__upload_complete_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "volume",
+      "required": true,
+      "schema": {
+       "title": "Volume",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/VolumeUploadCompleteRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/VolumeRestoreResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Validate the uploaded archive and restore it into the volume",
+    "tags": [
+     "volumes"
+    ]
+   }
+  },
+  "/system/domain": {
+   "get": {
+    "operationId": "get_domain_system_domain_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DomainInfoResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Current base domain and the last base-domain change job",
+    "tags": [
+     "system"
+    ]
+   },
+   "post": {
+    "description": "Starts the change and returns at once; poll `GET /system/domain/status`. The job\nfirst issues a certificate for `api.{domain}` and aborts with nothing changed if that\nfails, so DNS for `api.{domain}` and `*.{domain}` must already point at this server.\nOn success the old `api.{old}` vhost is gone: clients must switch to the new domain.",
+    "operationId": "change_domain_system_domain_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DomainChangeRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "202": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DomainInfoResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Move the server to a new base domain (background job)",
+    "tags": [
+     "system"
+    ]
+   }
+  },
+  "/system/domain/status": {
+   "get": {
+    "operationId": "domain_status_system_domain_status_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DomainJob"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Progress of the running (or last) base-domain change",
+    "tags": [
+     "system"
+    ]
+   }
+  },
+  "/tokens": {
+   "get": {
+    "description": "Every token, revoked ones included. Hashes are never returned.",
+    "operationId": "list_tokens_tokens_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/TokenResponse"
+         },
+         "title": "Response List Tokens Tokens Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List tokens (admin only)",
+    "tags": [
+     "tokens"
+    ]
+   },
+   "post": {
+    "description": "Create a token and return its plaintext **once**.\n\nA `guest` token must name at least one existing project. Deleting a project later\nunbinds it from every token that covered it; the tokens themselves survive, since one\nmay still cover others. Change the scope afterwards with PUT /tokens/{id}/projects.",
+    "operationId": "create_token_tokens_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CreateTokenRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TokenCreateResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Mint an API token (admin only)",
+    "tags": [
+     "tokens"
+    ]
+   }
+  },
+  "/tokens/me": {
+   "get": {
+    "description": "What this token is allowed to do \u2014 the only token endpoint a guest may call.\n\nIn DEBUG mode auth is disabled and there is no row, so report a synthetic admin\nidentity rather than 401-ing a caller the rest of the API is letting through.",
+    "operationId": "whoami_tokens_me_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TokenResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "The calling token's own role and scope",
+    "tags": [
+     "tokens"
+    ]
+   }
+  },
+  "/tokens/{token_id}": {
+   "delete": {
+    "description": "Deactivate a token. Rows are kept (soft revoke), matching\n`scripts/generate_token.py revoke`, so the audit trail survives.",
+    "operationId": "revoke_token_tokens__token_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "token_id",
+      "required": true,
+      "schema": {
+       "title": "Token Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TokenResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Revoke a token (admin only)",
+    "tags": [
+     "tokens"
+    ]
+   }
+  },
+  "/tokens/{token_id}/projects": {
+   "put": {
+    "description": "Replace the set of projects a guest token may act on, so a CI credential can be\nwidened or narrowed without re-minting it (the third party keeps the same secret).\n\nAn empty list is allowed and leaves the token able to authenticate but not to act.",
+    "operationId": "set_token_projects_tokens__token_id__projects_put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "token_id",
+      "required": true,
+      "schema": {
+       "title": "Token Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SetTokenProjectsRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TokenResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Replace a guest token's project scope (admin only)",
+    "tags": [
+     "tokens"
+    ]
+   }
+  },
+  "/version": {
+   "get": {
+    "operationId": "version_version_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Version",
+    "tags": [
+     "system"
+    ]
+   }
+  }
+ }
+}

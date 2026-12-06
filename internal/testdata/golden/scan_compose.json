@@ -1,0 +1,273 @@
+{
+ "exposed": [
+  {
+   "in": "FROM node:20\nEXPOSE 3000\n",
+   "port": 3000
+  },
+  {
+   "in": "FROM node AS build\nEXPOSE 9229\nFROM nginx:alpine\nCOPY --from=build /a /b\n",
+   "port": null
+  },
+  {
+   "in": "FROM node AS base\nEXPOSE 8080/tcp 9090\nFROM base AS dev\nEXPOSE 5173\nFROM base\nCMD x\n",
+   "port": 8080
+  },
+  {
+   "in": "# syntax=docker/dockerfile:1\nFROM python\nEXPOSE \\\n   8000\n",
+   "port": 8000
+  },
+  {
+   "in": "FROM python\nEXPOSE ${PORT}\n",
+   "port": null
+  },
+  {
+   "in": "from --platform=linux/amd64 alpine as A\nexpose 70\nFROM a\n",
+   "port": 70
+  },
+  {
+   "in": "FROM x AS a\nFROM a AS b\nFROM b\n",
+   "port": null
+  },
+  {
+   "in": "",
+   "port": null
+  },
+  {
+   "in": "EXPOSE 80\n",
+   "port": null
+  },
+  {
+   "in": "FROM x\nRUN echo \\\n# comment mid\n  done\nEXPOSE 81\n",
+   "port": 81
+  },
+  {
+   "in": "FROM x\nEXPOSE 80 \\",
+   "port": 80
+  },
+  {
+   "in": "FROM x\nEXPOSE ８０\n",
+   "port": 80
+  }
+ ],
+ "ws": [
+  {
+   "in": "uses WebSocket here",
+   "ws": true
+  },
+  {
+   "in": "ws://x",
+   "ws": true
+  },
+  {
+   "in": "Socket.IO",
+   "ws": true
+  },
+  {
+   "in": "nothing",
+   "ws": false
+  },
+  {
+   "in": "",
+   "ws": false
+  },
+  {
+   "in": "wss://",
+   "ws": false
+  }
+ ],
+ "compose": {
+  "basic": {
+   "in": "services:\n  web:\n    image: nginx\n    ports:\n      - '8080:80'\n  db:\n    image: postgres\n",
+   "services": [
+    {
+     "name": "web",
+     "exposed": true,
+     "container_port": 80,
+     "websocket": false,
+     "proxy": "http"
+    },
+    {
+     "name": "db",
+     "exposed": false,
+     "container_port": null,
+     "websocket": false,
+     "proxy": "http"
+    }
+   ]
+  },
+  "forms": {
+   "in": "services:\n  a:\n    build: .\n    ports: [\"127.0.0.1:9000:3000/tcp\"]\n  b:\n    image: x\n    ports:\n      - target: 5000\n        published: 5000\n  c:\n    image: jvb\n    ports:\n      - '10000:10000/udp'\n      - 4443:4443\n  d:\n    image: y\n    ports:\n      - 3000\n      - '7000-7005:7000-7005'\n  e:\n    image: z\n    ports:\n      - {target: 53, protocol: udp}\n",
+   "services": [
+    {
+     "name": "a",
+     "exposed": true,
+     "container_port": 3000,
+     "websocket": false,
+     "proxy": "http"
+    },
+    {
+     "name": "b",
+     "exposed": true,
+     "container_port": 5000,
+     "websocket": false,
+     "proxy": "http"
+    },
+    {
+     "name": "c",
+     "exposed": true,
+     "container_port": 4443,
+     "websocket": false,
+     "proxy": "http"
+    },
+    {
+     "name": "d",
+     "exposed": true,
+     "container_port": 3000,
+     "websocket": false,
+     "proxy": "http"
+    },
+    {
+     "name": "e",
+     "exposed": false,
+     "container_port": null,
+     "websocket": false,
+     "proxy": "http"
+    }
+   ]
+  },
+  "labels": {
+   "in": "services:\n  pg:\n    image: postgres\n    ports: ['5432:5432']\n    labels:\n      freeholdy.proxy: tcp\n  pg2:\n    image: postgres\n    ports: ['5432']\n    labels: [\"freeholdy.proxy = TCP \"]\n  web:\n    image: x\n    environment:\n      - WS_URL=ws://foo\n    ports: ['80']\n",
+   "services": [
+    {
+     "name": "pg",
+     "exposed": true,
+     "container_port": 5432,
+     "websocket": false,
+     "proxy": "tcp"
+    },
+    {
+     "name": "pg2",
+     "exposed": true,
+     "container_port": 5432,
+     "websocket": false,
+     "proxy": "tcp"
+    },
+    {
+     "name": "web",
+     "exposed": true,
+     "container_port": 80,
+     "websocket": true,
+     "proxy": "http"
+    }
+   ]
+  },
+  "empty_svc": {
+   "in": "services:\n  w:\n",
+   "services": [
+    {
+     "name": "w",
+     "exposed": false,
+     "container_port": null,
+     "websocket": false,
+     "proxy": "http"
+    }
+   ]
+  },
+  "bad_name": {
+   "in": "services:\n  Web_1:\n    image: x\n",
+   "error": "name 'Web_1' is not a valid project name — it must be a DNS-safe slug: lowercase letters, digits and hyphens only (no uppercase letters; no underscores (use '-'))"
+  },
+  "no_services": {
+   "in": "version: '3'\n",
+   "error": "Compose file has no 'services' mapping"
+  },
+  "services_list": {
+   "in": "services: [a]\n",
+   "error": "Compose file has no 'services' mapping"
+  },
+  "zero": {
+   "in": "services: {}\n",
+   "error": "Compose file defines no services"
+  },
+  "numname": {
+   "in": "services:\n  123:\n    image: x\n",
+   "services": [
+    {
+     "name": "123",
+     "exposed": false,
+     "container_port": null,
+     "websocket": false,
+     "proxy": "http"
+    }
+   ]
+  },
+  "range": {
+   "in": "services:\n  r:\n    ports: ['8000-8001:80-81']\n",
+   "services": [
+    {
+     "name": "r",
+     "exposed": true,
+     "container_port": 80,
+     "websocket": false,
+     "proxy": "http"
+    }
+   ]
+  },
+  "junkport": {
+   "in": "services:\n  j:\n    ports: ['abc']\n",
+   "services": [
+    {
+     "name": "j",
+     "exposed": false,
+     "container_port": null,
+     "websocket": false,
+     "proxy": "http"
+    }
+   ]
+  },
+  "wsname": {
+   "in": "services:\n  websocket-gw:\n    image: x\n",
+   "services": [
+    {
+     "name": "websocket-gw",
+     "exposed": false,
+     "container_port": null,
+     "websocket": true,
+     "proxy": "http"
+    }
+   ]
+  }
+ },
+ "override": {
+  "services": [
+   {
+    "name": "web",
+    "exposed": true,
+    "local_port": 8101,
+    "container_port": 80
+   },
+   {
+    "name": "db",
+    "exposed": false
+   },
+   {
+    "name": "api",
+    "exposed": true,
+    "local_port": 8102,
+    "container_port": 3000
+   }
+  ],
+  "env": {
+   "web": [
+    "/d/env/demo/_project.env",
+    "/d/env/demo/svc-web.env"
+   ],
+   "db": [
+    "/d/env/demo/_project.env"
+   ],
+   "api": []
+  },
+  "text": "# Generated by freeholdy. Do not edit manually.\nservices:\n  web:\n    container_name: freeholdy_demo_web\n    restart: unless-stopped\n    ports:\n    - 127.0.0.1:8101:80\n    env_file:\n    - /d/env/demo/_project.env\n    - /d/env/demo/svc-web.env\n  db:\n    container_name: freeholdy_demo_db\n    restart: unless-stopped\n    env_file:\n    - /d/env/demo/_project.env\n  api:\n    container_name: freeholdy_demo_api\n    restart: unless-stopped\n    ports:\n    - 127.0.0.1:8102:3000\n"
+ },
+ "override_noenv": "# Generated by freeholdy. Do not edit manually.\nservices:\n  web:\n    container_name: freeholdy_demo_web\n    restart: unless-stopped\n    ports:\n    - 127.0.0.1:8101:80\n"
+}

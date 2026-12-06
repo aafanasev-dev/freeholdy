@@ -1,0 +1,96 @@
+{
+ "classic.tar": {
+  "info": {
+   "ports": [
+    80,
+    8080
+   ],
+   "udp_ports": [
+    53
+   ],
+   "websocket": true,
+   "architecture": "amd64",
+   "os": "linux",
+   "repo_tags": [
+    "app:1"
+   ]
+  }
+ },
+ "classic.tar.gz": {
+  "info": {
+   "ports": [
+    80,
+    8080
+   ],
+   "udp_ports": [
+    53
+   ],
+   "websocket": true,
+   "architecture": "amd64",
+   "os": "linux",
+   "repo_tags": [
+    "app:1"
+   ]
+  }
+ },
+ "classic.tar.xz": {
+  "info": {
+   "ports": [
+    80,
+    8080
+   ],
+   "udp_ports": [
+    53
+   ],
+   "websocket": true,
+   "architecture": "amd64",
+   "os": "linux",
+   "repo_tags": [
+    "app:1"
+   ]
+  }
+ },
+ "empty.tar": {
+  "error": "Uploaded data is not a docker image archive (expected `docker save` output: .tar or .tar.gz)"
+ },
+ "junk.tar": {
+  "error": "Uploaded data is not a docker image archive (expected `docker save` output: .tar or .tar.gz)"
+ },
+ "multi.tar": {
+  "error": "The archive holds 2 images \u2014 upload an archive of exactly one image"
+ },
+ "nomanifest.tar": {
+  "error": "Not a docker image archive: no manifest.json or index.json inside (expected `docker save` output)"
+ },
+ "oci.tar": {
+  "info": {
+   "ports": [
+    5432
+   ],
+   "udp_ports": [],
+   "websocket": false,
+   "architecture": "arm64",
+   "os": "linux",
+   "repo_tags": [
+    "16"
+   ]
+  }
+ },
+ "oci_multiplat.tar": {
+  "error": "The archive holds 2 images/platforms \u2014 upload an archive of exactly one image (docker save one tag, or build for a single --platform)"
+ },
+ "oci_nested.tar": {
+  "info": {
+   "ports": [
+    5432
+   ],
+   "udp_ports": [],
+   "websocket": false,
+   "architecture": "arm64",
+   "os": "linux",
+   "repo_tags": [
+    "docker.io/library/pg:16"
+   ]
+  }
+ }
+}

@@ -1,0 +1,281 @@
+[
+ {
+  "in": "A=1\nB=two words\n",
+  "pairs": [
+   [
+    "A",
+    "1"
+   ],
+   [
+    "B",
+    "two words"
+   ]
+  ],
+  "errors": [],
+  "keys": [
+   "A",
+   "B"
+  ],
+  "normalized": "A=1\nB=two words\n"
+ },
+ {
+  "in": "# comment\n\nexport  FOO=bar\nexport BAZ='single # not comment'\n",
+  "pairs": [
+   [
+    "FOO",
+    "bar"
+   ],
+   [
+    "BAZ",
+    "single # not comment"
+   ]
+  ],
+  "errors": [],
+  "keys": [
+   "FOO",
+   "BAZ"
+  ],
+  "normalized": "FOO=bar\nBAZ=single # not comment\n"
+ },
+ {
+  "in": "Q=\"line\\nbreak\"\n",
+  "pairs": [],
+  "errors": [
+   "line 1: the value of Q spans multiple lines — docker's --env-file and compose's env_file are both line-based, so values must be single-line"
+  ],
+  "keys": [],
+  "normalized": ""
+ },
+ {
+  "in": "Q2=\"esc \\\" quote \\\\ back \\t tab\"\n",
+  "pairs": [
+   [
+    "Q2",
+    "esc \" quote \\ back \t tab"
+   ]
+  ],
+  "errors": [],
+  "keys": [
+   "Q2"
+  ],
+  "normalized": "Q2=esc \" quote \\ back \t tab\n"
+ },
+ {
+  "in": "BAD LINE\n",
+  "pairs": [],
+  "errors": [
+   "line 1: expected KEY=VALUE, got 'BAD LINE'"
+  ],
+  "keys": [],
+  "normalized": ""
+ },
+ {
+  "in": "1X=no\n",
+  "pairs": [],
+  "errors": [
+   "line 1: '1X' is not a valid variable name — use letters, digits and underscores, not starting with a digit"
+  ],
+  "keys": [],
+  "normalized": ""
+ },
+ {
+  "in": "K-EY=no\n",
+  "pairs": [],
+  "errors": [
+   "line 1: 'K-EY' is not a valid variable name — use letters, digits and underscores, not starting with a digit"
+  ],
+  "keys": [],
+  "normalized": ""
+ },
+ {
+  "in": "X=a\r\nY=b\rZ=c\n",
+  "pairs": [
+   [
+    "X",
+    "a"
+   ],
+   [
+    "Y",
+    "b"
+   ],
+   [
+    "Z",
+    "c"
+   ]
+  ],
+  "errors": [],
+  "keys": [
+   "X",
+   "Y",
+   "Z"
+  ],
+  "normalized": "X=a\nY=b\nZ=c\n"
+ },
+ {
+  "in": "DUP=1\nDUP=2\n",
+  "pairs": [
+   [
+    "DUP",
+    "1"
+   ],
+   [
+    "DUP",
+    "2"
+   ]
+  ],
+  "errors": [],
+  "keys": [
+   "DUP"
+  ],
+  "normalized": "DUP=1\nDUP=2\n"
+ },
+ {
+  "in": "E=\nF=   spaced   \n",
+  "pairs": [
+   [
+    "E",
+    ""
+   ],
+   [
+    "F",
+    "spaced"
+   ]
+  ],
+  "errors": [],
+  "keys": [
+   "E",
+   "F"
+  ],
+  "normalized": "E=\nF=spaced\n"
+ },
+ {
+  "in": "M=\"mismatched'\n",
+  "pairs": [
+   [
+    "M",
+    "\"mismatched'"
+   ]
+  ],
+  "errors": [],
+  "keys": [
+   "M"
+  ],
+  "normalized": "M=\"mismatched'\n"
+ },
+ {
+  "in": "U=ünïcödé\n",
+  "pairs": [
+   [
+    "U",
+    "ünïcödé"
+   ]
+  ],
+  "errors": [],
+  "keys": [
+   "U"
+  ],
+  "normalized": "U=ünïcödé\n"
+ },
+ {
+  "in": "it's=x\n",
+  "pairs": [],
+  "errors": [
+   "line 1: \"it's\" is not a valid variable name — use letters, digits and underscores, not starting with a digit"
+  ],
+  "keys": [],
+  "normalized": ""
+ },
+ {
+  "in": "S='x'\"\n",
+  "pairs": [
+   [
+    "S",
+    "'x'\""
+   ]
+  ],
+  "errors": [],
+  "keys": [
+   "S"
+  ],
+  "normalized": "S='x'\"\n"
+ },
+ {
+  "in": "TAB\t=1\n",
+  "pairs": [
+   [
+    "TAB",
+    "1"
+   ]
+  ],
+  "errors": [],
+  "keys": [
+   "TAB"
+  ],
+  "normalized": "TAB=1\n"
+ },
+ {
+  "in": "V=\"has\\rcr\"\n",
+  "pairs": [],
+  "errors": [
+   "line 1: the value of V spans multiple lines — docker's --env-file and compose's env_file are both line-based, so values must be single-line"
+  ],
+  "keys": [],
+  "normalized": ""
+ },
+ {
+  "in": "  =empty key\n",
+  "pairs": [],
+  "errors": [
+   "line 1: '' is not a valid variable name — use letters, digits and underscores, not starting with a digit"
+  ],
+  "keys": [],
+  "normalized": ""
+ },
+ {
+  "in": "W=a=b=c\n",
+  "pairs": [
+   [
+    "W",
+    "a=b=c"
+   ]
+  ],
+  "errors": [],
+  "keys": [
+   "W"
+  ],
+  "normalized": "W=a=b=c\n"
+ },
+ {
+  "in": "X=\u000bvt\fff\n",
+  "pairs": [
+   [
+    "X",
+    ""
+   ]
+  ],
+  "errors": [
+   "line 2: expected KEY=VALUE, got 'vt'",
+   "line 3: expected KEY=VALUE, got 'ff'"
+  ],
+  "keys": [
+   "X"
+  ],
+  "normalized": "X=\n"
+ },
+ {
+  "in": "Z= sep\n",
+  "pairs": [
+   [
+    "Z",
+    ""
+   ]
+  ],
+  "errors": [
+   "line 2: expected KEY=VALUE, got 'sep'"
+  ],
+  "keys": [
+   "Z"
+  ],
+  "normalized": "Z=\n"
+ }
+]

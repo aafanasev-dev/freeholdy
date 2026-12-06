@@ -1,0 +1,291 @@
+// Package compose parses compose-mode projects and generates their override file: the
+// Go port of app/services/compose_service.py.
+//
+// freeholdy discovers a docker-compose.yml's services, exposes every service that
+// publishes a TCP port at {service}.{project}.{base_domain}, and pins container names and
+// loopback-only port bindings in a generated docker-compose.override.yml. UDP-only,
+// host-networking and internal services are tracked but not exposed; their own host
+// bindings pass through the compose merge untouched. The label `freeholdy.proxy: tcp`
+// makes an exposed service a raw TCP endpoint (nginx stream) instead of HTTP.
+package compose
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/aafanasev-dev/freeholdy/internal/config"
+	"github.com/aafanasev-dev/freeholdy/internal/pyfmt"
+	"github.com/aafanasev-dev/freeholdy/internal/services/scan"
+	"github.com/aafanasev-dev/freeholdy/internal/validate"
+)
+
+// ProxyLabel marks a service as a TCP endpoint.
+const ProxyLabel = "freeholdy.proxy"
+
+// Service describes one compose service. LocalPort is filled in by provisioning for
+// exposed services.
+type Service struct {
+	Name          string `json:"name"`
+	Exposed       bool   `json:"exposed"`
+	ContainerPort *int   `json:"container_port"`
+	Websocket     bool   `json:"websocket"`
+	Proxy         string `json:"proxy"`
+	LocalPort     *int   `json:"local_port,omitempty"`
+}
+
+// get reads a key from a decoded YAML mapping (string- or any-keyed).
+func get(m any, key string) (any, bool) {
+	switch mm := m.(type) {
+	case map[string]any:
+		v, ok := mm[key]
+		return v, ok
+	case map[any]any:
+		v, ok := mm[key]
+		return v, ok
+	}
+	return nil, false
+}
+
+func isMapping(v any) bool {
+	switch v.(type) {
+	case map[string]any, map[any]any:
+		return true
+	}
+	return false
+}
+
+// pyStr is str(v) for the scalars YAML produces.
+func pyStr(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return "None"
+	case string:
+		return x
+	case bool:
+		if x {
+			return "True"
+		}
+		return "False"
+	}
+	return fmt.Sprint(v)
+}
+
+// truthy is Python truthiness for decoded YAML values.
+func truthy(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return false
+	case string:
+		return x != ""
+	case bool:
+		return x
+	case int:
+		return x != 0
+	case float64:
+		return x != 0
+	case []any:
+		return len(x) > 0
+	case map[string]any:
+		return len(x) > 0
+	case map[any]any:
+		return len(x) > 0
+	}
+	return true
+}
+
+// containerPort is the in-container TCP port of one `ports:` entry (short or long form);
+// UDP entries and anything unparseable give false.
+func containerPort(entry any) (int, bool) {
+	if isMapping(entry) {
+		proto := "tcp"
+		if p, ok := get(entry, "protocol"); ok {
+			proto = pyStr(p)
+		}
+		if strings.ToLower(proto) == "udp" {
+			return 0, false
+		}
+		target, ok := get(entry, "target")
+		if !ok || target == nil {
+			return 0, false
+		}
+		return pyfmt.Int(pyStr(target))
+	}
+	text := pyStr(entry)
+	if i := strings.LastIndex(text, "/"); i >= 0 {
+		proto := text[i+1:]
+		text = text[:i]
+		if strings.ToLower(strings.TrimSpace(proto)) == "udp" {
+			return 0, false
+		}
+	}
+	parts := strings.Split(text, ":")
+	last := parts[len(parts)-1]
+	last, _, _ = strings.Cut(last, "-")
+	return pyfmt.Int(last)
+}
+
+func proxyKind(spec any) string {
+	labels, _ := get(spec, "labels")
+	var value any
+	if isMapping(labels) {
+		value, _ = get(labels, ProxyLabel)
+	} else if list, ok := labels.([]any); ok {
+		for _, item := range list {
+			key, val, _ := strings.Cut(pyStr(item), "=")
+			if strings.TrimSpace(key) == ProxyLabel {
+				value = val
+			}
+		}
+	}
+	s := ""
+	if truthy(value) {
+		s = pyStr(value)
+	}
+	if strings.ToLower(strings.TrimSpace(s)) == "tcp" {
+		return "tcp"
+	}
+	return "http"
+}
+
+// ParseServices reads a compose file into service descriptors, in file order. An error
+// is returned for malformed YAML, a missing `services:` mapping, no services, or a
+// service name that is not a DNS-safe slug (it becomes a subdomain label).
+func ParseServices(text string) ([]Service, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(text), &doc); err != nil {
+		return nil, fmt.Errorf("Invalid YAML: %v", err)
+	}
+	var servicesNode *yaml.Node
+	if len(doc.Content) == 1 && doc.Content[0].Kind == yaml.MappingNode {
+		root := doc.Content[0]
+		for i := 0; i+1 < len(root.Content); i += 2 {
+			if root.Content[i].Value == "services" {
+				servicesNode = root.Content[i+1]
+			}
+		}
+	}
+	if servicesNode == nil || servicesNode.Kind != yaml.MappingNode {
+		return nil, errors.New("Compose file has no 'services' mapping")
+	}
+	var out []Service
+	for i := 0; i+1 < len(servicesNode.Content); i += 2 {
+		name := servicesNode.Content[i].Value
+		if err := validate.Slug(name); err != nil {
+			return nil, err
+		}
+		var spec any
+		if err := servicesNode.Content[i+1].Decode(&spec); err != nil {
+			return nil, fmt.Errorf("Invalid YAML: %v", err)
+		}
+		if !truthy(spec) || !isMapping(spec) {
+			spec = map[string]any{}
+		}
+		var port *int
+		if ports, _ := get(spec, "ports"); truthy(ports) {
+			if list, ok := ports.([]any); ok {
+				for _, entry := range list {
+					if p, ok := containerPort(entry); ok {
+						port = &p
+						break
+					}
+				}
+			}
+		}
+		// Per-service WebSocket detection: this service's name and its YAML block only
+		// (re-dumped from the decoded value, so comments never count).
+		dumped, _ := yaml.Marshal(spec)
+		out = append(out, Service{
+			Name:          name,
+			Exposed:       port != nil,
+			ContainerPort: port,
+			Websocket:     scan.UsesWebsocket(name + "\n" + string(dumped)),
+			Proxy:         proxyKind(spec),
+		})
+	}
+	if len(out) == 0 {
+		return nil, errors.New("Compose file defines no services")
+	}
+	return out, nil
+}
+
+// ProjectDir is the single working directory of a project, for both deploy modes.
+func ProjectDir(project string) string { return filepath.Join(config.S.ProjectsDir, project) }
+
+// ComposeFilePath is the project's docker-compose.yml.
+func ComposeFilePath(project string) string {
+	return filepath.Join(ProjectDir(project), "docker-compose.yml")
+}
+
+// OverrideFilePath is the generated docker-compose.override.yml.
+func OverrideFilePath(project string) string {
+	return filepath.Join(ProjectDir(project), "docker-compose.override.yml")
+}
+
+// WriteFiles persists the uploaded compose file and a generated override, returning
+// both paths.
+func WriteFiles(project, composeText string, services []Service, envFiles map[string][]string) (string, string, error) {
+	if err := os.MkdirAll(ProjectDir(project), 0o755); err != nil {
+		return "", "", err
+	}
+	cp := ComposeFilePath(project)
+	if err := os.WriteFile(cp, []byte(composeText), 0o644); err != nil {
+		return "", "", err
+	}
+	op, err := WriteOverride(project, services, envFiles)
+	return cp, op, err
+}
+
+// RenderOverride is the override text: a deterministic container_name and
+// `restart: unless-stopped` on every service, a 127.0.0.1-only port binding for exposed
+// services, and env_file entries (project file first, service file second — compose
+// applies them in order, later wins). The layout is PyYAML's safe_dump with
+// sort_keys=False, as the Python server wrote it.
+func RenderOverride(project string, services []Service, envFiles map[string][]string) string {
+	var b strings.Builder
+	b.WriteString("# Generated by freeholdy. Do not edit manually.\n")
+	if len(services) == 0 {
+		b.WriteString("services: {}\n")
+		return b.String()
+	}
+	b.WriteString("services:\n")
+	for _, s := range services {
+		b.WriteString("  " + yamlScalar(s.Name) + ":\n")
+		b.WriteString("    container_name: " + yamlScalar(fmt.Sprintf("freeholdy_%s_%s", project, s.Name)) + "\n")
+		b.WriteString("    restart: unless-stopped\n")
+		if s.Exposed && s.LocalPort != nil && s.ContainerPort != nil {
+			b.WriteString(fmt.Sprintf("    ports:\n    - 127.0.0.1:%d:%d\n", *s.LocalPort, *s.ContainerPort))
+		}
+		if paths := envFiles[s.Name]; len(paths) > 0 {
+			b.WriteString("    env_file:\n")
+			for _, p := range paths {
+				b.WriteString("    - " + yamlScalar(p) + "\n")
+			}
+		}
+	}
+	return b.String()
+}
+
+// yamlScalar emits a string plain when that round-trips as the same string, else
+// single-quoted (PyYAML's choice for the values that appear here).
+func yamlScalar(s string) string {
+	var back any
+	if err := yaml.Unmarshal([]byte(s), &back); err == nil {
+		if str, ok := back.(string); ok && str == s && !strings.ContainsAny(s, "#'\"\n") &&
+			strings.TrimSpace(s) == s && s != "" {
+			return s
+		}
+	}
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+}
+
+// WriteOverride (re)generates the override alone — a restart rewrites it so freshly
+// edited env reaches the containers without re-provisioning — and returns its path.
+func WriteOverride(project string, services []Service, envFiles map[string][]string) (string, error) {
+	p := OverrideFilePath(project)
+	return p, os.WriteFile(p, []byte(RenderOverride(project, services, envFiles)), 0o644)
+}

@@ -1,0 +1,46 @@
+[
+ {
+  "in": "abc",
+  "repr": "'abc'"
+ },
+ {
+  "in": "it's",
+  "repr": "\"it's\""
+ },
+ {
+  "in": "say \"hi\"",
+  "repr": "'say \"hi\"'"
+ },
+ {
+  "in": "both ' and \"",
+  "repr": "'both \\' and \"'"
+ },
+ {
+  "in": "tab\there",
+  "repr": "'tab\\there'"
+ },
+ {
+  "in": "nl\n",
+  "repr": "'nl\\n'"
+ },
+ {
+  "in": "back\\slash",
+  "repr": "'back\\\\slash'"
+ },
+ {
+  "in": "ünï",
+  "repr": "'ünï'"
+ },
+ {
+  "in": "\u0000",
+  "repr": "'\\x00\\x7f\\x85'"
+ },
+ {
+  "in": " ",
+  "repr": "'\\u2028'"
+ },
+ {
+  "in": "emoji😀",
+  "repr": "'emoji😀'"
+ }
+]
