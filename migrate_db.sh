@@ -41,6 +41,11 @@
 #   9. TCP (nginx stream) endpoints — adds compose_services.proxy ('http' | 'tcp'), set from a
 #      service's `freeholdy.proxy: tcp` label. Nothing to backfill: DEFAULT 'http' is exactly
 #      how every pre-existing service is proxied.
+#  10. install way — adds projects.source ('folder' | 'git' | 'image' | 'plugin'; NULL while
+#      pending), stamped by each deploy transport and shown as the web UI card's pictogram.
+#      Backfilled from what the row already says: a recorded git origin → git; type
+#      'plugin' → plugin; a dockerfile project with no dockerfile_path (only an image-archive
+#      deploy clears it) → image; any other deployed project → folder.
 #
 # Usage:
 #   ./migrate_db.sh [path/to/freeholdy.db]
@@ -132,6 +137,8 @@ if [ -n "$has_display_order" ]; then
     order_done=1
 fi
 
+has_source="$(sqlite3 "$DB" "SELECT 1 FROM pragma_table_info('projects') WHERE name='source';")"
+
 # compose_services.proxy — when the table is rebuilt below (compose_done unset) the rebuilt
 # table lacks it too, so the ADD COLUMN must run after that rebuild.
 has_svc_proxy=""
@@ -150,7 +157,7 @@ fi
 
 if [ -n "$bluegreen_done" ] && [ -n "$compose_done" ] && [ -z "$versions_notnull" ] \
    && [ -n "$has_env_files" ] && [ -n "$roles_done" ] && [ -n "$git_origin_done" ] \
-   && [ -n "$backups_done" ] && [ -n "$order_done" ] && [ -n "$proxy_done" ]; then
+   && [ -n "$backups_done" ] && [ -n "$order_done" ] && [ -n "$proxy_done" ] && [ -n "$has_source" ]; then
     echo "Database '$DB' is already up to date — nothing to migrate."
     exit 0
 fi
@@ -314,6 +321,19 @@ fi
 if [ -z "$has_display_order" ]; then
     echo "  + projects.display_order"
     SQL="$SQL ALTER TABLE projects ADD COLUMN display_order INTEGER NOT NULL DEFAULT 0;"
+fi
+
+# projects.source: how the project was last deployed. Runs after the git_url ADD COLUMN
+# above, which the backfill reads.
+if [ -z "$has_source" ]; then
+    echo "  + projects.source (backfilled)"
+    SQL="$SQL ALTER TABLE projects ADD COLUMN source VARCHAR;
+    UPDATE projects SET source = CASE
+        WHEN git_url IS NOT NULL THEN 'git'
+        WHEN type = 'plugin' THEN 'plugin'
+        WHEN deploy_mode = 'dockerfile' AND dockerfile_path IS NULL THEN 'image'
+        WHEN deploy_mode IN ('dockerfile', 'compose') THEN 'folder'
+        ELSE NULL END;"
 fi
 
 if [ -z "$has_backups" ]; then

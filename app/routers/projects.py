@@ -212,6 +212,9 @@ def project_response(project: Project) -> dict:
         "git_url": public_git_url(project.git_url),
         "git_branch": project.git_branch,
         "display_order": project.display_order,
+        "source": project.source,
+        # The newest version is the last deploy (rollbacks re-activate, they don't add one).
+        "last_deployed_at": max((v.created_at for v in project.versions if v.created_at), default=None),
         "container": _container_info(project) if project.deploy_mode == "dockerfile" else None,
         "services": [_service_info(s) for s in project.services] if project.deploy_mode == "compose" else [],
         # Sizes come from volume_service's cache and are filled in the background on a miss
@@ -771,6 +774,7 @@ def _autoprovision(
 
     project.git_url = None
     project.git_branch = None
+    project.source = "folder"   # deploy_from_git re-stamps "git" afterwards
 
     if project.deploy_mode in ("dockerfile", "compose") and project.deploy_mode != detected_mode:
         raise HTTPException(
@@ -944,6 +948,7 @@ def deploy_from_git(db: Session, project: Project, git_url: str, branch: str | N
     # the URL. After provisioning, which clears it (see _autoprovision); the caller commits.
     project.git_url = git_url
     project.git_branch = branch
+    project.source = "git"
 
     # 4. Launch the async build + run job (no install.sh) — same dispatch the upload flow uses.
     return launch_deploy(project), detected_mode
@@ -1240,6 +1245,7 @@ def _complete_image_upload(
         # Like `_autoprovision`: what is deployed now is this archive, not a git origin.
         project.git_url = None
         project.git_branch = None
+        project.source = "image"
         project.dockerfile_path = None
         if request.headless:
             provision_dockerfile_headless(db, project)

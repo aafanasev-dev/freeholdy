@@ -244,6 +244,10 @@ class ProjectResponse(BaseModel):
     # endpoint already returns projects in this order, so a client only needs it to echo
     # the arrangement back when it reorders.
     display_order: int = 0
+    # How the project was last deployed: folder | git | image | plugin (None = pending).
+    source: Optional[str] = None
+    # created_at of the newest version (None = never deployed). Sort key for the web UI.
+    last_deployed_at: Optional[datetime] = None
     container: Optional[ContainerInfo] = None   # dockerfile mode
     services: List[ServiceInfo] = []            # compose mode
     # Sizes here come from volume_service's cache: a cold one reports size_status "pending"

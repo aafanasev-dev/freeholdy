@@ -46,6 +46,12 @@ class Project(Base):
     git_url = Column(String, nullable=True)           # clone URL, verbatim (may embed credentials)
     git_branch = Column(String, nullable=True)        # NULL = the repo's default branch
 
+    # ── install way ──
+    # How the project was LAST deployed: folder (file upload) | git | image (archive) |
+    # plugin. NULL = nothing deployed yet. Drives the web UI's per-card pictogram and its
+    # "install way" sort; stamped by each deploy transport, untouched by rollback/restart.
+    source = Column(String, nullable=True)
+
     # ── blue/green versioning (dockerfile mode only) ──
     backup_limit = Column(Integer, nullable=False, default=5)      # max archived versions kept
     version_counter = Column(Integer, nullable=False, default=0)   # last version number assigned

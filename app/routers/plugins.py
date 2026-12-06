@@ -147,7 +147,7 @@ def _create_dockerfile_project(plugin: dict, project_name: str, db: Session) -> 
     if db.query(Project).filter(Project.name == project_name).first():
         raise HTTPException(status_code=409, detail=f"Project '{project_name}' already exists")
     project = Project(name=project_name, type=plugin["type"], deploy_mode="pending",
-                      display_order=next_display_order(db))
+                      display_order=next_display_order(db), source="plugin")
     db.add(project)
     db.flush()
     project = provision_dockerfile(
@@ -213,7 +213,7 @@ def _stage_compose_plugin(plugin: dict, project_name: str, db: Session) -> Tuple
         raise HTTPException(status_code=409, detail=f"Project '{project_name}' already exists")
 
     project = Project(name=project_name, type=plugin["type"], deploy_mode="compose",
-                      display_order=next_display_order(db))
+                      display_order=next_display_order(db), source="plugin")
     db.add(project)
     db.flush()
 

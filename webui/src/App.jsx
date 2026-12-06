@@ -2049,6 +2049,31 @@ const ServiceRow = ({ project, info, token, role, onOperation, onRefresh, onRest
 // `pane` is the project's own log — an InstallPane (a running deploy/install) or a LogPane
 // (a stop/restart/restore job) — rendered *inside* the card so it reads as the card growing
 // downward. Several cards can show one at the same time.
+// How a project was last deployed (ProjectResponse.source) → its card pictogram. The order
+// of the keys is also the "install way" sort order; a pending project (null) sorts last.
+const SOURCE = {
+  folder: { label: "installed from a folder upload", path: "M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5h4.5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z" },
+  git:    { label: "installed from git",            path: "M5 2.5v7M5 9.5a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5zM11 6.5a1.75 1.75 0 1 0 0-3.5 1.75 1.75 0 0 0 0 3.5zM11 6.5c0 2.5-2 3-6 3.5" },
+  image:  { label: "installed from a docker image", path: "M8 1.8 13.5 4.8v6.4L8 14.2 2.5 11.2V4.8zM2.5 4.8 8 7.8l5.5-3M8 7.8v6.4" },
+  plugin: { label: "installed as a plugin",         path: "M3 5h2.5a1.5 1.5 0 1 1 3 0H11v2.5a1.5 1.5 0 1 1 0 3V13H3z" },
+};
+const SOURCE_ORDER = Object.keys(SOURCE);
+
+// The server stores naive UTC datetimes (datetime.utcnow) and sends them without an offset.
+const utcDate = (iso) => new Date(/(Z|[+-]\d\d:?\d\d)$/.test(iso) ? iso : iso + "Z");
+
+const SourceIcon = ({ source }) => {
+  const s = SOURCE[source];
+  if (!s) return null;
+  return (
+    <span title={s.label} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: "24px", height: "24px", borderRadius: "7px", background: C.s3, border: `1px solid ${C.bd}`, color: C.muted, flexShrink: 0 }}>
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-label={s.label}>
+        <path d={s.path} />
+      </svg>
+    </span>
+  );
+};
+
 // `onDragStart` (admin only) turns the header's ⠿ into a drag handle for manual ordering;
 // Dashboard owns the reordering itself, the card only reports the grab.
 const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDragEnd,
@@ -2066,7 +2091,6 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
   const volumes = project.volumes || [];
   const isCompose = project.deploy_mode === "compose";
   const isPending = project.deploy_mode !== "compose" && project.deploy_mode !== "dockerfile";
-  const isPlugin = project.type === "plugin";
   const isAdmin = role !== "guest";   // guests may redeploy/env/restart/versions/logs only
   // A git-backed project can be rebuilt from the origin the server recorded — the only
   // deploy a guest token has (uploads and POST /git/add are admin-only).
@@ -2156,6 +2180,7 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
                     onDragStart={e => onDragStart(e, cardRef.current)} onDragEnd={onDragEnd}
                     style={{ color: C.dim, fontSize: "15px", lineHeight: 1, cursor: "grab", userSelect: "none", padding: "0 2px" }}>⠿</span>
             )}
+            <SourceIcon source={project.source} />
             <span style={{ color: C.txt, fontFamily: C.ff, fontSize: "16px", fontWeight: 600 }}>{project.name}</span>
             {isCompose && (
               <span style={{ color: C.blue, background: C.blueFill, border: `1px solid ${C.blueBd}`, fontFamily: C.ff, fontSize: "11px", letterSpacing: "0.08em", padding: "1px 7px", borderRadius: "7px" }}>compose</span>
@@ -2163,14 +2188,16 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
             {isPending && (
               <span style={{ color: C.amber, background: C.amberFill, border: `1px solid ${C.amberBd}`, fontFamily: C.ff, fontSize: "11px", letterSpacing: "0.08em", padding: "1px 7px", borderRadius: "7px" }}>pending</span>
             )}
-            {isPlugin && (
-              <span style={{ color: C.muted, background: C.s3, border: `1px solid ${C.bd}`, fontFamily: C.ff, fontSize: "11px", letterSpacing: "0.08em", padding: "1px 7px", borderRadius: "7px" }}>plugin</span>
-            )}
             <span style={{ color: C.dim, fontFamily: C.ff, fontSize: "12px" }}>
               {isCompose ? `${project.services?.length ?? 0} service${project.services?.length !== 1 ? "s" : ""}` : isPending ? "awaiting upload" : "container"}
             </span>
             {project.created_at && (
               <span style={{ color: C.dim, fontFamily: C.ff, fontSize: "12px" }}>created {new Date(project.created_at).toLocaleDateString()}</span>
+            )}
+            {project.last_deployed_at && (
+              <span title={utcDate(project.last_deployed_at).toLocaleString()} style={{ color: C.dim, fontFamily: C.ff, fontSize: "12px" }}>
+                deployed {utcDate(project.last_deployed_at).toLocaleDateString()}
+              </span>
             )}
             {gitUrl && (
               <span title={gitUrl} style={{ color: C.dim, fontFamily: C.ff, fontSize: "12px", maxWidth: "320px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -3402,6 +3429,9 @@ const Dashboard = ({ token, onLogout }) => {
   // that project's own card, so two simultaneous redeploys show two logs.
   const [streams, setStreams] = useState({});
   const [dragName, setDragName] = useState(null);   // project being dragged, if any
+  // "manual" = the server's saved order (drag to change, saved on drop). The other modes are
+  // a temporary client-side view: never saved, and dragging is off while one is active.
+  const [sortMode, setSortMode] = useState("manual");
   const [orderErr, setOrderErr] = useState("");
   const pollRef = useRef(null);
   const activeLogRef = useRef(null);
@@ -3592,6 +3622,32 @@ const Dashboard = ({ token, onLogout }) => {
     if (names.join("\u0000") !== dragFromRef.current) persistOrder(names);
   };
 
+  // ── Sorting ───────────────────────────────────────────────────────────────
+  // `projects` always stays in the server's manual order; only `displayed` is re-sorted, so
+  // switching back to "manual" shows the saved arrangement again.
+  const displayed = useMemo(() => {
+    if (sortMode === "manual") return projects;
+    const byName = (a, b) => a.name.localeCompare(b.name);
+    const ps = projects.slice();
+    if (sortMode === "name") return ps.sort(byName);
+    if (sortMode === "deployed") return ps.sort((a, b) => {
+      const ta = a.last_deployed_at ? utcDate(a.last_deployed_at).getTime() : -Infinity;
+      const tb = b.last_deployed_at ? utcDate(b.last_deployed_at).getTime() : -Infinity;
+      return tb - ta || byName(a, b);   // newest first, never-deployed last
+    });
+    const rank = (p) => { const i = SOURCE_ORDER.indexOf(p.source); return i < 0 ? SOURCE_ORDER.length : i; };
+    return ps.sort((a, b) => rank(a) - rank(b) || byName(a, b));
+  }, [projects, sortMode]);
+  const canDrag = isAdmin && sortMode === "manual";
+  const chooseSort = (mode) => {
+    setSortMode(mode);
+    if (mode === "manual") fetchProjects();   // reload the order saved on the server
+  };
+  const SORTS = [["manual", "manual", "the saved order — drag ⠿ to change it"],
+                 ["name", "A–Z", "by name (temporary, not saved)"],
+                 ["deployed", "last deploy", "most recently deployed first (temporary, not saved)"],
+                 ["source", "install way", "folder · git · image · plugin (temporary, not saved)"]];
+
   // ── Where each project's log pane goes ────────────────────────────────────
   // A project's pane hangs off its own card. While a rail panel is up (or the project
   // isn't in this token's list) there is no card to hang it on, so it falls back to a
@@ -3741,16 +3797,23 @@ const Dashboard = ({ token, onLogout }) => {
                   : <>this token is not scoped to any project — ask the server's operator</>}
               </div>
             ) : (<>
+              <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "10px", flexWrap: "wrap" }}>
+                <span style={{ color: C.dim, fontFamily: C.ff, fontSize: "12px", marginRight: "2px" }}>sort</span>
+                {SORTS.map(([mode, label, title]) => (
+                  <Btn key={mode} sm v={sortMode === mode ? "blue" : "ghost"} title={title}
+                       onClick={() => chooseSort(mode)}>{label}</Btn>
+                ))}
+              </div>
               <Err msg={orderErr} />
-              {projects.map(p => (
+              {displayed.map(p => (
                 // The wrapper carries the drop target; `key` stays the project name so a
                 // reorder moves the DOM node instead of remounting it — which is what keeps
                 // an attached InstallPane's WebSocket alive while you drag.
-                <div key={p.name} onDragOver={isAdmin ? dragOverCard(p.name) : undefined}
-                     onDrop={isAdmin ? (e) => { e.preventDefault(); endDrag(); } : undefined}>
+                <div key={p.name} onDragOver={canDrag ? dragOverCard(p.name) : undefined}
+                     onDrop={canDrag ? (e) => { e.preventDefault(); endDrag(); } : undefined}>
                   <ProjectCard project={p} token={token} role={role}
                     dragging={dragName === p.name}
-                    onDragStart={isAdmin ? startDrag(p.name) : undefined}
+                    onDragStart={canDrag ? startDrag(p.name) : undefined}
                     onDragEnd={endDrag}
                     pane={projectPane(p.name, true)}
                     onOperation={handleOperation}
