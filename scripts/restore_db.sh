@@ -77,4 +77,4 @@ if [ -n "$STOPPED" ]; then
     echo "Starting $SERVICE…"
     systemctl start "$SERVICE"
 fi
-echo "Done. Run ./migrate_db.sh if the archive predates a schema change."
+echo "Done. An archive from an older version is migrated automatically when the service starts."

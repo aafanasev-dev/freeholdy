@@ -68,7 +68,7 @@ APP_PORT_PREFERRED="27182"        # freeholdy default API port; bumped if taken
 # nginx config target — resolved at runtime by detect_nginx_target().
 NGINX_CONF=""; NGINX_LINK=""; NGINX_BRIDGE=""; NGINX_TARGET_MODE=""
 # Acceptable CPython minor versions for freeholdy's venv (inclusive range).
-# - MIN: what the application code needs (FastAPI/Pydantic features).
+# - MIN: what the fhcli CLI and plugin install scripts need (the server is a Go binary).
 # - MAX: newest interpreter for which our deps (notably pydantic-core) ship
 #   prebuilt wheels. Source-building on newer Python pulls in Rust + a matching
 #   PyO3, which broke installs on 3.14. Bump MAX when upstream catches up.
@@ -476,7 +476,7 @@ step_mark_started system_packages
 
 export DEBIAN_FRONTEND=noninteractive
 # Supporting packages installed in BOTH modes.
-APT_PACKAGES=( git certbot python3-certbot-nginx python3 python3-venv python3-pip curl sqlite3 )
+APT_PACKAGES=( git certbot python3-certbot-nginx python3 python3-venv python3-pip curl )
 # Only a FRESH box provisions the system services themselves.
 if [[ "$MODE" == "fresh" ]]; then
     APT_PACKAGES+=( nginx docker.io )
@@ -500,7 +500,7 @@ fi
 # Skip anything already installed (by dpkg, or by an equivalent binary on PATH —
 # e.g. docker provided by docker-ce, not docker.io; installing docker.io on top
 # would break apt with a pkgProblemResolver conflict).
-declare -A PKG_BIN=( [git]=git [nginx]=nginx [certbot]=certbot [python3]=python3 [curl]=curl [docker.io]=docker [sqlite3]=sqlite3 )
+declare -A PKG_BIN=( [git]=git [nginx]=nginx [certbot]=certbot [python3]=python3 [curl]=curl [docker.io]=docker )
 TO_INSTALL=()
 for pkg in "${APT_PACKAGES[@]}"; do
     if dpkg -s "$pkg" &>/dev/null; then
@@ -741,7 +741,7 @@ if step_is_done fetch_source; then
 else
 step_mark_started fetch_source
 
-if [[ -f "${SCRIPT_DIR}/app/main.py" ]]; then
+if [[ -f "${SCRIPT_DIR}/cmd/freeholdy/main.go" ]]; then
     if [[ "$SCRIPT_DIR" == "$APP_DIR" ]]; then
         info "Running from the target location — using checkout in place"
     else
@@ -755,6 +755,7 @@ if [[ -f "${SCRIPT_DIR}/app/main.py" ]]; then
         cp -a "${SCRIPT_DIR}/." "$APP_DIR/"
         rm -rf "${APP_DIR}/venv"          # never carry a venv across paths/users
         rm -rf "${APP_DIR}/cli/venv"      # …including the obsolete pre-merge CLI one
+        rm -rf "${APP_DIR}/bin"           # the server binary is built for this box below
         rm -f  "${APP_DIR}/install.log"   # the resume log belongs to the source dir
         ok "Source copied to $APP_DIR"
     fi
@@ -861,9 +862,9 @@ ok "Runtime directories ready"
 step_mark_done env_file
 fi
 
-# ── 9. Python venv + dependencies ───────────────────────────────────────────────
-# Delegated to configure.sh, which owns the single venv shared by the server and the
-# CLI. It runs as the service user (it only needs sudo for the python3.X-venv apt
+# ── 9. Python venv + dependencies (the CLI) ─────────────────────────────────────
+# Delegated to configure.sh, which owns the venv of the CLI (fhcli) — the server itself
+# is the Go binary built in step 9c. It runs as the service user (it only needs sudo for the python3.X-venv apt
 # fallback, which the sudoers file above covers) and is idempotent — a hash of
 # requirements.txt inside the venv makes a re-run a no-op. update.sh calls the very
 # same script, so there is one definition of "the environment is correct".
@@ -890,18 +891,27 @@ if [[ -f "${APP_DIR}/cli/fhcli.py" ]]; then
         || warn "Could not link /usr/local/bin/fhcli — call ${APP_DIR}/cli/fhcli.py directly."
 fi
 
-# ── 9b. Database migration (upgrades only) ──────────────────────────────────────
-# No migrations framework: init_db() builds the full schema for a fresh DB, but an
-# existing DB predating the blue/green versioning feature needs new columns + the
-# project_versions table, and one predating environment variables needs project_env_files.
-# migrate_db.sh self-checks and is a no-op on a fresh install.
-section "Database migration"
-if [[ -x "${APP_DIR}/migrate_db.sh" ]]; then
-    as_user bash "${APP_DIR}/migrate_db.sh" "${APP_DIR}/data/freeholdy.db" \
-        || warn "migrate_db.sh reported a problem — check the schema before starting freeholdy."
-else
-    warn "migrate_db.sh not found in ${APP_DIR} — skipping schema migration."
+# ── 9b. Build the server binary ─────────────────────────────────────────────────
+# build.sh compiles bin/freeholdy inside a throwaway build container (it creates the
+# image + container on first use and keeps the Go caches in a docker volume), so the
+# host needs no toolchain. It runs as the service user, which is in the docker group.
+# Not resumable on purpose: a rebuild is cheap with warm caches and always matches the
+# checkout.
+section "freeholdy server binary"
+info "Building bin/freeholdy in the build container (the first build downloads the Go image)…"
+if ! as_user bash "${APP_DIR}/build.sh" build; then
+    fail "Building the freeholdy server failed — see the output above."
+    fail "Fix the cause and re-run this installer (completed steps are skipped)."
+    exit 1
 fi
+ok "Built ${APP_DIR}/bin/freeholdy"
+
+# ── 9c. Database migration (upgrades only) ──────────────────────────────────────
+# The binary creates the full schema for a fresh database at start; an existing one
+# from an older version is upgraded in place (idempotent — a no-op on a fresh install).
+section "Database migration"
+as_user bash -c 'cd "$1" && exec ./bin/freeholdy migrate' _ "$APP_DIR" \
+    || warn "freeholdy migrate reported a problem — check the schema before starting freeholdy."
 
 # ── 10. nginx reverse proxy for api.<domain> (graceful, revert-on-failure) ──────
 section "nginx reverse proxy for ${API_DOMAIN}"
@@ -1028,6 +1038,12 @@ section "systemd service"
 if step_is_done systemd_service; then
     ok "systemd_service already complete — skipping"
     step_mark_skipped systemd_service
+    # A unit written by a 2.x install still starts uvicorn; point it at the binary.
+    if grep -qE '^ExecStart=.*uvicorn' "$SERVICE_FILE" 2>/dev/null; then
+        sed -i "s|^ExecStart=.*|ExecStart=${APP_DIR}/bin/freeholdy serve --host 127.0.0.1 --port ${APP_PORT}|" "$SERVICE_FILE"
+        systemctl daemon-reload && systemctl restart freeholdy
+        ok "Pointed $SERVICE_FILE at bin/freeholdy (was uvicorn)"
+    fi
 else
 step_mark_started systemd_service
 
@@ -1040,7 +1056,7 @@ After=network.target docker.service nginx.service
 Type=simple
 User=${SERVICE_USER}
 WorkingDirectory=${APP_DIR}
-ExecStart=${VENV_DIR}/bin/uvicorn app.main:app --host 127.0.0.1 --port ${APP_PORT}
+ExecStart=${APP_DIR}/bin/freeholdy serve --host 127.0.0.1 --port ${APP_PORT}
 Restart=on-failure
 RestartSec=5
 
@@ -1119,7 +1135,7 @@ else
 step_mark_started api_token
 
 echo ""
-as_user "${VENV_DIR}/bin/python" "${APP_DIR}/scripts/generate_token.py" generate --name initial
+as_user bash -c 'cd "$1" && exec ./bin/freeholdy token generate --name initial' _ "$APP_DIR"
 echo ""
 
 step_mark_done api_token
@@ -1140,8 +1156,8 @@ elif confirm_yes "Install the freeholdy web UI control panel (served at ${WEBUI_
     step_mark_started webui_plugin
 
     # Dedicated token for the web UI — embedded in the login link below.
-    WEBUI_TOKEN="$(as_user "${VENV_DIR}/bin/python" "${APP_DIR}/scripts/generate_token.py" \
-        generate --name webui 2>/dev/null | grep -oE '[A-Za-z0-9_-]{40,}' | head -n1 || true)"
+    WEBUI_TOKEN="$(as_user bash -c 'cd "$1" && exec ./bin/freeholdy token generate --name webui' _ "$APP_DIR" \
+        2>/dev/null | grep -oE '[A-Za-z0-9_-]{40,}' | head -n1 || true)"
 
     if [[ -z "$WEBUI_TOKEN" ]]; then
         warn "Could not generate a web UI token — skipping the web UI install."
@@ -1182,7 +1198,7 @@ echo -e "  Service user   : ${CYAN}${SERVICE_USER}${NC}"
 echo -e "  Service        : ${CYAN}systemctl status freeholdy${NC}"
 echo -e "  Logs           : ${CYAN}journalctl -u freeholdy -f${NC}"
 echo -e "  App directory  : ${CYAN}${APP_DIR}${NC}"
-echo -e "  CLI            : ${CYAN}fhcli health${NC}  (shares the server venv; config in ${APP_DIR}/cli/.env)"
+echo -e "  CLI            : ${CYAN}fhcli health${NC}  (Python venv in ${APP_DIR}/venv; config in ${APP_DIR}/cli/.env)"
 echo -e "  Install log    : ${CYAN}${LOG_FILE}${NC}"
 echo ""
 if [[ "$MODE" == "coexist" ]]; then

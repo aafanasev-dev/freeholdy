@@ -16,12 +16,15 @@
 #      deleted and re-added. Nothing user-authored lives in either project, and
 #      the Let's Encrypt certs stay in /etc/letsencrypt so the re-add reuses them.
 #
-#   2. There is no migrations framework. migrate_db.sh has to run against the new
-#      code's schema expectations while the service is stopped.
+#   2. The server is a compiled binary (bin/freeholdy, built by build.sh inside a
+#      build container — the host has no Go toolchain), and the database schema is
+#      migrated by that binary while the service is stopped.
 #
-# The sequence is: pick a revision -> remove the two managed plugins -> stop the
-# service -> reset the checkout -> refresh deps -> back up + migrate the DB ->
-# start the service -> re-add the plugins that were there and wait for the builds.
+# The sequence is: pick a revision -> build it from a `git archive` (a failed build
+# changes nothing) -> remove the two managed plugins -> stop the service -> reset the
+# checkout + install the new binary -> refresh the CLI venv -> back up + migrate the
+# DB -> point the unit at the binary -> start the service -> re-add the plugins that
+# were there and wait for the builds.
 #
 # Options:
 #   -u USER   service user (default: auto-detected from the systemd unit)
@@ -146,13 +149,25 @@ CURRENT_STEP="startup"
 DB_BACKUP=""
 PREV_SHA=""
 TOKEN_ID=""
+BUILD_SRC=""           # temp `git archive` of the target revision, removed on exit
+PREV_IS_GO=0           # the install we started from ran bin/freeholdy (not uvicorn)
+
+# API tokens are managed by the server binary (`freeholdy token …`) on a Go checkout and
+# by scripts/generate_token.py on a Python (≤ 2.x) one — a downgrade lands on the latter.
+token_cmd() {
+    if [[ -x "${APP_DIR}/bin/freeholdy" && ! -f "${APP_DIR}/app/main.py" ]]; then
+        as_user bash -c 'cd "$1" && shift && exec "$@"' _ "$APP_DIR" "${APP_DIR}/bin/freeholdy" token "$@"
+    else
+        as_user "${VENV_DIR}/bin/python" "${APP_DIR}/scripts/generate_token.py" "$@"
+    fi
+}
 
 cleanup() {
     local rc=$?
     # The temporary token must not outlive the run, success or failure.
+    [[ -n "$BUILD_SRC" ]] && rm -rf "$BUILD_SRC"
     if [[ -n "$TOKEN_ID" ]]; then
-        as_user "${VENV_DIR}/bin/python" "${APP_DIR}/scripts/generate_token.py" \
-            revoke --id "$TOKEN_ID" >/dev/null 2>&1 \
+        token_cmd revoke --id "$TOKEN_ID" >/dev/null 2>&1 \
             && TOKEN_ID="" || warn "Could not revoke the temporary API token (id ${TOKEN_ID}) — revoke it by hand."
     fi
     [[ $rc -eq 0 ]] && return 0
@@ -165,7 +180,14 @@ cleanup() {
         echo -e "     To roll back:"
         [[ -n "$PREV_SHA" ]] && \
         echo -e "       ${CYAN}sudo -u ${SERVICE_USER} git -C ${APP_DIR} reset --hard ${PREV_SHA}${NC}"
-        echo -e "       ${CYAN}sudo -u ${SERVICE_USER} ${VENV_DIR}/bin/pip install -r ${APP_DIR}/requirements.txt${NC}"
+        if [[ "$PREV_IS_GO" -eq 1 ]]; then
+            [[ -x "${APP_DIR}/bin/freeholdy.prev" ]] && \
+            echo -e "       ${CYAN}sudo -u ${SERVICE_USER} cp -p ${APP_DIR}/bin/freeholdy.prev ${APP_DIR}/bin/freeholdy${NC}"
+            echo -e "       ${CYAN}(${SERVICE_FILE} must read ExecStart=${APP_DIR}/bin/freeholdy serve --host 127.0.0.1 --port ${APP_PORT}; then: sudo systemctl daemon-reload)${NC}"
+        else
+            echo -e "       ${CYAN}sudo -u ${SERVICE_USER} ${VENV_DIR}/bin/pip install -r ${APP_DIR}/requirements.txt${NC}"
+            echo -e "       ${CYAN}(${SERVICE_FILE} must read ExecStart=${VENV_DIR}/bin/uvicorn app.main:app --host 127.0.0.1 --port ${APP_PORT}; then: sudo systemctl daemon-reload)${NC}"
+        fi
         [[ -n "$DB_BACKUP" ]] && \
         echo -e "       ${CYAN}cp ${DB_BACKUP} ${APP_DIR}/data/freeholdy.db${NC}"
         echo -e "       ${CYAN}sudo systemctl start ${SERVICE_NAME}${NC}"
@@ -216,8 +238,10 @@ if ! id "$SERVICE_USER" &>/dev/null; then
     fail "Service user '${SERVICE_USER}' does not exist. Pass -u USER, or run install.sh first."
     exit 1
 fi
-if [[ ! -f "${APP_DIR}/app/main.py" ]]; then
-    fail "No freeholdy checkout at ${APP_DIR} (app/main.py missing)."
+if [[ -f "${APP_DIR}/cmd/freeholdy/main.go" ]]; then
+    PREV_IS_GO=1
+elif [[ ! -f "${APP_DIR}/app/main.py" ]]; then
+    fail "No freeholdy checkout at ${APP_DIR} (neither cmd/freeholdy/main.go nor app/main.py)."
     fail "Pass -u USER if the service runs as a different user, or run install.sh first."
     exit 1
 fi
@@ -350,14 +374,16 @@ echo -e "  Downtime       : the API and every managed vhost are down until the r
 echo ""
 confirm "Proceed with the update?" || { info "Aborted — nothing was changed."; exit 0; }
 
-# ── 3a. Bootstrap a missing venv ────────────────────────────────────────────────
-# Everything below needs ${VENV_DIR}/bin/python — the token mint in step 4 first of
-# all — so a broken install has to be repaired before we get there. This runs on the
-# CURRENT revision's requirements; step 9 re-runs configure.sh after the checkout
-# moves and picks up any changes then (its stamp makes that second call free).
-# Placed after the confirm above so the "nothing changes until you say yes" promise
+# ── 3a. Make sure the CURRENT install can mint a token ──────────────────────────
+# Step 4 mints the temporary token with the current revision's tooling — the server
+# binary on a Go checkout, the venv on a Python one — so a broken install has to be
+# repaired first. Placed after the confirm above so "nothing changes until you say yes"
 # still holds.
-if [[ "$VENV_MISSING" -eq 1 ]]; then
+if [[ "$PREV_IS_GO" -eq 1 && ! -x "${APP_DIR}/bin/freeholdy" ]]; then
+    CURRENT_STEP="building the missing server binary"
+    warn "No ${APP_DIR}/bin/freeholdy — building the current revision before continuing"
+    as_user bash "${APP_DIR}/build.sh" build 2>&1 | sed 's/^/      /'
+elif [[ "$PREV_IS_GO" -eq 0 && "$VENV_MISSING" -eq 1 ]]; then
     CURRENT_STEP="creating the missing Python venv"
     warn "No virtualenv at ${VENV_DIR} — building one before continuing"
     # The checkout is still on the OLD revision here, which may predate configure.sh.
@@ -382,19 +408,45 @@ CURRENT_STEP="minting a temporary API token"
 section "Temporary API token"
 
 TOKEN_NAME="update-$(date +%s)"
-UPDATE_TOKEN="$(as_user "${VENV_DIR}/bin/python" "${APP_DIR}/scripts/generate_token.py" \
-    generate --name "$TOKEN_NAME" 2>/dev/null | grep -oE '[A-Za-z0-9_-]{40,}' | head -n1 || true)"
+UPDATE_TOKEN="$(token_cmd generate --name "$TOKEN_NAME" 2>/dev/null | grep -oE '[A-Za-z0-9_-]{40,}' | head -n1 || true)"
 if [[ -z "$UPDATE_TOKEN" ]]; then
-    fail "Could not mint an API token via scripts/generate_token.py."
+    fail "Could not mint an API token (freeholdy token generate / scripts/generate_token.py)."
     exit 1
 fi
-TOKEN_ID="$(as_user "${VENV_DIR}/bin/python" "${APP_DIR}/scripts/generate_token.py" list 2>/dev/null \
+TOKEN_ID="$(token_cmd list 2>/dev/null \
     | awk -v n="$TOKEN_NAME" '$2 == n { print $1 }' | tail -n1 || true)"
 [[ -n "$TOKEN_ID" ]] || warn "Minted a token but could not resolve its ID — revoke '${TOKEN_NAME}' by hand afterwards."
 ok "Minted '${TOKEN_NAME}' (revoked automatically when this script exits)"
 
 api_get()    { curl -fsS -H "Authorization: Bearer ${UPDATE_TOKEN}" "${API_URL}$1"; }
 api_delete() { curl -fsS -X DELETE -H "Authorization: Bearer ${UPDATE_TOKEN}" "${API_URL}$1"; }
+
+# ── 4b. Build the target revision — before anything is touched ──────────────────
+# A Go revision is compiled from a `git archive` of TARGET_SHA (the checkout itself is
+# still on the old revision and keeps serving) into bin/freeholdy.staged, inside the
+# build container (build.sh: no toolchain on the host). A failed build therefore exits
+# with the service, its projects and the checkout exactly as they were. A target without
+# build.sh is a Python (≤ 2.x) revision — a downgrade — and is set up in step 9 instead.
+TARGET_IS_GO=0
+STAGED_BIN="${APP_DIR}/bin/freeholdy.staged"
+if as_user git -C "$APP_DIR" cat-file -e "${TARGET_SHA}:build.sh" 2>/dev/null; then
+    TARGET_IS_GO=1
+    CURRENT_STEP="building the new server binary"
+    section "Building freeholdy ${TARGET_REF}"
+    BUILD_SRC="$(mktemp -d /tmp/freeholdy-src.XXXXXX)"
+    chown "$SERVICE_USER" "$BUILD_SRC"
+    as_user bash -c 'git -C "$1" archive "$2" | tar -x -C "$3"' _ "$APP_DIR" "$TARGET_SHA" "$BUILD_SRC"
+    as_user mkdir -p "${APP_DIR}/bin"
+    rm -f "$STAGED_BIN" "${STAGED_BIN}.prev"
+    BUILD_REV="$(as_user git -C "$APP_DIR" describe --always --tags "$TARGET_SHA" 2>/dev/null || echo "${TARGET_SHA:0:7}")"
+    if ! as_user bash "${BUILD_SRC}/build.sh" build --src "$BUILD_SRC" --out "$STAGED_BIN" --rev "$BUILD_REV" 2>&1 \
+            | sed 's/^/      /'; then
+        fail "Building ${TARGET_REF} failed."
+        exit 1
+    fi
+    rm -rf "$BUILD_SRC"; BUILD_SRC=""
+    ok "Built ${STAGED_BIN} (${BUILD_REV})"
+fi
 
 # ── 5. Detect which managed plugins are installed ───────────────────────────────
 # Nothing on the Project row records which plugin a project came from, so match by
@@ -479,8 +531,15 @@ as_user git -C "$APP_DIR" clean -fd | sed 's/^/      /'
 chown_checkout
 ok "Source now at ${TARGET_SHA:0:7} (v${NEW_VERSION})"
 
+if [[ "$TARGET_IS_GO" -eq 1 ]]; then
+    [[ -f "${APP_DIR}/bin/freeholdy" ]] && mv -f "${APP_DIR}/bin/freeholdy" "${APP_DIR}/bin/freeholdy.prev"
+    mv -f "$STAGED_BIN" "${APP_DIR}/bin/freeholdy"
+    ok "Installed bin/freeholdy (the previous binary, if any, is bin/freeholdy.prev)"
+fi
+
 # ── 9. Refresh the Python environment ───────────────────────────────────────────
-# configure.sh owns the single venv shared by the server and the CLI. Because this
+# configure.sh owns the venv — since 3.0 only the CLI's (fhcli); on a downgrade to a
+# Python revision it is the server's as well. Because this
 # runs AFTER the reset above, it is the NEW revision's configure.sh and requirements
 # that apply — so "reconfigure when requirements.txt changed" falls out for free: the
 # script hashes requirements.txt into the venv and no-ops while that hash still holds.
@@ -500,7 +559,7 @@ else
     ok "Dependencies installed"
 fi
 
-# New settings all have defaults in app/config.py, so a missing key is never fatal.
+# New settings all have built-in defaults, so a missing key is never fatal.
 # Report them instead of editing the operator's .env behind their back.
 if [[ -f "${APP_DIR}/.env.example" && -f "${APP_DIR}/.env" ]]; then
     NEW_KEYS=()
@@ -512,7 +571,7 @@ if [[ -f "${APP_DIR}/.env.example" && -f "${APP_DIR}/.env" ]]; then
         for key in "${NEW_KEYS[@]}"; do
             echo -e "        ${CYAN}${key}${NC}  (default: $(env_value "${APP_DIR}/.env.example" "$key"))"
         done
-        warn "Defaults from app/config.py apply — add them to ${APP_DIR}/.env only if you want to override."
+        warn "Built-in defaults apply — add them to ${APP_DIR}/.env only if you want to override."
     fi
 fi
 
@@ -530,11 +589,18 @@ else
     info "No database at ${DB_PATH} yet — nothing to back up"
 fi
 
-if [[ -f "${APP_DIR}/migrate_db.sh" ]]; then
-    # migrate_db.sh is idempotent and feature-detects every migration inside one
-    # transaction, so a no-op upgrade is safe. Unlike install.sh we treat failure
-    # as fatal: starting new code against an unmigrated schema is worse than
-    # stopping here with the backup in hand.
+if [[ "$TARGET_IS_GO" -eq 1 ]]; then
+    # The binary carries every schema step the old migrate_db.sh did (idempotent, one
+    # transaction). Fatal on failure: new code against an unmigrated schema is worse than
+    # stopping here with the backup in hand. `serve` would run it at start anyway.
+    if as_user bash -c 'cd "$1" && shift && exec "$@"' _ "$APP_DIR" "${APP_DIR}/bin/freeholdy" migrate "$DB_PATH" \
+            2>&1 | sed 's/^/      /'; then
+        ok "Schema migration complete"
+    else
+        fail "freeholdy migrate failed — the schema may not match the new code."
+        exit 1
+    fi
+elif [[ -f "${APP_DIR}/migrate_db.sh" ]]; then
     if as_user bash "${APP_DIR}/migrate_db.sh" "$DB_PATH" 2>&1 | sed 's/^/      /'; then
         ok "Schema migration complete"
     else
@@ -543,6 +609,21 @@ if [[ -f "${APP_DIR}/migrate_db.sh" ]]; then
     fi
 else
     warn "migrate_db.sh not found in ${APP_DIR} — skipping schema migration."
+fi
+
+# ── 10a. systemd unit: run whatever this revision is ────────────────────────────
+# 3.0 replaced `venv/bin/uvicorn app.main:app` with the bin/freeholdy binary; a downgrade
+# goes back. Only ExecStart is rewritten — the rest of the unit is install.sh's.
+CURRENT_STEP="updating the systemd unit"
+if [[ "$TARGET_IS_GO" -eq 1 ]]; then
+    WANT_EXEC="${APP_DIR}/bin/freeholdy serve --host 127.0.0.1 --port ${APP_PORT}"
+else
+    WANT_EXEC="${VENV_DIR}/bin/uvicorn app.main:app --host 127.0.0.1 --port ${APP_PORT}"
+fi
+if [[ -f "$SERVICE_FILE" ]] && ! grep -qxF "ExecStart=${WANT_EXEC}" "$SERVICE_FILE"; then
+    sed -i "s|^ExecStart=.*|ExecStart=${WANT_EXEC}|" "$SERVICE_FILE"
+    systemctl daemon-reload
+    ok "${SERVICE_FILE} now runs: ${WANT_EXEC}"
 fi
 
 # ── 10b. nginx stream support (idempotent; TCP plugins such as postgresql) ──────

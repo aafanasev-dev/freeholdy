@@ -16,6 +16,7 @@ import (
 
 	"github.com/aafanasev-dev/freeholdy/internal/api"
 	"github.com/aafanasev-dev/freeholdy/internal/config"
+	"github.com/aafanasev-dev/freeholdy/internal/core"
 	"github.com/aafanasev-dev/freeholdy/internal/db"
 )
 
@@ -35,11 +36,23 @@ func runServe(args []string) error {
 	if err := db.Prepare(conn, log.Writer()); err != nil {
 		return fmt.Errorf("database: %w", err)
 	}
+	core.Init(conn)
+	// Startup backfills (app/main.py lifespan): rows for compose services that predate
+	// unexposed-service tracking, and an active v1 for pre-versioning compose projects.
+	if n := core.BackfillUnexposedServices(); n > 0 {
+		log.Printf("Backfilled %d unexposed compose service row(s)", n)
+	}
+	if n := core.BackfillComposeVersions(); n > 0 {
+		log.Printf("Backfilled %d compose project(s) as active v1", n)
+	}
 	if config.S.Debug {
 		log.Print("DEBUG mode: bearer-token auth is DISABLED — do not run like this in production")
 	}
 
 	srv := api.New(conn)
+	// Automatic backups: one in-process goroutine evaluating cron expressions each minute.
+	core.StartScheduler()
+	defer core.StopScheduler(2 * time.Second)
 	addr := net.JoinHostPort(*host, strconv.Itoa(*port))
 	httpSrv := &http.Server{Addr: addr, Handler: srv, ReadHeaderTimeout: 30 * time.Second}
 

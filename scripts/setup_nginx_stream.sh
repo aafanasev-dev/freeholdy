@@ -53,6 +53,26 @@ while getopts ":g:iyq" opt; do
     esac
 done
 
+# ── TRANSITION (2.x → 3.0): point the systemd unit at the Go binary ─────────────────
+# Nothing to do with nginx. The 2.x update.sh performs the first upgrade to 3.0 and has no
+# idea the server is no longer `venv/bin/uvicorn app.main:app`; but it runs this script as
+# root after migrating (via the migrate_db.sh shim, which builds bin/freeholdy) and just
+# before `systemctl start`. So this is the one place that can rewrite ExecStart in time.
+# Self-contained, idempotent, and deliberately runs before anything below can exit.
+# Remove in a release after 3.0.
+transition_unit_to_go() {
+    local unit="/etc/systemd/system/freeholdy.service" dir port
+    [[ -f "$unit" ]] || return 0
+    grep -qE '^ExecStart=.*uvicorn' "$unit" || return 0
+    dir="$(grep -E '^WorkingDirectory=' "$unit" | head -1 | cut -d= -f2- || true)"
+    [[ -n "$dir" && -x "${dir}/bin/freeholdy" && ! -f "${dir}/app/main.py" ]] || return 0
+    port="$(grep -E '^ExecStart=' "$unit" | head -1 | grep -oE -- '--port[= ]+[0-9]+' | grep -oE '[0-9]+' || true)"
+    sed -i -E "s|^ExecStart=.*|ExecStart=${dir}/bin/freeholdy serve --host 127.0.0.1 --port ${port:-8000}|" "$unit"
+    systemctl daemon-reload 2>/dev/null || true
+    echo "  ✓  freeholdy.service now runs ${dir}/bin/freeholdy (was uvicorn)"
+}
+[[ $EUID -eq 0 ]] && transition_unit_to_go
+
 STREAMS_DIR="/etc/nginx/freeholdy-streams"
 SOCKET_DIR="/var/lib/freeholdy-nginx"
 MODULES_ENABLED="/etc/nginx/modules-enabled"

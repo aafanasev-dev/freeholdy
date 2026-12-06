@@ -1,16 +1,16 @@
 #!/bin/bash
 # =============================================================================
 # configure.sh
-# Create (or refresh) the ONE Python virtualenv this project uses.
+# Create (or refresh) the Python virtualenv of the CLI (fhcli).
 #
-# freeholdy used to carry two venvs: the server's at <repo>/venv and a second one
-# under cli/ for fhcli. They have been merged — cli/fhcli.py re-execs itself under
-# <repo>/venv/bin/python, so a single environment serves both. This script owns
-# that venv, and is the only place that knows how to build it.
+# Since 3.0 the server is a Go binary (bin/freeholdy, see build.sh); Python is only
+# needed by cli/fhcli.py, which re-execs itself under <repo>/venv/bin/python. This
+# script owns that venv, and is the only place that knows how to build it. (Checking
+# out a 2.x revision brings back its own configure.sh and the server's requirements.)
 #
 # It runs as the CURRENT user — there is no -u/service-user flag. On a server that
 # means install.sh/update.sh invoke it through their own `as_user`, exactly the way
-# they already invoke migrate_db.sh; on a workstation you just run it yourself. The
+# they already invoke build.sh; on a workstation you just run it yourself. The
 # only step that needs root is the python3.X-venv apt fallback, which calls sudo
 # directly (install.sh grants the service account passwordless sudo).
 #

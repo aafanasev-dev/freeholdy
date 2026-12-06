@@ -3381,7 +3381,7 @@ const LoginScreen = ({ onAuth }) => {
         <div style={{ marginTop: "22px", color: C.muted, fontFamily: C.ff, fontSize: "12px", lineHeight: "1.7", borderTop: `1px solid ${C.bd}`, paddingTop: "14px" }}>
           generate token:
           <div style={{ marginTop: "6px", color: C.txt, fontFamily: C.mono, fontSize: "12px", background: C.s3, border: `1px solid ${C.bd}`, borderRadius: "14px", padding: "7px 9px", wordBreak: "break-all" }}>
-            python scripts/generate_token.py generate --name web_ui
+            bin/freeholdy token generate --name web_ui
           </div>
           <div style={{ marginTop: "8px" }}>
             a <span style={{ color: C.txt }}>guest</span> token works here too — it opens a

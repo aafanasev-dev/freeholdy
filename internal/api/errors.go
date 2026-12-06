@@ -6,28 +6,13 @@ import (
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/aafanasev-dev/freeholdy/internal/apierr"
 )
 
-// HTTPError is FastAPI's HTTPException body: {"detail": "message"}. Every client
-// (fhcli, the web UI, ci/redeploy.sh, the fhdeploy skill) reads `detail`, so every error
-// the API returns has this shape.
-type HTTPError struct {
-	Status  int               `json:"-"`
-	Detail  string            `json:"detail"`
-	Headers map[string]string `json:"-"`
-}
-
-func (e *HTTPError) Error() string  { return e.Detail }
-func (e *HTTPError) GetStatus() int { return e.Status }
-
-// GetHeaders lets huma send e.g. WWW-Authenticate with a 401.
-func (e *HTTPError) GetHeaders() http.Header {
-	h := http.Header{}
-	for k, v := range e.Headers {
-		h.Set(k, v)
-	}
-	return h
-}
+// HTTPError is FastAPI's HTTPException body: {"detail": "message"} (see internal/apierr,
+// which services use to return the same thing).
+type HTTPError = apierr.Error
 
 // ValidationItem is one entry of FastAPI's 422 body.
 type ValidationItem struct {
@@ -51,7 +36,7 @@ func (e *ValidationError) Error() string {
 func (e *ValidationError) GetStatus() int { return http.StatusUnprocessableEntity }
 
 // Err builds an HTTPError; handlers return it like FastAPI code raised HTTPException.
-func Err(status int, detail string) error { return &HTTPError{Status: status, Detail: detail} }
+func Err(status int, detail string) error { return apierr.New(status, detail) }
 
 // Field422 is a single-field 422 in FastAPI's shape (what a pydantic validator raising
 // ValueError produced): loc ["body", field].

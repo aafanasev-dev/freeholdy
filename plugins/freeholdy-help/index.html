@@ -332,7 +332,7 @@
     <a href="#update-steps" class="sub">What it does</a>
     <a href="#update-survives" class="sub">What survives</a>
     <a href="#update-recovery" class="sub">If it fails</a>
-    <a href="#the-venv" class="sub">The Python environment</a>
+    <a href="#the-venv" class="sub">Build &amp; Python environment</a>
     <a href="#base-domain">Changing the base domain</a>
     <a href="#deploying-apps">Deploying apps</a>
     <a href="#deploy-folder" class="sub">From a folder</a>
@@ -433,7 +433,7 @@
         <ol>
           <li>Prompts for a service user (default <code>freeholdy</code>), your base domain, and a Let's Encrypt email.</li>
           <li>Sets up the service user with docker access and passwordless nginx/certbot sudo.</li>
-          <li>Runs <a href="#the-venv"><code>configure.sh</code></a> to build the Python venv (one venv serves the server and the CLI), writes <code>.env</code>, and picks a free local API port.</li>
+          <li>Writes <code>.env</code>, picks a free local API port, runs <a href="#the-venv"><code>configure.sh</code></a> to build the CLI's Python venv, and builds the server binary <code>bin/freeholdy</code> with <a href="#the-venv"><code>build.sh</code></a> — inside a build container, so the host needs no Go toolchain.</li>
           <li>Adds the <code>api.&lt;domain&gt;</code> nginx vhost, obtains its SSL certificate, and installs a nightly renewal cron.</li>
           <li>Installs and starts the <code>freeholdy</code> systemd service.</li>
           <li>Prints your first <strong>API token — shown once</strong>; save it.</li>
@@ -446,10 +446,10 @@
         </p>
         <h2>Set up the CLI</h2>
         <p>
-          The CLI shares the project's single venv — there is no separate one under
-          <code>cli/</code>. On your workstation, from a clone of the repo:
+          The CLI is Python and lives in the repo's <code>venv/</code> — there is no separate
+          one under <code>cli/</code>. On your workstation, from a clone of the repo:
         </p>
-        <pre><code>bash configure.sh              # builds ./venv (server + CLI deps)
+        <pre><code>bash configure.sh              # builds ./venv (the CLI's dependencies)
 cp cli/.env.example cli/.env   # set TOKEN and BASE_DOMAIN</code></pre>
         <p>
           See <a href="#the-venv">The Python environment</a> for what
@@ -508,13 +508,19 @@ cp cli/.env.example cli/.env   # set TOKEN and BASE_DOMAIN</code></pre>
         <h2 id="update-steps">What it does</h2>
         <ol>
           <li>
+            Builds the chosen revision's server binary from a <code>git archive</code> of it, in
+            the build container. <strong>If the build fails, the script stops here and nothing has
+            changed.</strong>
+          </li>
+          <li>
             Removes the <code>webui</code> and <code>freeholdy-help</code> projects, if they are
-            installed. They are rebuilt in step 7 — that is how the new code reaches them.
+            installed. They are rebuilt in the last step — that is how the new code reaches them.
           </li>
           <li>Stops the <code>freeholdy</code> service.</li>
-          <li>Hard-resets the checkout to the revision you chose.</li>
-          <li>Runs <a href="#the-venv"><code>configure.sh</code></a> to bring the Python environment up to date.</li>
-          <li>Backs up <code>data/freeholdy.db</code>, then runs <code>migrate_db.sh</code>.</li>
+          <li>Hard-resets the checkout to the revision you chose and installs the new binary; the
+            previous one is kept as <code>bin/freeholdy.prev</code>.</li>
+          <li>Runs <a href="#the-venv"><code>configure.sh</code></a> to bring the CLI's Python environment up to date.</li>
+          <li>Backs up <code>data/freeholdy.db</code>, then migrates it with <code>bin/freeholdy migrate</code>.</li>
           <li>Starts the service again and waits for <code>/health</code> to answer.</li>
           <li>Re-adds the plugins it removed, waiting for each container build to finish.</li>
         </ol>
@@ -537,7 +543,7 @@ cp cli/.env.example cli/.env   # set TOKEN and BASE_DOMAIN</code></pre>
           Everything covered by <code>.gitignore</code> is kept — the reset never passes
           <code>clean -x</code>. That means <code>.env</code>, <code>data/</code> (your database),
           <code>projects/</code>, <code>dockerfiles/</code>, <code>compose/</code>,
-          <code>nginx_configs/</code>, <code>cli/.env</code> and <code>venv/</code> all stay as
+          <code>nginx_configs/</code>, <code>cli/.env</code>, <code>bin/</code> and <code>venv/</code> all stay as
           they are. <strong>Your deployed projects and their containers are never touched</strong>
           — only freeholdy itself is updated.
         </p>
@@ -564,15 +570,37 @@ cp cli/.env.example cli/.env   # set TOKEN and BASE_DOMAIN</code></pre>
           database backup it took, the revision you were on, and the commands to put both back:
         </p>
         <pre><code>sudo -u freeholdy git -C /home/freeholdy/freeholdy reset --hard &lt;previous-rev&gt;
+sudo -u freeholdy cp -p /home/freeholdy/freeholdy/bin/freeholdy.prev /home/freeholdy/freeholdy/bin/freeholdy
 cp &lt;backup&gt; /home/freeholdy/freeholdy/data/freeholdy.db
 sudo systemctl start freeholdy</code></pre>
+        <div class="note">
+          <strong>Coming from 2.x</strong> (the Python server)? Run the <code>update.sh</code>
+          you already have. Version 3.0 ships three small transition shims that it calls along
+          the way: they build the Go binary, migrate the database with it, and point the
+          systemd unit at it before the service starts again.
+        </div>
 
-        <h2 id="the-venv">The Python environment</h2>
+        <h2 id="the-venv">Build &amp; Python environment</h2>
         <p>
-          <code>configure.sh</code> owns the project's single virtualenv at
-          <code>venv/</code>. One environment serves both the API server and
-          <code>fhcli</code> — the CLI re-execs itself under <code>venv/bin/python</code>, so it
-          needs no <code>source venv/bin/activate</code>.
+          The server is a single Go binary, <code>bin/freeholdy</code>, and <code>build.sh</code>
+          is the only way it is built. The script compiles it <strong>inside a build
+          container</strong>, which it creates on first use together with its image. Go's
+          module and build caches live in a docker volume. The host needs docker and nothing
+          else, and no Go toolchain is ever installed on the server.
+        </p>
+        <pre><code>bash build.sh          # build bin/freeholdy (the previous one is kept as bin/freeholdy.prev)
+bash build.sh test     # gofmt + go vet + go test — tests run in the container only
+bash build.sh clean    # remove the build container, its image and the cache volume</code></pre>
+        <p>
+          The binary has three commands, each reading <code>.env</code> from the directory it is
+          run in: <code>serve</code> (the API — what the systemd unit runs), <code>migrate</code>
+          (bring the database schema up to date; <code>serve</code> also does it at start) and
+          <code>token</code> (<a href="#api-tokens">API tokens</a>).
+        </p>
+        <p>
+          <code>configure.sh</code> owns the virtualenv at <code>venv/</code>, which only the
+          <code>fhcli</code> CLI needs. The CLI re-execs itself under <code>venv/bin/python</code>,
+          so it needs no <code>source venv/bin/activate</code>.
         </p>
         <pre><code>bash configure.sh</code></pre>
         <p>
@@ -1548,11 +1576,12 @@ fhcli token-create ci --role guest -P frontend -P backend   # several projects
 fhcli token-projects 3 -P frontend                    # re-scope, same secret
 fhcli token-revoke 3
 fhcli whoami                                          # what am I allowed to do?</code></pre>
-        <p>…or on the server itself, from the repo root with the venv active:</p>
-        <pre><code>python scripts/generate_token.py generate --name "ci"
-python scripts/generate_token.py generate --name "gitlab-ci" --role guest --project myapp
-python scripts/generate_token.py list
-python scripts/generate_token.py revoke --id 3</code></pre>
+        <p>…or on the server itself, from the install directory as the service user:</p>
+        <pre><code>cd /home/freeholdy/freeholdy
+sudo -u freeholdy bin/freeholdy token generate --name "ci"
+sudo -u freeholdy bin/freeholdy token generate --name "gitlab-ci" --role guest --project myapp
+sudo -u freeholdy bin/freeholdy token list
+sudo -u freeholdy bin/freeholdy token revoke --id 3</code></pre>
         <div class="note">
           Tokens are stored as <strong>SHA-256 hashes</strong> — the plaintext is printed
           <strong>once</strong>, at generation, and there is no recovery path. Lost a token?

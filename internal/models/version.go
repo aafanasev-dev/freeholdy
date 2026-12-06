@@ -191,3 +191,9 @@ func DeleteEnvFile(q Querier, projectID int64, service string) error {
 	_, err := q.Exec(`DELETE FROM project_env_files WHERE project_id = ? AND service_name = ?`, projectID, service)
 	return err
 }
+
+// VersionsByID returns a project's versions in insertion order — the order the ORM
+// relationship `project.versions` yielded, which the version bookkeeping iterates in.
+func VersionsByID(q Querier, projectID int64) ([]*ProjectVersion, error) {
+	return queryVersions(q, `SELECT `+versionCols+` FROM project_versions WHERE project_id = ? ORDER BY id`, projectID)
+}

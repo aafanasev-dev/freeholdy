@@ -137,13 +137,14 @@ func Spawn(key, operation string, argv []string) (*Job, error) {
 		err := cmd.Wait()
 		logf.Sync()
 		logf.Close()
-		code := exitCodeOf(cmd, err)
+		code := ExitCodeOf(cmd, err)
 		job.finish(&code, false)
 	}()
 	return job, nil
 }
 
-func exitCodeOf(cmd *exec.Cmd, err error) int {
+// ExitCodeOf is a finished command's exit status in Popen's convention (-SIGNUM when killed).
+func ExitCodeOf(cmd *exec.Cmd, err error) int {
 	if cmd.ProcessState != nil {
 		if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
 			return -int(ws.Signal()) // Popen's convention: -SIGNUM

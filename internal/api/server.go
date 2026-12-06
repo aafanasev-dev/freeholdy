@@ -52,6 +52,10 @@ func New(conn *sql.DB) *Server {
 	cfg.SchemasPath = "/schemas"
 	// No "$schema" link injected into response bodies: clients compare JSON shapes.
 	cfg.CreateHooks = nil
+	// pydantic ignored unknown body fields and treated every field with a default as
+	// optional; required ones are tagged `required:"true"`.
+	cfg.AllowAdditionalPropertiesByDefault = true
+	cfg.FieldsOptionalByDefault = true
 	cfg.Components.SecuritySchemes = map[string]*huma.SecurityScheme{
 		"HTTPBearer": {Type: "http", Scheme: "bearer"},
 	}
@@ -59,6 +63,14 @@ func New(conn *sql.DB) *Server {
 	s := &Server{DB: conn, Router: r}
 	s.API = humachi.New(r, cfg)
 	s.registerSystem()
+	s.registerProjects()
+	s.registerLifecycle()
+	s.registerVersionsEnv()
+	s.registerLogsTokens()
+	s.registerVolumes()
+	s.registerBackups()
+	s.registerPlugins()
+	s.registerGitSystem()
 	return s
 }
 
@@ -78,7 +90,7 @@ type versionOut struct {
 
 func (s *Server) registerSystem() {
 	huma.Register(s.API, huma.Operation{
-		OperationID: "health", Method: http.MethodGet, Path: "/health", Tags: []string{"system"},
+		OperationID: "health_health_get", Method: http.MethodGet, Path: "/health", Tags: []string{"system"},
 		Summary: "Health",
 	}, func(ctx context.Context, _ *struct{}) (*healthOut, error) {
 		out := &healthOut{}
@@ -89,7 +101,7 @@ func (s *Server) registerSystem() {
 	// The version is read from version.json in the working directory on every call, as
 	// the Python server read it next to the code — /version reflects the checkout.
 	huma.Register(s.API, huma.Operation{
-		OperationID: "version", Method: http.MethodGet, Path: "/version", Tags: []string{"system"},
+		OperationID: "version_version_get", Method: http.MethodGet, Path: "/version", Tags: []string{"system"},
 		Summary: "Version",
 	}, func(ctx context.Context, _ *struct{}) (*versionOut, error) {
 		data, err := os.ReadFile("version.json")

@@ -1,5 +1,5 @@
 {
   "version": "3.0.0",
   "type": "develop",
-  "description": "Rewriting in Go. Caution: It may still contain bugs. Not all plugins fully tested work."
+  "description": "Server core rewritten in Go (drop-in: same API, database and on-disk layout); the CLI stays Python. Upgrading from 2.x works with the existing update.sh."
 }

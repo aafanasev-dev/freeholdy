@@ -57,11 +57,15 @@ service below — install them manually only for a local/dev setup:
 
 ```bash
 sudo apt update && sudo apt install -y python3 python3-venv python3-pip \
-    nginx certbot python3-certbot-nginx docker.io nodejs npm git
+    nginx certbot python3-certbot-nginx docker.io git
 
 sudo systemctl enable --now nginx docker
 sudo usermod -aG docker $USER   # allow current user to use docker socket
 ```
+
+The server is a Go binary, but **Go is not a prerequisite**: `build.sh` compiles it inside a
+build container (it creates the image and the container on first use), so docker is all the
+host needs. Python is only for the `fhcli` CLI and a few plugin install scripts.
 
 ---
 
@@ -101,7 +105,7 @@ Regardless of mode, every change is additive and surgical — see [Coexistence s
 4. Creates/reuses the service user with docker access, passwordless nginx/certbot sudo, and nginx-config write permission (`nginx-managers` group)
 5. Uses the checkout you ran it from (or clones as a fallback) into `/home/<user>/freeholdy` and writes `.env`
 6. Picks the API port — default **27182**, auto-bumped to the next free port (with confirmation) if it's taken — and binds the app to `127.0.0.1`
-7. Runs `configure.sh` to build the venv and install Python dependencies (one venv serves the server **and** `fhcli`), then links `fhcli` into `/usr/local/bin`
+7. Runs `configure.sh` to build the venv of the `fhcli` CLI and links it into `/usr/local/bin`, then builds the server binary `bin/freeholdy` with `build.sh` (inside a build container — no Go toolchain on the host) and migrates an existing database
 8. Adds an nginx vhost for `api.<domain>` (validating the whole config and reverting on failure), obtains the SSL certificate, and installs a nightly renewal cron
 9. Installs + starts the `freeholdy` systemd service
 10. Prints your first API token (shown once)
@@ -137,15 +141,22 @@ sudo bash /home/freeholdy/freeholdy/update.sh
 It lists the revisions available on `origin` — the `main` branch plus every release tag, each
 shown with the version it declares in `version.json` — asks which one you want, and then:
 
-1. removes the `webui` and `freeholdy-help` projects, **if they are installed**
-2. stops the `freeholdy` service
-3. hard-resets the checkout to the chosen revision
-4. runs `configure.sh`, which rebuilds the venv if the interpreter changed and reinstalls dependencies only when `requirements.txt` actually differs
-5. backs up `data/freeholdy.db`, then runs `migrate_db.sh`
-6. starts the service and waits for `/health`
-7. re-adds the plugins it removed, waiting for each container build to finish
+1. builds the chosen revision's server binary from a `git archive` of it, in the build
+   container — **a failed build stops here with nothing changed**
+2. removes the `webui` and `freeholdy-help` projects, **if they are installed**
+3. stops the `freeholdy` service
+4. hard-resets the checkout to the chosen revision and installs the new binary (the old one is
+   kept as `bin/freeholdy.prev`)
+5. runs `configure.sh`, which refreshes the CLI's venv only when `requirements.txt` actually differs
+6. backs up `data/freeholdy.db`, then migrates it (`bin/freeholdy migrate`)
+7. starts the service and waits for `/health`
+8. re-adds the plugins it removed, waiting for each container build to finish
 
-Steps 1 and 7 are the point of the whole exercise: `webui` and `freeholdy-help` copy their build
+**Upgrading from 2.x** (the Python server) works with the update.sh you already have: it checks
+3.0 out, and three transition shims in 3.0 build the binary, migrate with it, and point the
+systemd unit at it before the service starts again.
+
+Steps 2 and 8 are the point of the whole exercise: `webui` and `freeholdy-help` copy their build
 context **out of this repo** at install time (see `plugins/webui/install.sh`), so new code does
 not reach them until the plugin is added again — and `POST /plugins/{name}/add` is a 409 while
 the project exists. Your own projects are never touched.
@@ -160,8 +171,8 @@ Options:
 
 **What survives.** The update discards local edits to tracked files (`git reset --hard` +
 `git clean -fd`), but never passes `clean -x`, so everything in `.gitignore` is kept: `.env`,
-`data/` (the database), `projects/`, `dockerfiles/`, `compose/`, `nginx_configs/`, `cli/.env` and
-`venv/`.
+`data/` (the database), `projects/`, `dockerfiles/`, `compose/`, `nginx_configs/`, `cli/.env`,
+`bin/` and `venv/`.
 Existing API tokens keep working, so your web-UI login link is still valid — the script mints a
 temporary token for its own API calls and revokes it on exit.
 
@@ -299,18 +310,18 @@ sudo nginx -t && sudo nginx -s reload
 ## Generate your first API token
 
 ```bash
-source venv/bin/activate
-python scripts/generate_token.py generate --name "my_laptop"
+cd /home/<user>/freeholdy        # the binary reads .env from the working directory
+sudo -u <user> bin/freeholdy token generate --name "my_laptop"
 ```
 
 Save the printed token — it is shown only once.
 
 ```bash
 # List tokens
-python scripts/generate_token.py list
+sudo -u <user> bin/freeholdy token list
 
 # Revoke a token
-python scripts/generate_token.py revoke --id 2
+sudo -u <user> bin/freeholdy token revoke --id 2
 ```
 
 ### Token roles: `admin` and `guest`
@@ -350,7 +361,7 @@ The same is available from the web UI's **Tokens** panel, from the API
 (`POST /tokens`, admin only), and on the server:
 
 ```bash
-python scripts/generate_token.py generate --name "gitlab-ci" --role guest --project myapp
+sudo -u <user> bin/freeholdy token generate --name "gitlab-ci" --role guest --project myapp
 ```
 
 Two things worth knowing: a guest token can read its projects' environment **values**, so
@@ -364,8 +375,9 @@ whatever else it covers.
 
 **Development / foreground:**
 ```bash
-source venv/bin/activate
-uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+bash build.sh                         # compile bin/freeholdy in the build container
+bin/freeholdy serve --host 127.0.0.1 --port 8000
+bash build.sh test                    # gofmt + go vet + go test, also in the container
 ```
 
 **Production (systemd service):**
@@ -383,7 +395,7 @@ After=network.target docker.service nginx.service
 Type=simple
 User=YOUR_USER
 WorkingDirectory=/home/YOUR_USER/freeholdy
-ExecStart=/home/YOUR_USER/freeholdy/venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
+ExecStart=/home/YOUR_USER/freeholdy/bin/freeholdy serve --host 127.0.0.1 --port 8000
 Restart=on-failure
 RestartSec=5
 
@@ -403,7 +415,7 @@ sudo journalctl -u freeholdy -f   # watch logs
 
 ## Nginx write permissions for freeholdy
 
-By default, the Python backend cannot write nginx configs because `/etc/nginx/sites-available` and `/etc/nginx/sites-enabled` are owned by root.  
+By default, the freeholdy server cannot write nginx configs because `/etc/nginx/sites-available` and `/etc/nginx/sites-enabled` are owned by root.  
 Fix this by creating a dedicated group, adding the service user to it, and granting group write access:
 
 ```bash
@@ -642,43 +654,31 @@ sudo ./scripts/restore_db.sh freeholdy-db.tar   # stops the service, swaps the f
 
 ```
 freeholdy/
-├── app/
-│   ├── main.py               # FastAPI app entry point + CORS
-│   ├── config.py             # Settings (from .env)
-│   ├── auth.py               # Bearer token hashing + middleware
-│   ├── models/
-│   │   ├── database.py       # SQLAlchemy + SQLite setup
-│   │   ├── orm.py            # DB models: Project, ComposeService, ProjectVersion, ProjectEnvFile, Token
-│   │   └── schemas.py        # Pydantic request/response models
-│   ├── routers/
-│   │   ├── projects.py       # GET/DELETE /projects + unified /upload (auto-create + autodetect)
-│   │   ├── container.py      # dockerfile lifecycle: build / start / stop / exec / ssl / status / abort
-│   │   ├── compose.py        # provision_compose + compose lifecycle: build / up / down / status / abort
-│   │   ├── plugins.py        # list + add plugins
-│   │   └── env.py            # per-project / per-service environment variables
-│   ├── services/
-│   │   ├── docker_service.py # docker / docker compose subprocess wrapper
-│   │   ├── nginx_service.py  # config generation + certbot + reload
-│   │   ├── compose_service.py# compose file parsing + override generation
-│   │   ├── env_service.py    # .env parsing + materializing env files for docker
-│   │   ├── plugin_service.py # plugin discovery + staging
-│   │   └── scan.py           # WebSocket detection in Dockerfiles/compose
-│   └── templates/
-│       ├── nginx_http.conf.j2  # HTTP-only (for ACME challenge)
-│       └── nginx_ssl.conf.j2   # Full HTTPS config
-├── configure.sh              # Builds ./venv (server + CLI deps); used by install.sh & update.sh
+├── cmd/freeholdy/            # the binary: serve · migrate · token
+├── internal/
+│   ├── api/                  # HTTP + WebSocket handlers (chi + huma; OpenAPI at /docs)
+│   ├── core/                 # provisioning, blue/green deploys, rollback, volumes, backups,
+│   │                         #   scheduler, base-domain change, teardown
+│   ├── services/             # docker, compose, nginx (+ templates), env, scan, plugin, image,
+│   │                         #   backup targets
+│   ├── db/  models/          # SQLite schema, migrations, row types
+│   ├── jobs/  ws/  runner/   # background jobs, WebSocket sessions, exec wrapper (faked in tests)
+│   └── testdata/             # parity fixtures captured from the 2.x Python server
+├── build.sh                  # builds/tests inside the build container (build/Dockerfile)
+├── configure.sh              # Builds ./venv for the fhcli CLI; used by install.sh & update.sh
+├── migrate_db.sh             # 2.x → 3.0 transition shim (builds the binary, then migrates)
 ├── plugins/                  # Built-in plugins (webui, freeholdy-help, nextcloud, postgresql, kafka, …)
 ├── examples/                 # Deployable sample projects (fhcli deploy) + DEPLOY.md
-├── cli/                      # Standalone `fhcli` CLI (own .env; shares the project venv)
+├── cli/                      # Standalone `fhcli` CLI (Python; own .env; uses ./venv)
 ├── webui/                    # React control panel (source for the webui plugin)
 ├── scripts/
-│   ├── generate_token.py     # Token management CLI
+│   ├── generate_token.py     # 2.x → 3.0 transition shim (forwards to `freeholdy token`)
 │   └── cert-manager.sh       # Cron-based cert renewal
 ├── data/                     # SQLite DB, version snapshots, env files (gitignored)
 ├── projects/                 # per-project files for both modes (gitignored)
 ├── nginx_configs/            # Local config backups (gitignored)
 ├── install.sh                # Installer — auto-detects fresh VPS vs side-by-side
 ├── .env.example
-├── requirements.txt
+├── requirements.txt          # the CLI's Python packages
 └── README.md
 ```

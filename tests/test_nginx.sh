@@ -62,7 +62,7 @@ preflight() {
         fail "BASE_DOMAIN not set in $ENV_FILE"; exit 2
     fi
     if ! grep -qE '^TOKEN=.+' "$ENV_FILE"; then
-        fail "TOKEN not set in $ENV_FILE — mint one with scripts/generate_token.py"; exit 2
+        fail "TOKEN not set in $ENV_FILE — mint one with bin/freeholdy token generate"; exit 2
     fi
     ok "cli/.env ok (BASE_DOMAIN=$BASE_DOMAIN)"
 

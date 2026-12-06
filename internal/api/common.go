@@ -1,0 +1,315 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"strings"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/go-chi/chi/v5"
+
+	"github.com/aafanasev-dev/freeholdy/internal/apierr"
+	"github.com/aafanasev-dev/freeholdy/internal/config"
+	"github.com/aafanasev-dev/freeholdy/internal/core"
+	"github.com/aafanasev-dev/freeholdy/internal/db"
+	"github.com/aafanasev-dev/freeholdy/internal/jobs"
+	"github.com/aafanasev-dev/freeholdy/internal/models"
+	"github.com/aafanasev-dev/freeholdy/internal/services/docker"
+	"github.com/aafanasev-dev/freeholdy/internal/services/env"
+	"github.com/aafanasev-dev/freeholdy/internal/services/nginx"
+)
+
+// ── response schemas (app/models/schemas.py) ─────────────────────────────────────
+
+// ContainerInfo is a dockerfile project's single container.
+type ContainerInfo struct {
+	Exposed         bool    `json:"exposed"`
+	Subdomain       *string `json:"subdomain"`
+	CustomDomain    *string `json:"custom_domain"`
+	LocalPort       *int    `json:"local_port"`
+	ContainerPort   *int    `json:"container_port"`
+	ImageName       *string `json:"image_name"`
+	ContainerName   *string `json:"container_name"`
+	SSLEnabled      bool    `json:"ssl_enabled"`
+	Websocket       bool    `json:"websocket"`
+	ContainerStatus string  `json:"container_status"`
+	EnvCount        int     `json:"env_count"`
+}
+
+// ServiceInfo is one compose service.
+type ServiceInfo struct {
+	Name            string  `json:"name"`
+	Exposed         bool    `json:"exposed"`
+	Subdomain       *string `json:"subdomain"`
+	CustomDomain    *string `json:"custom_domain"`
+	LocalPort       *int    `json:"local_port"`
+	ContainerPort   *int    `json:"container_port"`
+	ContainerName   string  `json:"container_name"`
+	SSLEnabled      bool    `json:"ssl_enabled"`
+	Websocket       bool    `json:"websocket"`
+	ContainerStatus string  `json:"container_status"`
+	EnvCount        int     `json:"env_count"`
+	Proxy           string  `json:"proxy"`
+	SNIPort         *int    `json:"sni_port"`
+	PublicPort      *int    `json:"public_port"`
+}
+
+// ProjectResponse is the API view of a project.
+type ProjectResponse struct {
+	Name           string            `json:"name"`
+	Type           string            `json:"type"`
+	DeployMode     string            `json:"deploy_mode"`
+	CreatedAt      db.Time           `json:"created_at"`
+	GitURL         *string           `json:"git_url"`
+	GitBranch      *string           `json:"git_branch"`
+	DisplayOrder   int               `json:"display_order"`
+	Source         *string           `json:"source"`
+	LastDeployedAt *db.Time          `json:"last_deployed_at"`
+	Container      *ContainerInfo    `json:"container"`
+	Services       []ServiceInfo     `json:"services"`
+	Volumes        []core.VolumeInfo `json:"volumes"`
+}
+
+// JobStatus is DockerJobStatusResponse.
+type JobStatus struct {
+	Status    string  `json:"status"`
+	Operation *string `json:"operation"`
+	Message   string  `json:"message"`
+	Logs      string  `json:"logs"`
+	ExitCode  *int    `json:"exit_code"`
+}
+
+// StatusMessage is the plain {status, message} shape (ContainerResponse, ReorderResponse).
+type StatusMessage struct {
+	Status  string `json:"status"`
+	Message string `json:"message"`
+}
+
+// UploadResponse is what both upload endpoints return.
+type UploadResponse struct {
+	Status      string           `json:"status"`
+	Message     string           `json:"message"`
+	Count       int              `json:"count"`
+	Files       []string         `json:"files"`
+	DeployMode  string           `json:"deploy_mode"`
+	Provisioned bool             `json:"provisioned"`
+	Project     *ProjectResponse `json:"project"`
+	WSPath      *string          `json:"ws_path"`
+	Job         *JobStatus       `json:"job"`
+}
+
+// PluginAddResponse is returned by plugin installs, git deploys and redeploys.
+type PluginAddResponse struct {
+	Status  string          `json:"status"`
+	Message string          `json:"message"`
+	Project ProjectResponse `json:"project"`
+	Job     JobStatus       `json:"job"`
+	WSPath  *string         `json:"ws_path"`
+}
+
+// ── converters ──────────────────────────────────────────────────────────────────
+
+func containerStatus(container, image string) string {
+	if container == "" {
+		return "not_found"
+	}
+	st := docker.ContainerStatus(container)
+	if st == "not_found" && image != "" && !docker.ImageExists(image) {
+		st = "no_image"
+	}
+	return st
+}
+
+func envCount(files []*models.EnvFile, scope string) int {
+	for _, f := range files {
+		if f.ServiceName == scope {
+			return len(env.Keys(f.Content))
+		}
+	}
+	return 0
+}
+
+func optStr(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+func (s *Server) projectResponse(p *models.Project) ProjectResponse {
+	envFiles, _ := models.ListEnvFiles(s.DB, p.ID)
+	out := ProjectResponse{
+		Name: p.Name, Type: p.Type, DeployMode: p.DeployMode, CreatedAt: p.CreatedAt,
+		GitURL: core.PublicGitURL(p.GitURL), GitBranch: p.GitBranch, DisplayOrder: p.DisplayOrder,
+		Source: p.Source, Services: []ServiceInfo{},
+	}
+	if t, err := models.LastDeployedAt(s.DB, p.ID); err == nil && t.Valid() {
+		out.LastDeployedAt = &t
+	}
+	switch p.DeployMode {
+	case "dockerfile":
+		out.Container = &ContainerInfo{
+			Exposed: p.LocalPort != nil, Subdomain: optStr(p.EffectiveDomain()), CustomDomain: p.CustomDomain,
+			LocalPort: p.LocalPort, ContainerPort: p.ContainerPort, ImageName: p.ImageName,
+			ContainerName: p.ContainerName, SSLEnabled: p.SSLEnabled, Websocket: p.Websocket,
+			ContainerStatus: containerStatus(models.Deref(p.ContainerName), models.Deref(p.ImageName)),
+			EnvCount:        envCount(envFiles, env.ProjectScope),
+		}
+	case "compose":
+		services, _ := models.ListServices(s.DB, p.ID)
+		var stream *nginx.StreamSettings
+		for _, svc := range services {
+			out.Services = append(out.Services, serviceInfo(p, svc, envFiles, &stream))
+		}
+	}
+	out.Volumes = core.ListProjectVolumes(p, true, false)
+	return out
+}
+
+func serviceInfo(p *models.Project, svc *models.ComposeService, envFiles []*models.EnvFile, stream **nginx.StreamSettings) ServiceInfo {
+	proxy := svc.Proxy
+	if proxy == "" {
+		proxy = "http"
+	}
+	info := ServiceInfo{
+		Name: svc.Name, Exposed: svc.Exposed, Subdomain: optStr(svc.EffectiveDomain()), CustomDomain: svc.CustomDomain,
+		LocalPort: svc.LocalPort, ContainerPort: svc.ContainerPort, ContainerName: svc.ContainerName,
+		SSLEnabled: svc.SSLEnabled, Websocket: svc.Websocket, ContainerStatus: containerStatus(svc.ContainerName, ""),
+		EnvCount: envCount(envFiles, svc.Name), Proxy: proxy,
+	}
+	if proxy == "tcp" && svc.Exposed {
+		if *stream == nil {
+			st := nginx.LoadStreamSettings(p.Name)
+			*stream = &st
+		}
+		if (*stream).SNI && svc.SSLEnabled {
+			port := config.S.StreamSNIPort
+			info.SNIPort = &port
+		}
+		info.PublicPort = (*stream).PublicPort
+	}
+	return info
+}
+
+func jobStatus(key, message string) JobStatus {
+	out := JobStatus{Status: "no_job", Message: message, Logs: jobs.Logs(key)}
+	if job := jobs.Get(key); job != nil {
+		out.Status = job.Status()
+		op := job.Operation
+		out.Operation = &op
+		out.ExitCode = job.ExitCode()
+	}
+	return out
+}
+
+func deployWSPath(name string) string { return "/projects/" + name + "/deploy" }
+
+// ── lookups ─────────────────────────────────────────────────────────────────────
+
+func (s *Server) getProject(name string) (*models.Project, error) {
+	p, err := models.GetProject(s.DB, name)
+	if err != nil {
+		return nil, internal(err)
+	}
+	if p == nil {
+		return nil, Err(http.StatusNotFound, "Project '"+name+"' not found")
+	}
+	return p, nil
+}
+
+// internal turns an unexpected error into a 500 (an *apierr.Error passes through).
+func internal(err error) error {
+	if err == nil {
+		return nil
+	}
+	if _, ok := apierr.As(err); ok {
+		return err
+	}
+	var v *ValidationError
+	if errors.As(err, &v) {
+		return err
+	}
+	log.Printf("internal error: %v", err)
+	return Err(http.StatusInternalServerError, err.Error())
+}
+
+// ── raw (non-huma) routes ───────────────────────────────────────────────────────
+
+// writeErr sends err in FastAPI's error shape.
+func writeErr(w http.ResponseWriter, err error) {
+	err = internal(err)
+	status := http.StatusInternalServerError
+	var body any = map[string]string{"detail": err.Error()}
+	if e, ok := apierr.As(err); ok {
+		status = e.Status
+		for k, v := range e.Headers {
+			w.Header().Set(k, v)
+		}
+		body = e
+	}
+	var v *ValidationError
+	if errors.As(err, &v) {
+		status, body = http.StatusUnprocessableEntity, v
+	}
+	writeJSON(w, status, body)
+}
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	enc.Encode(body)
+}
+
+// raw registers a plain chi handler and documents it in the OpenAPI spec, so routes huma
+// cannot type (raw bodies, file downloads, multipart) still show up under /docs.
+func (s *Server) raw(method, path, opID, summary string, tags []string, h http.HandlerFunc) {
+	s.Router.MethodFunc(method, path, h)
+	op := &huma.Operation{OperationID: opID, Method: method, Path: path, Summary: summary, Tags: tags,
+		Responses: map[string]*huma.Response{"200": {Description: "Successful Response"}}}
+	for _, part := range strings.Split(path, "/") {
+		if strings.HasPrefix(part, "{") {
+			op.Parameters = append(op.Parameters, &huma.Param{Name: strings.Trim(part, "{}"), In: "path",
+				Required: true, Schema: &huma.Schema{Type: "string"}})
+		}
+	}
+	s.API.OpenAPI().AddOperation(op)
+}
+
+// reg registers a typed JSON route.
+func reg[I, O any](s *Server, method, path, opID, summary string, tags []string, h func(context.Context, *I) (*O, error)) {
+	huma.Register(s.API, huma.Operation{OperationID: opID, Method: method, Path: path, Summary: summary, Tags: tags,
+		Security: []map[string][]string{{"HTTPBearer": {}}}}, func(ctx context.Context, in *I) (*O, error) {
+		out, err := h(ctx, in)
+		return out, internal(err)
+	})
+}
+
+// body wraps a response body for huma.
+type body[T any] struct{ Body T }
+
+func ok[T any](v T) (*body[T], error) { return &body[T]{Body: v}, nil }
+
+// wsUpgrade marks a WebSocket route (chi only; WebSockets are not in OpenAPI, as in FastAPI).
+func (s *Server) ws(path string, h http.HandlerFunc) { s.Router.Get(path, h) }
+
+func chiParam(r *http.Request, key string) string { return chi.URLParam(r, key) }
+
+func jobsGet(key string) *jobs.Job { return jobs.Get(key) }
+
+// projectPath is the path parameter most routes take.
+type projectPath struct {
+	ProjectName string `path:"project_name"`
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// requireProjectRaw is requireProject for raw handlers.
+func (s *Server) authProjectRaw(r *http.Request, name string) error {
+	_, err := s.requireProject(r.Context(), name)
+	return err
+}

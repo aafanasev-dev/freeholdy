@@ -7,7 +7,7 @@
 #
 #   • docker is installed and its daemon is reachable
 #   • the Compose v2 plugin is present (`docker compose` works) — compose-mode
-#     plugins shell out to `docker compose` (app/services/docker_service.py), and
+#     plugins shell out to `docker compose` (internal/services/docker), and
 #     this is exactly the check that catches the ws-chat-on-Ubuntu-26.04 regression
 #     where `docker.io` shipped without the compose plugin.
 #   • every plugin's plugin.json parses and its image(s) build.
@@ -57,7 +57,7 @@ FAILURES=()
 record_pass() { PASS=$((PASS + 1)); }
 record_fail() { FAIL=$((FAIL + 1)); FAILURES+=("$1"); }
 
-# Compose manifests recognised by freeholdy (app/routers/projects.py::_COMPOSE_MANIFESTS).
+# Compose manifests recognised by freeholdy (internal/core/provision.go::DetectManifest).
 COMPOSE_MANIFESTS=(docker-compose.yml docker-compose.yaml compose.yml compose.yaml)
 
 # Values freeholdy seeds for compose plugins (app/config.py defaults / .env).

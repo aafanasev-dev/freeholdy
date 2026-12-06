@@ -68,7 +68,7 @@ cp -r dist/ /var/www/freeholdy-ui/        # then point an nginx `root` at it wit
 On first load you'll be prompted for an API token. Generate one on the server:
 
 ```bash
-python scripts/generate_token.py generate --name web_ui
+bin/freeholdy token generate --name web_ui   # on the server, from the install dir
 ```
 
 The token is stored in `localStorage` and persists across sessions. It is validated against

@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 The React control panel for freeholdy (`webui/`). It is a pure browser-side client of the
-FastAPI server documented in `../CLAUDE.md` — it ships no backend of its own and talks to the
+Go server documented in `../CLAUDE.md` — it ships no backend of its own and talks to the
 live API over HTTPS. The web UI does file/folder upload over the API via the unified
 `UploadModal` / `DeployForm`; the CLI's `fhcli deploy` deploys over the same API.
 
@@ -49,7 +49,7 @@ Things that require reading the whole file to understand:
   `const isAdmin = role !== "guest"` and simply omits the buttons a guest's API calls would 403
   on — Deploy/Plugins/Tokens/Git key in the rail, remove/compose-down/upload on the card,
   stop/exec/ssl/domain on the rows, the backup-limit control in `VersionsModal`. **Hiding is
-  presentation, not enforcement**: the server is the authority (`app/auth.py`), so a new
+  presentation, not enforcement**: the server is the authority (`internal/api/auth.go`), so a new
   admin-only control needs the same gate here *and* the right dependency there.
 - **`redeploy` vs `deploy` on a project card.** The `redeploy` button shows whenever
   `project.git_url` is set — for *both* roles — and POSTs `/projects/{name}/redeploy`, handing
@@ -151,8 +151,8 @@ Things that require reading the whole file to understand:
   the config GET (admin-only on the server) is swapped for `Promise.resolve(null)` for a guest —
   otherwise its 403 rejects the whole `Promise.all` and the archive table disappears. The
   `/backups/targets` effect returns early for the same reason. When adding a call here, check
-  `app/routers/backups.py` for its dependency first: `require_project_access` (create, list,
-  download, delete) may be called by anyone the panel is shown to; `require_admin` must be
+  `internal/api/backups.go` for its access check first: project access (create, list,
+  download, delete) may be called by anyone the panel is shown to; admin-only calls must be
   behind `isAdmin` **and** must not be fetched unconditionally.
 - **Container/job status is a fixed vocabulary** rendered by the `SC` (color) and `SI` (glyph)
   maps and the `<Tag>` component: `running | done | exited | aborted | error | no_image |
@@ -229,7 +229,7 @@ The UI assumes these endpoints and is the place this contract is exercised from 
   `ContainerInfo`/`ServiceInfo` gained `env_count`, rendered as the count on the `env` button.
   `EnvModal` uses the `TextArea` primitive (mono, `whiteSpace: "pre"`, resizable) added next to
   `TextIn`; the global `<style>` block's placeholder/focus rules cover `input, textarea`.
-  A **PUT with malformed dotenv returns a FastAPI 422**, whose `detail` is a *list* of
+  A **PUT with malformed dotenv returns a FastAPI-shaped 422**, whose `detail` is a *list* of
   `{loc, msg}` objects rather than a string — `mkApi`'s `unwrap` flattens that to newline-joined
   `msg` text (and strips pydantic's `"Value error, "` prefix), so `e.message` never renders
   `[object Object]`; `Err` is `white-space: pre-wrap` to keep the per-line breakdown readable.

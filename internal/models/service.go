@@ -136,3 +136,12 @@ func UsedPorts(q Querier) (map[int]bool, error) {
 	}
 	return used, nil
 }
+
+// Restore re-inserts a previously deleted row under its original id (undoing a
+// re-provision that failed half way, as a session rollback did in the Python server).
+func (s *ComposeService) Restore(q Querier) error {
+	_, err := q.Exec(`INSERT INTO compose_services (id, project_id, name, exposed, subdomain, custom_domain,
+		local_port, container_port, container_name, ssl_enabled, websocket, proxy)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, append([]any{s.ID}, s.values()...)...)
+	return err
+}
