@@ -80,4 +80,40 @@ func TestBackupRestoreRoute(t *testing.T) {
 	if rec, b := postJSON(t, s, "/projects/app/backups", admin, map[string]any{"target": "node:x"}); rec.Code != http.StatusBadRequest {
 		t.Fatalf("unknown target: %d %s", rec.Code, b)
 	}
+
+	// A guest may back up and restore only once an admin enabled backups for the project,
+	// and may never delete an archive.
+	if rec, b := postJSON(t, s, "/projects/app/backups", guestApp, map[string]any{}); rec.Code != http.StatusForbidden {
+		t.Fatalf("guest backup while disabled: %d %s", rec.Code, b)
+	}
+	if code, b := restore(guestApp, envOnly.ID, map[string]any{"restore_env": false}); code != http.StatusForbidden {
+		t.Fatalf("guest restore while disabled: %d %s", code, b)
+	}
+	if rec, b := postJSON(t, s, "/projects/app/rollback", guestApp, map[string]any{"version": 1, "restore_data": true}); rec.Code == http.StatusOK {
+		t.Fatalf("guest rollback with data while disabled: %d %s", rec.Code, b)
+	}
+	if rec, _ := do(t, s, http.MethodDelete, "/projects/app/backups/"+strconv.FormatInt(envOnly.ID, 10), guestApp); rec.Code != http.StatusForbidden {
+		t.Fatalf("guest delete: %d", rec.Code)
+	}
+	if _, body := do(t, s, http.MethodGet, "/projects/app/backups", guestApp); body["enabled"] != false {
+		t.Fatalf("enabled while disabled: %v", body["enabled"])
+	}
+	cfg, err := core.GetBackupConfig(app) // may already exist, disabled
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Enabled = true
+	if err := cfg.Save(s.DB); err != nil {
+		t.Fatal(err)
+	}
+	if _, body := do(t, s, http.MethodGet, "/projects/app/backups", guestApp); body["enabled"] != true {
+		t.Fatalf("enabled once on: %v", body["enabled"])
+	}
+	// Past the guard: the archive itself is what refuses now.
+	if code, b := restore(guestApp, envOnly.ID, map[string]any{"restore_env": false}); code != http.StatusBadRequest || !strings.Contains(b, "nothing to restore") {
+		t.Fatalf("guest restore once enabled: %d %s", code, b)
+	}
+	if rec, _ := do(t, s, http.MethodDelete, "/projects/app/backups/"+strconv.FormatInt(envOnly.ID, 10), guestApp); rec.Code != http.StatusForbidden {
+		t.Fatalf("guest delete once enabled: %d", rec.Code)
+	}
 }

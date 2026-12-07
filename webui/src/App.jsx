@@ -1806,6 +1806,10 @@ const VersionsModal = ({ token, project, role, onClose, onStream, onRefresh }) =
   // the version's volumes and env back from a backup archive — only possible for versions
   // that have one (`backup_count`), which is why the row shows a 💾 marker.
   const [restoreData, setRestoreData] = useState(false);
+  // A guest may restore data only while an admin has enabled backups for the project — the
+  // server 403s restore_data otherwise. The backups list says so (`enabled`); an admin always may.
+  const isAdmin = role !== "guest";
+  const [backupsEnabled, setBackupsEnabled] = useState(isAdmin);
   const client = mkApi(token);
 
   const load = async () => {
@@ -1813,6 +1817,10 @@ const VersionsModal = ({ token, project, role, onClose, onStream, onRefresh }) =
     catch (e) { setError(e.message); }
   };
   useEffect(() => { load(); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (isAdmin) return;
+    client.get(`/projects/${project}/backups`).then(d => setBackupsEnabled(!!d.enabled)).catch(() => setBackupsEnabled(false));
+  }, []);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const saveLimit = async () => {
     const n = parseInt(limit, 10);
@@ -1918,7 +1926,7 @@ const VersionsModal = ({ token, project, role, onClose, onStream, onRefresh }) =
         </div>
       )}
 
-      {anyBackups && (
+      {anyBackups && backupsEnabled && (
         <label style={{ display: "flex", alignItems: "flex-start", gap: "8px", cursor: "pointer", marginTop: "12px", fontFamily: C.ff, fontSize: "13px", color: C.txt }}>
           <input type="checkbox" checked={restoreData} onChange={e => setRestoreData(e.target.checked)}
                  style={{ accentColor: C.money, marginTop: "2px" }} />
@@ -3200,7 +3208,10 @@ const TokensPanel = ({ token, projects, me, onCancel }) => {
   const [copied, setCopied] = useState(false);
   const [confirm, setConfirm] = useState(null);    // the token row awaiting revoke
   const [editing, setEditing] = useState(null);    // { id, name, projects } being re-scoped
+  const [showRevoked, setShowRevoked] = useState(false);   // revoked rows are hidden by default
   const client = mkApi(token);
+  const revokedCount = (tokens || []).filter(t => !t.active).length;
+  const visibleTokens = (tokens || []).filter(t => showRevoked || t.active);
 
   const load = async () => {
     try { setTokens(await client.get("/tokens")); setError(""); }
@@ -3296,10 +3307,20 @@ const TokensPanel = ({ token, projects, me, onCancel }) => {
         {error && <div style={{ marginBottom: "10px" }}><Err msg={error} /></div>}
 
         {/* List */}
+        {revokedCount > 0 && (
+          <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: "8px" }}>
+            <Btn sm v="ghost" onClick={() => setShowRevoked(v => !v)}
+                 title="Revoked tokens no longer authenticate; they are kept for the record">
+              {showRevoked ? "hide" : "show"} revoked ({revokedCount})
+            </Btn>
+          </div>
+        )}
         {!tokens ? (
           <div style={{ color: C.dim, fontFamily: C.ff, fontSize: "13px", padding: "10px 0" }}>loading tokens…</div>
-        ) : tokens.length === 0 ? (
-          <div style={{ color: C.dim, fontFamily: C.ff, fontSize: "13px", padding: "10px 0" }}>no tokens yet</div>
+        ) : visibleTokens.length === 0 ? (
+          <div style={{ color: C.dim, fontFamily: C.ff, fontSize: "13px", padding: "10px 0" }}>
+            {tokens.length === 0 ? "no tokens yet" : "no active tokens"}
+          </div>
         ) : (
           <div style={{ overflowX: "auto", border: `1px solid ${C.bd}`, borderRadius: "14px" }}>
             <table style={{ width: "100%", borderCollapse: "collapse" }}>
@@ -3309,7 +3330,7 @@ const TokensPanel = ({ token, projects, me, onCancel }) => {
                 </tr>
               </thead>
               <tbody>
-                {tokens.map(t => (
+                {visibleTokens.map(t => (
                   <tr key={t.id} style={{ borderBottom: `1px solid ${C.bd}`, opacity: t.active ? 1 : 0.45 }}>
                     <td style={{ ...td, color: C.blue }}>{t.name}</td>
                     <td style={td}>
@@ -3505,9 +3526,11 @@ const CRON_PRESETS = [
 // `fixedScope` (a project name, or null for the freeholdy database) pins the panel to one
 // scope and hides the picker — how BackupModal opens it from a project or the main machine.
 const BackupsPanel = ({ token, projects = [], role, onCancel, onStream, fixedScope }) => {
-  // A guest may take manual backups of the projects it is scoped to — nothing else. The
-  // automatic-backup config (GET *and* PUT), the destinations and the whole freeholdy-database
-  // scope are admin-only on the API, so they are not rendered and, crucially, not fetched.
+  // A guest may list and download its projects' archives, and back them up / restore them
+  // only while an admin has enabled backups for the project (the list's `enabled` — the
+  // server 403s otherwise). Deleting an archive, the automatic-backup config (GET *and* PUT),
+  // the destinations and the whole freeholdy-database scope are admin-only on the API, so
+  // they are not rendered and, crucially, not fetched.
   const isAdmin = role !== "guest";
   // `scope` is a project name, or null for the freeholdy database.
   const pinned = fixedScope !== undefined;
@@ -3532,6 +3555,7 @@ const BackupsPanel = ({ token, projects = [], role, onCancel, onStream, fixedSco
 
   const isDb = isAdmin && scope === null;
   const scopeLabel = isDb ? "freeholdy database" : scope;
+  const canBackup = isAdmin || !!data?.enabled;   // back up now + restore data
 
   const load = useCallback(async () => {
     setError("");
@@ -3719,9 +3743,11 @@ const BackupsPanel = ({ token, projects = [], role, onCancel, onStream, fixedSco
               </select>
             </Field>
           )}
-          <Btn v="primary" onClick={backupNow} busy={busy.backup} style={{ padding: "8px 14px" }}>
-            back up now
-          </Btn>
+          {canBackup && (
+            <Btn v="primary" onClick={backupNow} busy={busy.backup} style={{ padding: "8px 14px" }}>
+              back up now
+            </Btn>
+          )}
           {isAdmin && !isDb && (
             <>
               <Btn v="blue" onClick={() => fileRef.current?.click()} disabled={!!transfer}>
@@ -3733,7 +3759,7 @@ const BackupsPanel = ({ token, projects = [], role, onCancel, onStream, fixedSco
           )}
         </div>
 
-        {!isDb && (
+        {!isDb && canBackup && (
           <div style={{ marginBottom: "12px" }}>
             {check("include this project's volumes", withVolumes, setWithVolumes,
                    "volumes are captured as they are right now — docker keeps no per-version volume state, " +
@@ -3799,7 +3825,7 @@ const BackupsPanel = ({ token, projects = [], role, onCancel, onStream, fixedSco
                         {b.status !== "ok" ? b.status : ""}
                       </span>
                       <ActionMenu label={b.filename} items={[
-                        !isDb && (b.has_volumes || b.has_env) && {
+                        canBackup && !isDb && (b.has_volumes || b.has_env) && {
                           key: "restore", icon: "⟲", label: "restore data", color: C.amber,
                           disabled: b.status !== "ok",
                           title: b.local_present === false
@@ -3812,7 +3838,7 @@ const BackupsPanel = ({ token, projects = [], role, onCancel, onStream, fixedSco
                             ? `Only ${b.target_name} holds this archive now — restore fetches it back`
                             : "Fetch this archive to your machine",
                           onClick: () => download(b) },
-                        { key: "delete", icon: "🗑", label: "delete", color: C.red,
+                        isAdmin && { key: "delete", icon: "🗑", label: "delete", color: C.red,
                           title: "Delete this archive here and at its destination",
                           onClick: () => setConfirm(b) },
                       ]} />
@@ -3837,8 +3863,11 @@ const BackupsPanel = ({ token, projects = [], role, onCancel, onStream, fixedSco
         {!isAdmin && (
           <div style={{ marginTop: "18px", borderTop: `1px solid ${C.bd}`, paddingTop: "16px",
                         color: C.muted, fontFamily: C.ff, fontSize: "12px", lineHeight: 1.7 }}>
-            automatic backups (schedules, destinations and retention) are configured by the server
-            administrator — this token can take, download and delete manual backups.
+            {data && !data.enabled
+              ? "backups are not enabled for this project — the server administrator turns them on. " +
+                "Until then this token can only list and download existing archives."
+              : "automatic backups (schedules, destinations and retention) are configured by the server " +
+                "administrator — this token can back up, restore and download archives."}
           </div>
         )}
         {config && (
@@ -3848,9 +3877,12 @@ const BackupsPanel = ({ token, projects = [], role, onCancel, onStream, fixedSco
             </div>
 
             <div style={{ marginBottom: "12px" }}>
-              {check("take automatic backups", config.enabled,
+              {check("backups enabled", config.enabled,
                      v => saveConfig({ enabled: v }),
-                     "both triggers below are ignored while this is off")}
+                     scope === null
+                       ? "both triggers below are ignored while this is off"
+                       : "both triggers below are ignored while this is off — and guest tokens of this " +
+                         "project may back it up and restore it only while it is on")}
             </div>
 
             <div style={{ display: "flex", gap: "10px", alignItems: "flex-end", flexWrap: "wrap", marginBottom: "10px" }}>

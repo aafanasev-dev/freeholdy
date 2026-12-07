@@ -232,6 +232,9 @@ func (s *Server) rollback(ctx context.Context, in *rollbackIn) (*body[rollbackOu
 	}
 	var dataBackupID *int64
 	if in.Body.RestoreData {
+		if err := s.guestBackupAllowed(ctx, p); err != nil {
+			return nil, err
+		}
 		row, err := core.FindDataBackup(p, &n, in.Body.BackupID)
 		if err != nil {
 			return nil, err

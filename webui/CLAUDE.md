@@ -59,7 +59,9 @@ Things that require reading the whole file to understand:
 - **`TokensPanel`** (admin only) mints, re-scopes and revokes tokens. A guest token's scope is a
   checkbox list (`ProjectPicker`, shared by the create form and the per-token edit modal) that
   PUTs `/tokens/{id}/projects`; a minted token's plaintext is shown once, in a `Modal`, because
-  the server only stores its hash.
+  the server only stores its hash. Revoked tokens are hidden by default: a ghost
+  **show/hide revoked (N)** button above the table (only while some exist) toggles
+  `showRevoked`, and the table renders `visibleTokens`.
 - **All styling is inline.** Colors come from the `C` object; the only class names are the
   handful the one global `<style>` block in `App` needs — the responsive nav-rail media query
   (`.fh-rail`, `.fh-main`, `.fh-burger`), the `.fh-nav` / `.fh-active` nav-item hover rule
@@ -203,18 +205,22 @@ Things that require reading the whole file to understand:
   body for that one archive (`""` there = keep it local). A row with `local_present: false` was pruned
   here while its node still holds it: download is disabled (the server would 409), restore still
   works (the server fetches it back first).
-- **`BackupsPanel` is role-gated, and a guest gets manual backups only.** `BackupModal` passes
-  `role` in alongside `token`; the panel computes `const isAdmin = role !== "guest"`
-  and hides the `freeholdy database` scope option, the `upload backup` button (importing is
-  admin) and the whole automatic-backups block, replacing the last with a one-line note so the
-  absence reads as intentional. `isDb` is `isAdmin && scope === null`, so the database scope is
+- **`BackupsPanel` is role-gated, and a guest uses backups only once an admin enabled them.**
+  `BackupModal` passes `role` in alongside `token`; the panel computes
+  `const isAdmin = role !== "guest"` and `canBackup = isAdmin || data.enabled` (the list's
+  `enabled`: the project's "backups enabled" switch). It hides the `freeholdy database` scope
+  option, the `upload backup` button (importing is admin), every archive's **delete** (admin)
+  and the whole automatic-backups block, replacing the last with a one-line note so the
+  absence reads as intentional; **back up now**, the volumes checkbox and **restore data** need
+  `canBackup`. `VersionsModal` likewise shows a guest the "also restore volume data" checkbox
+  only when `GET …/backups` says `enabled`. `isDb` is `isAdmin && scope === null`, so the database scope is
   unreachable rather than merely unlisted. **The load-bearing part is not fetching what a guest
   may not read**: `load()` puts the archive list and `configPath(scope)` in one `Promise.all`, so
   the config GET (admin-only on the server) is swapped for `Promise.resolve(null)` for a guest —
   otherwise its 403 rejects the whole `Promise.all` and the archive table disappears. The
   `/backups/targets` effect returns early for the same reason. When adding a call here, check
-  `internal/api/backups.go` for its access check first: project access (create, list,
-  download, delete) may be called by anyone the panel is shown to; admin-only calls must be
+  `internal/api/backups.go` for its access check first: list and download may be called by
+  anyone the panel is shown to, create/restore by an admin or a guest while `enabled`; admin-only calls must be
   behind `isAdmin` **and** must not be fetched unconditionally.
 - **Container/job status is a fixed vocabulary** rendered by the `SC` (color) and `SI` (glyph)
   maps and the `<Tag>` component: `running | done | exited | aborted | error | no_image |

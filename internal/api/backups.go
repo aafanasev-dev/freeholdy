@@ -22,9 +22,11 @@ import (
 )
 
 // app/routers/backups.py — project archives (router) and the /backups system routes.
-// Access: a guest may create/list/download/delete/restore-from its own project's archives;
-// choosing a destination for one backup (`target`), importing an archive, every backup
-// config (read and write) and every /backups/* route are admin.
+// Access: a guest may list and download its own project's archives, and may back it up
+// and restore from an archive only while an admin has enabled backups for the project
+// (BackupConfig.enabled — guestBackupAllowed). Deleting an archive, choosing a destination
+// for one backup (`target`), importing an archive, every backup config (read and write)
+// and every /backups/* route are admin.
 
 var backupsTag = []string{"backups"}
 
@@ -99,6 +101,7 @@ type backupsOut struct {
 	Project    *string      `json:"project"`
 	Backups    []backupInfo `json:"backups"`
 	TotalBytes int64        `json:"total_bytes"`
+	Enabled    bool         `json:"enabled" doc:"An admin enabled backups for this scope; a guest token may back up and restore only then."`
 }
 
 type backupCreateOut struct {
@@ -188,7 +191,7 @@ func (s *Server) backupsResponse(p *models.Project) (*body[backupsOut], error) {
 	if err != nil {
 		return nil, err
 	}
-	out := backupsOut{Project: scopeProjectName(p), Backups: []backupInfo{}}
+	out := backupsOut{Project: scopeProjectName(p), Backups: []backupInfo{}, Enabled: backupsEnabled(s.DB, p)}
 	for _, r := range rows {
 		out.Backups = append(out.Backups, s.backupInfo(r))
 		if r.SizeBytes != nil && r.LocalPresent { // what this server's disk holds
@@ -357,6 +360,31 @@ func (s *Server) projectAccess(ctx context.Context, name string, admin bool) (*m
 	return s.getProject(name)
 }
 
+// backupsEnabled reports whether an admin turned backups on for the scope. FindBackupConfig,
+// not core.GetBackupConfig: reading must not create a row.
+func backupsEnabled(q models.Querier, p *models.Project) bool {
+	var pid *int64
+	if p != nil {
+		pid = &p.ID
+	}
+	c, err := models.FindBackupConfig(q, pid)
+	return err == nil && c != nil && c.Enabled
+}
+
+// guestBackupAllowed admits an admin always, and a guest only while an admin has enabled
+// backups for the project: a guest may use the capability, never create it.
+func (s *Server) guestBackupAllowed(ctx context.Context, p *models.Project) error {
+	t, err := s.requireToken(ctx)
+	if err != nil {
+		return err
+	}
+	if t.IsAdmin() || backupsEnabled(s.DB, p) {
+		return nil
+	}
+	return Err(http.StatusForbidden, fmt.Sprintf(
+		"Backups are not enabled for project '%s' — ask the server administrator to enable them", p.Name))
+}
+
 func (s *Server) listProjectBackups(ctx context.Context, in *projectPath) (*body[backupsOut], error) {
 	p, err := s.projectAccess(ctx, in.ProjectName, false)
 	if err != nil {
@@ -375,6 +403,9 @@ func (s *Server) createProjectBackup(ctx context.Context, in *createProjectBacku
 	admin := in.Body != nil && in.Body.Target != nil
 	p, err := s.projectAccess(ctx, in.ProjectName, admin)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.guestBackupAllowed(ctx, p); err != nil {
 		return nil, err
 	}
 	return s.launchBackup(p, in.Body)
@@ -403,6 +434,9 @@ type restoreBackupOut struct {
 func (s *Server) restoreProjectBackup(ctx context.Context, in *restoreBackupIn) (*body[restoreBackupOut], error) {
 	p, err := s.projectAccess(ctx, in.ProjectName, false)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.guestBackupAllowed(ctx, p); err != nil {
 		return nil, err
 	}
 	row, err := s.scopedBackup(p, in.BackupID)
@@ -499,7 +533,8 @@ type backupIDIn struct {
 }
 
 func (s *Server) deleteProjectBackup(ctx context.Context, in *backupIDIn) (*body[deleteBackupOut], error) {
-	p, err := s.projectAccess(ctx, in.ProjectName, false)
+	// Retention is the operator's policy: a guest cannot discard restore points.
+	p, err := s.projectAccess(ctx, in.ProjectName, true)
 	if err != nil {
 		return nil, err
 	}

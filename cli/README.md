@@ -258,8 +258,10 @@ fhcli rollback myapp 7 --restore-data     # activate it, data and all
   destination cannot be removed.
 - The freeholdy database is its own scope: `fhcli db-backup`, `db-backups`, `db-backup-config`.
   Restore it on the server with `scripts/restore_db.sh` (it stops the service first).
-- **A guest token gets manual backups only** — `backup`, `backups`, `backup-download`,
-  `backup-delete` and `backup-restore` on the projects it is scoped to (but not `--target`). The schedules, the destinations and the
+- **A guest token gets backups only once an admin enabled them** — `backups` and
+  `backup-download` always, `backup` and `backup-restore` only while the project's backups are
+  enabled (`backup-config --enable`), on the projects it is scoped to (but not `--target`).
+  `backup-delete` is admin-only. The schedules, the destinations and the
   database scope are admin-only, reading them included.
 
 ## Tokens & roles

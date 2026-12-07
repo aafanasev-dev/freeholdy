@@ -944,8 +944,8 @@ def whoami():
         if not projects:
             console.print("           [dim](none — this token cannot act on anything)[/]")
         console.print("  Allowed: [dim]redeploy, restart, logs, status, abort, env, versions, rollback,[/]")
-        console.print("           [dim]manual backups of those projects (backup / backups /[/]")
-        console.print("           [dim]backup-download / backup-delete)[/]")
+        console.print("           [dim]backups / backup-download of those projects; backup /[/]")
+        console.print("           [dim]backup-restore once an admin enabled their backups[/]")
         console.print("  Denied:  [dim]backup schedules (backup-config), destinations and every[/]")
         console.print("           [dim]db-backup* command — those are the operator's[/]")
     else:
