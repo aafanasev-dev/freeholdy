@@ -67,6 +67,9 @@ type AgentFile struct {
 // SetMainVersion records this server's build (main.commit).
 func SetMainVersion(v string) { mainVersion = strings.TrimSpace(v) }
 
+// MainVersion is this server's build as SetMainVersion recorded it ("" before serve sets it).
+func MainVersion() string { return mainVersion }
+
 // DesiredAgentVersion is the version nodes are moved to, and "" with a reason when auto
 // update is off.
 func DesiredAgentVersion() (string, string) {

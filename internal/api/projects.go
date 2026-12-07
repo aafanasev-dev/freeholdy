@@ -85,7 +85,7 @@ func (s *Server) listProjects(ctx context.Context, _ *struct{}) (*body[[]Project
 	}
 	out := []ProjectResponse{}
 	for _, p := range projects {
-		out = append(out, s.projectResponse(p))
+		out = append(out, s.projectResponseFor(p, t.IsAdmin()))
 	}
 	return ok(out)
 }

@@ -9,9 +9,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aafanasev-dev/freeholdy/internal/config"
 	"github.com/aafanasev-dev/freeholdy/internal/core"
 	"github.com/aafanasev-dev/freeholdy/internal/host"
+	"github.com/aafanasev-dev/freeholdy/internal/models"
+	"github.com/aafanasev-dev/freeholdy/internal/nodeagent"
 	"github.com/aafanasev-dev/freeholdy/internal/nodeapi"
+	"github.com/aafanasev-dev/freeholdy/internal/services/wg"
 )
 
 var nodesTag = []string{"nodes"}
@@ -31,6 +35,42 @@ func (s *Server) registerNodes() {
 		"Ask a node's agent directly over WireGuard (admin only)", nodesTag, s.pingNode)
 	reg(s, http.MethodDelete, "/nodes/{node_name}", "remove_node_nodes__node_name__delete",
 		"Remove a node that runs no project (admin only)", nodesTag, s.removeNode)
+	reg(s, http.MethodGet, "/system/host", "get_main_host_system_host_get",
+		"The main machine itself, shown like a node (admin only)", nodesTag, s.mainHost)
+}
+
+// MainHostResponse is the main machine as the Nodes page shows it next to the nodes.
+type MainHostResponse struct {
+	Name     string        `json:"name"`
+	Hostname string        `json:"hostname"`
+	Domain   string        `json:"domain"`
+	WGIP     *string       `json:"wg_ip" doc:"The WireGuard hub address; null with WG_DISABLED."`
+	Version  string        `json:"version"`
+	Hardware host.Hardware `json:"hardware"`
+	Projects int           `json:"projects" doc:"Projects that run on the main machine."`
+}
+
+func (s *Server) mainHost(ctx context.Context, _ *struct{}) (*body[MainHostResponse], error) {
+	if _, err := s.requireAdmin(ctx); err != nil {
+		return nil, err
+	}
+	out := MainHostResponse{Name: "main", Domain: config.S.BaseDomain(), Version: core.MainVersion()}
+	out.Hostname, _ = os.Hostname()
+	// The same probe the agents report with, so the gauges compare like for like.
+	out.Hardware = nodeagent.Hardware(config.S.DataDir, out.Version)
+	if !config.S.WGDisabled {
+		out.WGIP = ptr(wg.HubIP)
+	}
+	projects, err := models.ListProjects(s.DB, nil)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range projects {
+		if p.NodeID == nil && p.Type != "system" {
+			out.Projects++
+		}
+	}
+	return ok(out)
 }
 
 // NodeResponse is one node as the web UI and fhcli show it.

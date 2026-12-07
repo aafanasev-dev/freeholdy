@@ -2797,6 +2797,20 @@
     ]
    }
   },
+  "/system/host": {
+   "get": {
+    "operationId": "get_main_host_system_host_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Main Host",
+    "tags": [
+     "nodes"
+    ]
+   }
+  },
   "/nodes/register": {
    "post": {
     "operationId": "register_node_nodes_register_post",

@@ -566,8 +566,9 @@ Automatic backups are the operator's policy, so the whole config is **admin-only
 well as writing it. A guest token still gets "back up now" and the archive list for its own projects;
 it just cannot see or change the schedule, the destination or the retention counts.
 
-Two independent triggers, per project, set with `fhcli backup-config` or on the web UI's **Backups**
-tab:
+Two independent triggers, per project, set with `fhcli backup-config` or in the web UI through the
+project card's **backup** button (the freeholdy database's through **backup database** on the main
+machine card of the **Nodes** page):
 
 ```bash
 fhcli backup-config myapp --enable --cron '0 3 * * *' --keep 7   # nightly, keep 7

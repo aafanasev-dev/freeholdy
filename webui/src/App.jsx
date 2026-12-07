@@ -577,9 +577,11 @@ const InstallPane = ({ token, wsPath, project, interactive, attached, onExit, on
 // The panel resets text-align / white-space: `position: fixed` detaches a modal visually, but
 // CSS inheritance still follows the DOM, and ServiceRow mounts its modals inside a centered,
 // nowrap actions <td> — which centered every line of the exec terminal (xterm rows inherit it).
-const Modal = ({ onClose, width = 460, children }) => (
+// `pad` lets a panel that draws its own header (BackupModal) sit flush; a modal taller than
+// the viewport scrolls inside itself instead of running off the screen.
+const Modal = ({ onClose, width = 460, pad = "22px", children }) => (
   <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.6)", backdropFilter: "blur(2px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 9999 }} onClick={onClose}>
-    <div style={{ background: C.s1, border: `1px solid ${C.bdB}`, borderRadius: "14px", padding: "22px", width, maxWidth: "95vw", boxShadow: "0 24px 64px rgba(0,0,0,.6)", textAlign: "left", whiteSpace: "normal" }} onClick={e => e.stopPropagation()}>
+    <div style={{ background: C.s1, border: `1px solid ${C.bdB}`, borderRadius: "14px", padding: pad, width, maxWidth: "95vw", maxHeight: "94vh", overflowY: "auto", boxShadow: "0 24px 64px rgba(0,0,0,.6)", textAlign: "left", whiteSpace: "normal" }} onClick={e => e.stopPropagation()}>
       {children}
     </div>
   </div>
@@ -2070,17 +2072,23 @@ const SOURCE_ORDER = Object.keys(SOURCE);
 // The server stores naive UTC datetimes (datetime.utcnow) and sends them without an offset.
 const utcDate = (iso) => new Date(/(Z|[+-]\d\d:?\d\d)$/.test(iso) ? iso : iso + "Z");
 
+// A 16×16 stroke pictogram in a small tile — the project card's "how it was installed"
+// mark, and the backups card's own mark.
+const Pictogram = ({ path, label, color = C.muted }) => (
+  <span title={label} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: "24px", height: "24px", borderRadius: "7px", background: C.s3, border: `1px solid ${C.bd}`, color, flexShrink: 0 }}>
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-label={label}>
+      <path d={path} />
+    </svg>
+  </span>
+);
+
 const SourceIcon = ({ source }) => {
   const s = SOURCE[source];
-  if (!s) return null;
-  return (
-    <span title={s.label} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: "24px", height: "24px", borderRadius: "7px", background: C.s3, border: `1px solid ${C.bd}`, color: C.muted, flexShrink: 0 }}>
-      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-label={s.label}>
-        <path d={s.path} />
-      </svg>
-    </span>
-  );
+  return s ? <Pictogram path={s.path} label={s.label} /> : null;
 };
+
+// An archive box: lid, body and the label slot — the backups card's pictogram.
+const BACKUP_ICON = "M1.8 3h12.4v3H1.8zM2.8 6v6.5A1.5 1.5 0 0 0 4.3 14h7.4a1.5 1.5 0 0 0 1.5-1.5V6M6.3 8.8h3.4";
 
 // `onDragStart` (admin only) turns the header's ⠿ into a drag handle for manual ordering;
 // Dashboard owns the reordering itself, the card only reports the grab.
@@ -2093,6 +2101,7 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
   const [versionsModal, setVersionsModal] = useState(false);
   const [envModal, setEnvModal] = useState(false);
   const [logsModal, setLogsModal] = useState(false);
+  const [backupModal, setBackupModal] = useState(false);
   const [volModal, setVolModal] = useState(null);      // null | {kind: "download"|"upload", volume}
   const [dropVolumes, setDropVolumes] = useState(true); // delete's checkbox — matches the API default
   const cardRef = useRef(null);                        // drag image: the whole card, not the ⠿
@@ -2237,6 +2246,11 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
             {isCompose && (
               <Btn sm v="ghost" onClick={() => setLogsModal(true)} title="Read the whole stack's output (every service, interleaved)">logs</Btn>
             )}
+            {!isPending && (
+              <Btn sm v="ghost" onClick={() => setBackupModal(true)}
+                   title={isAdmin ? "Back up this project, restore from an archive, schedule automatic backups"
+                                  : "Back up this project, download or restore an archive"}>backup</Btn>
+            )}
             {isCompose && isAdmin && (
               <Btn sm v="danger" onClick={() => composeAct("down")} busy={busy.down} title="docker compose down">down</Btn>
             )}
@@ -2278,7 +2292,7 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
             <table style={{ width: "100%", borderCollapse: "collapse" }}>
               <thead>
                 <tr style={{ borderBottom: `1px solid ${C.bd}` }}>
-                  <TH>VOLUME</TH><TH>DOCKER NAME</TH><TH right>SIZE</TH><TH>MOUNTED BY</TH><TH center>ACTIONS</TH>
+                  <TH>VOLUME</TH><TH>DOCKER NAME</TH><TH right>SIZE</TH><TH>MOUNTED BY</TH><TH>BACKED UP TO</TH><TH center>ACTIONS</TH>
                 </tr>
               </thead>
               <tbody>
@@ -2302,6 +2316,9 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
                     </td>
                     <td style={{ padding: "9px 12px", fontFamily: C.ff, fontSize: "12px", color: C.dim }}>
                       {(v.services || []).join(", ") || "—"}
+                    </td>
+                    <td style={{ padding: "9px 12px", fontFamily: C.ff, fontSize: "12px", whiteSpace: "nowrap" }}>
+                      <VolumeBackupCell backup={project.backup} />
                     </td>
                     <td style={{ padding: "8px 10px", width: "1px", textAlign: "center", whiteSpace: "nowrap" }}>
                       <ActionMenu label={v.label} items={[
@@ -2328,6 +2345,10 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
       {versionsModal && <VersionsModal token={token} project={project.name} role={role} onClose={() => setVersionsModal(false)} onStream={onStream} onRefresh={onRefresh} />}
       {envModal && <EnvModal token={token} project={project.name} compose onClose={() => setEnvModal(false)} onRefresh={onRefresh} onRestart={restart} />}
       {logsModal && <LogsModal token={token} project={project.name} onClose={() => setLogsModal(false)} />}
+      {backupModal && (
+        <BackupModal token={token} scope={project.name} role={role} onStream={onStream}
+                     onClose={() => { setBackupModal(false); onRefresh && onRefresh(); }} />
+      )}
       {volModal?.kind === "download" && (
         <VolumeDownloadModal token={token} project={project.name} volume={volModal.volume}
                              onClose={() => setVolModal(null)} />
@@ -2361,6 +2382,174 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
             </div>
           )}
         />
+      )}
+    </>
+  );
+};
+
+// ── Backups on the projects page ──────────────────────────────────────────────
+// `project.backup` (ProjectResponse.backup) carries the newest archives for every token and
+// the automatic-backup policy (`config`) for an admin only — a guest's is null, the same rule
+// as GET /backup-config. Volumes are backed up all together or not at all, so one summary
+// answers for every row of the volume table.
+const autoBackupOn = (cfg) => !!cfg && cfg.enabled && (!!cfg.schedule_cron || cfg.on_deploy);
+const cronLabel = (cfg) => {
+  const parts = [];
+  if (cfg.schedule_cron) {
+    const preset = CRON_PRESETS.find(([, expr]) => expr === cfg.schedule_cron);
+    parts.push(preset ? preset[0] : cfg.schedule_cron);
+  }
+  if (cfg.on_deploy) parts.push("on deploy");
+  return parts.join(" + ");
+};
+const targetLabel = (t) => !t ? "this server" : t.startsWith("node:") ? `🖧 ${t.slice(5)}` : t;
+const fmtWhen = (iso) => iso ? utcDate(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "";
+
+const VolumeBackupCell = ({ backup }) => {
+  const b = backup || {};
+  const cfg = b.config;
+  if (autoBackupOn(cfg) && cfg.include_volumes) return (
+    <div style={{ lineHeight: 1.5 }}>
+      <span style={{ color: cfg.target_name?.startsWith("node:") ? C.purple : C.txt }}>{targetLabel(cfg.target_name)}</span>
+      <span style={{ color: C.dim }}> · {cronLabel(cfg)}</span>
+      <div style={{ color: b.last_volumes_at ? C.muted : C.dim }}>
+        {b.last_volumes_at ? `last ${fmtWhen(b.last_volumes_at)}` : "not run yet"}
+      </div>
+    </div>
+  );
+  if (b.last_volumes_at) return (
+    <span style={{ color: C.dim }} title="no automatic backup of the volumes is configured">
+      {cfg === null || cfg === undefined ? "" : "manual · "}last {fmtWhen(b.last_volumes_at)}
+    </span>
+  );
+  return <span style={{ color: C.dim }}>—</span>;
+};
+
+// A project's backups, drawn as a card of their own right under the project's card.
+const BackupCard = ({ project, token, role, onStream, onRefresh }) => {
+  const b = project.backup || {};
+  const cfg = b.config;
+  const [rows, setRows] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [modal, setModal] = useState(false);
+  const alive = useRef(true);
+  // Set on (re)mount too: StrictMode runs the cleanup once before the real mount.
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+
+  const load = useCallback(async () => {
+    try {
+      const d = await mkApi(token).get(backupPath(project.name));
+      if (alive.current) { setRows(d.backups || []); setErr(""); }
+      return d.backups || [];
+    } catch (e) { if (alive.current) setErr(e.message); return null; }
+  }, [token, project.name]);
+  // The summary changes whenever an archive is added or removed — that is the cue to refetch.
+  useEffect(() => { load(); }, [load, b.last_at, b.count]);
+
+  const backupNow = async () => {
+    setBusy(true); setErr("");
+    try {
+      const d = await mkApi(token).post(backupPath(project.name),
+                                        { include_volumes: cfg ? cfg.include_volumes : true });
+      if (d.ws_path) onStream({ project: project.name, wsPath: d.ws_path });
+      for (let i = 0; i < 900 && alive.current; i++) {
+        await new Promise(r => setTimeout(r, 1000));
+        const list = await load();
+        if (list && !list.some(x => x.status === "creating")) break;
+      }
+      onRefresh && onRefresh();
+    } catch (e) { setErr(e.message); }
+    finally { if (alive.current) setBusy(false); }
+  };
+
+  const shown = (rows || []).slice(0, 5);
+  const more = (rows || []).length - shown.length;
+  const td = { padding: "7px 12px", fontFamily: C.ff, fontSize: "12px", color: C.txt, whiteSpace: "nowrap" };
+  const TH = ({ children }) => (
+    <th style={{ padding: "6px 12px", textAlign: "left", color: C.dim, fontFamily: C.ff, fontSize: "11px", letterSpacing: "0.1em", fontWeight: 400, whiteSpace: "nowrap" }}>{children}</th>
+  );
+  const chip = (text, col, fill, bd, title) => (
+    <span title={title} style={{ color: col, background: fill, border: `1px solid ${bd}`, fontFamily: C.ff, fontSize: "11px", letterSpacing: "0.06em", padding: "1px 7px", borderRadius: "7px" }}>{text}</span>
+  );
+
+  return (
+    <>
+      <div style={{ background: C.s1, border: `1px solid ${C.bd}`, borderRadius: "14px", marginBottom: "10px", overflow: "hidden", boxShadow: C.shadow }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", padding: "10px 14px", background: C.s2, borderBottom: `1px solid ${C.bd}`, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+            <Pictogram path={BACKUP_ICON} label="backups" color={C.money} />
+            <span style={{ color: C.txt, fontFamily: C.ff, fontSize: "16px", fontWeight: 600 }}>{project.name}</span>
+            {chip("backups", C.money, C.moneyFill, C.moneyBd)}
+            <span style={{ color: C.dim, fontFamily: C.ff, fontSize: "12px" }}>
+              {b.count || 0} archive{b.count === 1 ? "" : "s"}
+            </span>
+            {autoBackupOn(cfg) && (cfg.target_name?.startsWith("node:")
+              ? chip(targetLabel(cfg.target_name), C.purple, C.purpleFill, C.purpleBd, `automatic backups go to node ${cfg.target_name.slice(5)}`)
+              : chip(targetLabel(cfg.target_name), C.blue, C.blueFill, C.blueBd, "where automatic backups go"))}
+            {autoBackupOn(cfg) && <span style={{ color: C.muted, fontFamily: C.ff, fontSize: "12px" }}>⟳ {cronLabel(cfg)}</span>}
+            {cfg && !autoBackupOn(cfg) && <span style={{ color: C.dim, fontFamily: C.ff, fontSize: "12px" }}>manual only</span>}
+            {b.last_at && (
+              <span style={{ color: C.dim, fontFamily: C.ff, fontSize: "12px" }}>
+                last {fmtWhen(b.last_at)}{b.last_status && b.last_status !== "ok" ? ` · ${b.last_status}` : ""}
+              </span>
+            )}
+          </div>
+          <div style={{ display: "flex", gap: "6px" }}>
+            <Btn sm v="primary" onClick={backupNow} busy={busy} title="Take a backup of this project now">back up now</Btn>
+            <Btn sm v="ghost" onClick={() => setModal(true)}
+                 title={role !== "guest" ? "All archives, restore, schedule and destination" : "All archives, download and restore"}>open</Btn>
+          </div>
+        </div>
+        {err && <div style={{ padding: "8px 14px" }}><Err msg={err} /></div>}
+        {rows === null ? (
+          <div style={{ padding: "12px 14px", color: C.dim, fontFamily: C.ff, fontSize: "12px" }}>loading backups…</div>
+        ) : rows.length === 0 ? (
+          <div style={{ padding: "12px 14px", color: C.dim, fontFamily: C.ff, fontSize: "12px" }}>
+            no archives yet — the first automatic run will create one
+          </div>
+        ) : (
+          <div style={{ overflowX: "auto" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse" }}>
+              <thead>
+                <tr style={{ borderBottom: `1px solid ${C.bd}` }}>
+                  <TH>WHEN</TH><TH>VERSION</TH><TH>KIND</TH><TH>SIZE</TH><TH>CONTENTS</TH><TH>STORED</TH>
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map(r => (
+                  <tr key={r.id} style={{ borderBottom: `1px solid ${C.bd}` }}>
+                    <td style={{ ...td, color: C.muted }}>
+                      {fmtWhen(r.created_at) || "—"}
+                      {r.status !== "ok" && <span style={{ color: BK_STATUS[r.status] || C.dim, marginLeft: "6px" }}>{r.status}</span>}
+                    </td>
+                    <td style={td}>{r.version ? `v${r.version}` : <span style={{ color: C.dim }}>—</span>}</td>
+                    <td style={{ ...td, color: C.muted }}>{r.kind}</td>
+                    <td style={td}>{fmtSize(r.size_bytes)}</td>
+                    <td style={td}><BackupContents row={r} /></td>
+                    <td style={td}>
+                      {r.local_present === false
+                        ? <span style={{ color: C.dim }}>not here · </span>
+                        : r.target_name && <span style={{ color: C.muted }}>here + </span>}
+                      {r.target_name
+                        ? <span style={{ color: BK_REMOTE[r.remote_status] || C.dim }}>{targetLabel(r.target_name)} · {r.remote_status}</span>
+                        : <span style={{ color: C.dim }}>this server</span>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {more > 0 && (
+              <div style={{ padding: "8px 14px", color: C.dim, fontFamily: C.ff, fontSize: "12px" }}>
+                + {more} older — <span onClick={() => setModal(true)} style={{ color: C.blue, cursor: "pointer" }}>open</span> to see all
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+      {modal && (
+        <BackupModal token={token} scope={project.name} role={role} onStream={onStream}
+                     onClose={() => { setModal(false); load(); onRefresh && onRefresh(); }} />
       )}
     </>
   );
@@ -2734,7 +2923,66 @@ const AgentChip = ({ node }) => {
   );
 };
 
-const NodeCard = ({ node, onPing, onRemove, busy }) => {
+// The projects a machine runs, as chips; a click jumps to that project's card.
+const MachineProjects = ({ projects, onOpenProject }) => (
+  <div style={{ display: "flex", gap: "8px", alignItems: "flex-start", fontSize: "12px", fontFamily: C.ff }}>
+    <span style={{ color: C.dim, minWidth: 92, paddingTop: "3px" }}>projects</span>
+    {projects.length === 0 ? (
+      <span style={{ color: C.dim, paddingTop: "3px" }}>none</span>
+    ) : (
+      <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+        {projects.map(p => (
+          <button key={p.name} onClick={() => onOpenProject(p.name)} title={`Show ${p.name} on the Projects page`}
+            style={{ display: "inline-flex", alignItems: "center", gap: "5px", background: C.s3, border: `1px solid ${C.bd}`, borderRadius: "7px", color: C.txt, fontFamily: C.ff, fontSize: "12px", padding: "2px 8px", cursor: "pointer" }}>
+            {p.name}
+          </button>
+        ))}
+      </div>
+    )}
+  </div>
+);
+
+// The main freeholdy machine, drawn like a node but permanent: no ping (it is this server),
+// no remove, and it holds the freeholdy database's backups.
+const MainMachineCard = ({ host, projects, onOpenProject, onBackupDb }) => {
+  const hw = host.hardware || {};
+  const row = (k, v) => (
+    <div style={{ display: "flex", gap: "8px", fontSize: "12px", fontFamily: C.ff }}>
+      <span style={{ color: C.dim, minWidth: 92 }}>{k}</span>
+      <span style={{ color: C.txt, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{v || "—"}</span>
+    </div>
+  );
+  return (
+    <div style={{ background: C.s1, border: `1px solid ${C.moneyBd}`, borderRadius: "14px", padding: "16px", boxShadow: C.shadow, display: "flex", flexDirection: "column", gap: "12px" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>
+          <span style={{ fontSize: "18px" }}>▣</span>
+          <span style={{ color: C.txt, fontSize: "16px", fontWeight: 600 }}>main</span>
+          <span style={{ color: C.money, background: C.moneyFill, border: `1px solid ${C.moneyBd}`, fontFamily: C.ff, fontSize: "11px", letterSpacing: "0.08em", padding: "1px 7px", borderRadius: "7px" }}>freeholdy server</span>
+        </div>
+        <Btn sm v="ghost" onClick={onBackupDb} title="Back up the freeholdy database, restore points and its automatic schedule">backup database</Btn>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+        <Gauge label="RAM" total={hw.ram_total} avail={hw.ram_avail} />
+        <Gauge label="Disk" total={hw.disk_total} avail={hw.disk_avail} />
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "4px 16px" }}>
+        {row("CPU", hw.cpus ? `${hw.cpus} × ${hw.cpu_model || hw.arch}` : null)}
+        {row("load", hw.load1)}
+        {row("system", [hw.os, hw.arch].filter(Boolean).join(" · "))}
+        {row("kernel", hw.kernel)}
+        {row("docker", hw.docker_version)}
+        {row("version", host.version)}
+        {row("hostname", host.hostname)}
+        {row("domain", host.domain)}
+        {row("WireGuard hub", host.wg_ip || "disabled")}
+      </div>
+      <MachineProjects projects={projects} onOpenProject={onOpenProject} />
+    </div>
+  );
+};
+
+const NodeCard = ({ node, projects = [], onOpenProject, onPing, onRemove, busy }) => {
   const st = NODE_STATUS[node.status] || { color: C.muted, label: node.status };
   const hw = node.hardware || {};
   const row = (k, v) => (
@@ -2787,12 +3035,17 @@ const NodeCard = ({ node, onPing, onRemove, busy }) => {
       {node.ping_ms != null && (
         <div style={{ color: C.green, fontSize: "12px", fontFamily: C.ff }}>agent answered in {node.ping_ms} ms</div>
       )}
+      {onOpenProject && <MachineProjects projects={projects} onOpenProject={onOpenProject} />}
     </div>
   );
 };
 
-const NodesPanel = ({ token }) => {
+// `projects` is the Dashboard's list (system projects already hidden); each card lists the
+// ones it runs, and `onOpenProject` jumps to a project's card on the Projects page.
+const NodesPanel = ({ token, role, projects = [], onOpenProject }) => {
   const [nodes, setNodes] = useState(null);
+  const [host, setHost] = useState(null);       // GET /system/host — the main machine
+  const [dbBackup, setDbBackup] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(null);       // { name, what }
   const [confirm, setConfirm] = useState(null); // node awaiting removal
@@ -2801,6 +3054,9 @@ const NodesPanel = ({ token }) => {
   const client = mkApi(token);
 
   const load = async () => {
+    // The main machine is fetched on its own: an older server without /system/host still
+    // shows its nodes.
+    client.get("/system/host").then(setHost).catch(() => {});
     try { setNodes(await client.get("/nodes")); setError(""); }
     catch (e) { setError(e.message); }
   };
@@ -2868,21 +3124,28 @@ const NodesPanel = ({ token }) => {
           </div>
         </div>
       )}
-      {nodes === null ? (
-        <div style={{ color: C.muted, fontFamily: C.ff, fontSize: "13px" }}>loading nodes…</div>
-      ) : nodes.length === 0 ? (
-        <div style={{ border: `1px dashed ${C.bd}`, borderRadius: "14px", padding: "40px", textAlign: "center", color: C.dim, fontFamily: C.ff, fontSize: "13px" }}>
-          no nodes yet — use <span style={{ color: C.txt }}>＋ Add node</span> to connect a machine
-        </div>
-      ) : (
+      {(host || (nodes && nodes.length > 0)) && (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(420px, 1fr))", gap: "14px" }}>
-          {nodes.map(n => (
+          {host && (
+            <MainMachineCard host={host} projects={projects.filter(p => !p.node)}
+              onOpenProject={onOpenProject} onBackupDb={() => setDbBackup(true)} />
+          )}
+          {(nodes || []).map(n => (
             <NodeCard key={n.name} node={n}
+              projects={projects.filter(p => p.node === n.name)} onOpenProject={onOpenProject}
               busy={busy?.name === n.name ? busy.what : null}
               onPing={() => ping(n)} onRemove={() => setConfirm(n)} />
           ))}
         </div>
       )}
+      {nodes === null ? (
+        <div style={{ color: C.muted, fontFamily: C.ff, fontSize: "13px" }}>loading nodes…</div>
+      ) : nodes.length === 0 && (
+        <div style={{ border: `1px dashed ${C.bd}`, borderRadius: "14px", padding: "40px", textAlign: "center", color: C.dim, fontFamily: C.ff, fontSize: "13px" }}>
+          no nodes yet — use <span style={{ color: C.txt }}>＋ Add node</span> to connect a machine
+        </div>
+      )}
+      {dbBackup && <BackupModal token={token} scope={null} role={role} onClose={() => setDbBackup(false)} />}
       {confirm && (
         <ConfirmModal message={`Remove node '${confirm.name}'? Its WireGuard peer is dropped; the machine itself is left as it is (uninstall the agent there separately).`}
           loading={busy?.what === "remove"} onConfirm={remove} onCancel={() => setConfirm(null)} />
@@ -3229,13 +3492,16 @@ const CRON_PRESETS = [
   ["monthly 1st 03:00", "0 3 1 * *"],
 ];
 
-const BackupsPanel = ({ token, projects, role, onCancel, onStream }) => {
+// `fixedScope` (a project name, or null for the freeholdy database) pins the panel to one
+// scope and hides the picker — how BackupModal opens it from a project or the main machine.
+const BackupsPanel = ({ token, projects = [], role, onCancel, onStream, fixedScope }) => {
   // A guest may take manual backups of the projects it is scoped to — nothing else. The
   // automatic-backup config (GET *and* PUT), the destinations and the whole freeholdy-database
   // scope are admin-only on the API, so they are not rendered and, crucially, not fetched.
   const isAdmin = role !== "guest";
   // `scope` is a project name, or null for the freeholdy database.
-  const [scope, setScope] = useState(projects[0]?.name ?? null);
+  const pinned = fixedScope !== undefined;
+  const [scope, setScope] = useState(pinned ? fixedScope : (projects[0]?.name ?? null));
   const [data, setData] = useState(null);
   const [config, setConfig] = useState(null);
   const [targets, setTargets] = useState([]);
@@ -3303,7 +3569,7 @@ const BackupsPanel = ({ token, projects, role, onCancel, onStream }) => {
       if (isAdmin && sendTo) body.target = sendTo === "__local__" ? "" : sendTo;
       const d = await client.post(backupPath(scope), body);
       // A project backup has its own WebSocket; the database's has no project to scope one to.
-      if (d.ws_path) onStream({ project: scope, wsPath: d.ws_path });
+      if (d.ws_path && onStream) onStream({ project: scope, wsPath: d.ws_path });
       const list = await pollUntilDone();
       const latest = list?.backups?.[0];
       if (latest?.status === "error") setError(latest.message || "backup failed");
@@ -3403,23 +3669,29 @@ const BackupsPanel = ({ token, projects, role, onCancel, onStream }) => {
   const rows = data?.backups || [];
 
   return (
-    <div style={{ background: C.s1, border: `1px solid ${C.bd}`, borderRadius: "14px", marginBottom: "12px", boxShadow: C.shadow, overflow: "hidden" }}>
+    <div style={pinned
+      ? { overflow: "hidden" }   // inside BackupModal, whose frame already draws the card
+      : { background: C.s1, border: `1px solid ${C.bd}`, borderRadius: "14px", marginBottom: "12px", boxShadow: C.shadow, overflow: "hidden" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 16px", borderBottom: `1px solid ${C.bd}`, background: C.s2 }}>
-        <span style={{ color: C.txt, fontFamily: C.ff, fontSize: "13px", letterSpacing: "0.1em", fontWeight: 600 }}>BACKUPS</span>
+        <span style={{ color: C.txt, fontFamily: C.ff, fontSize: "13px", letterSpacing: "0.1em", fontWeight: 600 }}>
+          BACKUPS{pinned && scopeLabel ? ` — ${scopeLabel.toUpperCase()}` : ""}
+        </span>
         <Btn v="ghost" sm onClick={onCancel}>✕</Btn>
       </div>
 
       <div style={{ padding: "16px" }}>
         {/* Scope */}
         <div style={{ display: "flex", gap: "10px", alignItems: "flex-end", flexWrap: "wrap", marginBottom: "14px" }}>
-          <Field label="WHAT TO BACK UP" style={{ flex: "1 1 240px" }}>
-            <select value={scope === null ? "__db__" : scope}
-                    onChange={e => setScope(e.target.value === "__db__" ? null : e.target.value)}
-                    style={sel}>
-              {projects.map(p => <option key={p.name} value={p.name}>{p.name}</option>)}
-              {isAdmin && <option value="__db__">freeholdy database</option>}
-            </select>
-          </Field>
+          {!pinned && (
+            <Field label="WHAT TO BACK UP" style={{ flex: "1 1 240px" }}>
+              <select value={scope === null ? "__db__" : scope}
+                      onChange={e => setScope(e.target.value === "__db__" ? null : e.target.value)}
+                      style={sel}>
+                {projects.map(p => <option key={p.name} value={p.name}>{p.name}</option>)}
+                {isAdmin && <option value="__db__">freeholdy database</option>}
+              </select>
+            </Field>
+          )}
           {!isDb && versions.length > 0 && (
             <Field label="VERSION" style={{ flex: "0 1 170px" }}>
               <select value={pickVersion} onChange={e => setPickVersion(e.target.value)} style={sel}>
@@ -3491,7 +3763,7 @@ const BackupsPanel = ({ token, projects, role, onCancel, onStream }) => {
                 {rows.map(b => (
                   <tr key={b.id} style={{ borderBottom: `1px solid ${C.bd}` }}>
                     <td style={{ ...td, color: C.muted, whiteSpace: "nowrap" }}>
-                      {b.created_at ? new Date(b.created_at).toLocaleString() : "—"}
+                      {b.created_at ? utcDate(b.created_at).toLocaleString() : "—"}
                     </td>
                     <td style={td}>
                       {b.version ? `v${b.version}` : <span style={{ color: C.dim }}>—</span>}
@@ -3646,7 +3918,7 @@ const BackupsPanel = ({ token, projects, role, onCancel, onStream }) => {
                 : <>destination credentials live in the server's <span style={{ color: C.txt }}>.env</span> and are never sent to this page. Every node is a destination too, with nothing to configure; archives it holds stay listed (and restorable) after this server prunes its own copy.</>}
               {config.last_run_at && (
                 <div style={{ marginTop: "6px" }}>
-                  last automatic run: <span style={{ color: C.txt }}>{new Date(config.last_run_at).toLocaleString()}</span>
+                  last automatic run: <span style={{ color: C.txt }}>{utcDate(config.last_run_at).toLocaleString()}</span>
                   {config.last_message && <span style={{ color: C.dim }}> — {config.last_message}</span>}
                 </div>
               )}
@@ -3682,6 +3954,14 @@ const BackupsPanel = ({ token, projects, role, onCancel, onStream }) => {
     </div>
   );
 };
+
+// One scope's backup panel in a modal: a project's (its card's "backup" / backups card's
+// "open") or the freeholdy database's (the main machine card on the Nodes page).
+const BackupModal = ({ token, scope, role, onStream, onClose }) => (
+  <Modal onClose={onClose} width={980} pad="0">
+    <BackupsPanel token={token} role={role} fixedScope={scope} onStream={onStream} onCancel={onClose} />
+  </Modal>
+);
 
 // ── Login screen ──────────────────────────────────────────────────────────────
 const LoginScreen = ({ onAuth }) => {
@@ -3760,8 +4040,10 @@ const Dashboard = ({ token, onLogout }) => {
   const [showGitKey, setShowGitKey] = useState(false);
   const [showBaseDomain, setShowBaseDomain] = useState(false);
   const [showTokens, setShowTokens] = useState(false);
-  const [showBackups, setShowBackups] = useState(false);
   const [showNodes, setShowNodes] = useState(false);
+  // A project picked on the Nodes page: its card is scrolled to and glows, fading over 5s.
+  // `key` restarts the animation when the same project is picked twice.
+  const [glow, setGlow] = useState(null);           // { name, key }
   const [me, setMe] = useState(null);          // { id, name, role, projects[] } — GET /tokens/me
   const [railOpen, setRailOpen] = useState(false);   // mobile: off-canvas nav rail
   const [activeLog, setActiveLog] = useState(null);
@@ -3854,8 +4136,10 @@ const Dashboard = ({ token, onLogout }) => {
     // A project the list already knows is updated in place — its position is the server's
     // stored display_order now, so a redeploy must not jump it to the top. A brand new one
     // does go on top, which is exactly where the server's next_display_order puts it too.
+    // The deploy responses leave the admin-only backup policy out of `backup`, so an existing
+    // card keeps the summary it had until the next list fetch brings the full one.
     setProjects(p => p.some(x => x.name === name)
-      ? p.map(x => (x.name === name ? data.project : x))
+      ? p.map(x => (x.name === name ? { ...data.project, backup: x.backup ?? data.project.backup } : x))
       : [data.project, ...p]);
     // Every install streams over its WebSocket now (interactive drives install.sh first,
     // non-interactive just watches the build). Hand off to that project's InstallPane.
@@ -3902,13 +4186,12 @@ const Dashboard = ({ token, onLogout }) => {
   // The left-rail panels are mutually exclusive and replace the projects view. Keeping the
   // reset in one place means adding a panel is one setter here rather than an edit inside
   // every other nav item's onClick. `showOnly()` with no setter is the Projects view.
-  const PANELS = [setShowTokens, setShowBackups, setShowDeploy, setShowPlugins, setShowNodes];
+  const PANELS = [setShowTokens, setShowDeploy, setShowPlugins, setShowNodes];
   const showOnly = (setter) => { PANELS.forEach(set => set(set === setter)); };
 
-  const projectsView = !showTokens && !showBackups && !showDeploy && !showPlugins && !showNodes;
+  const projectsView = !showTokens && !showDeploy && !showPlugins && !showNodes;
   const sectionTitle = showTokens ? "Tokens"
     : showNodes ? "Nodes"
-    : showBackups ? "Backups"
     : showDeploy ? "Deploy"
     : showPlugins ? "Plugins"
     : `Projects (${projects.length})`;
@@ -3977,6 +4260,10 @@ const Dashboard = ({ token, onLogout }) => {
       const tb = b.last_deployed_at ? utcDate(b.last_deployed_at).getTime() : -Infinity;
       return tb - ta || byName(a, b);   // newest first, never-deployed last
     });
+    if (sortMode === "machine") return ps.sort((a, b) =>
+      (a.node ? 1 : 0) - (b.node ? 1 : 0)             // the main machine first
+      || (a.node || "").localeCompare(b.node || "")  // then node by node
+      || byName(a, b));
     const rank = (p) => { const i = SOURCE_ORDER.indexOf(p.source); return i < 0 ? SOURCE_ORDER.length : i; };
     return ps.sort((a, b) => rank(a) - rank(b) || byName(a, b));
   }, [projects, sortMode]);
@@ -3988,7 +4275,20 @@ const Dashboard = ({ token, onLogout }) => {
   const SORTS = [["manual", "manual", "the saved order — drag ⠿ to change it"],
                  ["name", "A–Z", "by name (temporary, not saved)"],
                  ["deployed", "last deploy", "most recently deployed first (temporary, not saved)"],
-                 ["source", "install way", "folder · git · image · plugin (temporary, not saved)"]];
+                 ["source", "install way", "folder · git · image · plugin (temporary, not saved)"],
+                 ["machine", "machine", "the main machine first, then each node (temporary, not saved)"]];
+
+  // ── Jump to a project (from the Nodes page) ───────────────────────────────
+  const openProject = (name) => { showOnly(); setGlow({ name, key: Date.now() }); };
+  useEffect(() => {
+    if (!glow) return;
+    // Wait a frame so the Projects view has rendered the card before scrolling to it.
+    const raf = requestAnimationFrame(() => {
+      document.getElementById(`fh-project-${glow.name}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    const done = setTimeout(() => setGlow(g => (g?.key === glow.key ? null : g)), 5000);
+    return () => { cancelAnimationFrame(raf); clearTimeout(done); };
+  }, [glow?.key]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Where each project's log pane goes ────────────────────────────────────
   // A project's pane hangs off its own card. While a rail panel is up (or the project
@@ -4038,15 +4338,9 @@ const Dashboard = ({ token, onLogout }) => {
               onClick={() => { showOnly(setShowNodes); setRailOpen(false); }} />
           )}
           {/* Creating projects, installing plugins, the server SSH key and token management
-              are all admin-only on the API — a guest never sees them. Backups are not: a guest
-              may take, download and delete *manual* backups of the projects it is scoped to.
-              Inside the panel, the automatic-backup schedules and the freeholdy-database scope
-              are still admin-only (`role` is passed in so it can hide them). */}
-          <NavItem icon="🗄" label="Backups" active={showBackups}
-            title={isAdmin
-              ? "Archive a project (image, volumes, env, files) or the freeholdy database, and schedule automatic backups"
-              : "Archive a project — its image, volumes, env and files"}
-            onClick={() => { showOnly(setShowBackups); setRailOpen(false); }} />
+              are all admin-only on the API — a guest never sees them. Backups have no tab:
+              a project's are opened from its card, the database's from the main machine card
+              on the Nodes page. */}
           {isAdmin && (<>
             <NavItem icon="＋" label="Deploy" active={showDeploy}
               title="Deploy a new project from files, a folder, a git URL or a docker image archive"
@@ -4117,21 +4411,10 @@ const Dashboard = ({ token, onLogout }) => {
             <PluginPanel token={token} onInstalled={handleInstalled} onCancel={() => showOnly()} />
           )}
 
-          {showNodes && <NodesPanel token={token} />}
+          {showNodes && <NodesPanel token={token} role={role} projects={projects} onOpenProject={openProject} />}
 
           {showTokens && (
             <TokensPanel token={token} projects={projects} me={me} onCancel={() => setShowTokens(false)} />
-          )}
-
-          {showBackups && (
-            projects.length === 0 ? (
-              <div style={{ border: `1px dashed ${C.bd}`, borderRadius: "14px", padding: "40px", textAlign: "center", color: C.dim, fontFamily: C.ff, fontSize: "13px" }}>
-                nothing to back up yet — deploy a project first
-              </div>
-            ) : (
-              <BackupsPanel token={token} projects={projects} role={role} onStream={handleDeployStream}
-                            onCancel={() => setShowBackups(false)} />
-            )
           )}
 
           {/* The deployed-projects list shows only in the Projects view — every other tab
@@ -4154,29 +4437,48 @@ const Dashboard = ({ token, onLogout }) => {
                 ))}
               </div>
               <Err msg={orderErr} />
-              {displayed.map(p => (
+              {displayed.map((p, i) => (
                 // The wrapper carries the drop target; `key` stays the project name so a
                 // reorder moves the DOM node instead of remounting it — which is what keeps
                 // an attached InstallPane's WebSocket alive while you drag.
                 <div key={p.name} onDragOver={canDrag ? dragOverCard(p.name) : undefined}
                      onDrop={canDrag ? (e) => { e.preventDefault(); endDrag(); } : undefined}>
-                  <ProjectCard project={p} token={token} role={role}
-                    dragging={dragName === p.name}
-                    onDragStart={canDrag ? startDrag(p.name) : undefined}
-                    onDragEnd={endDrag}
-                    pane={projectPane(p.name, true)}
-                    onOperation={handleOperation}
-                    onRefresh={fetchProjects}
-                    onDeploy={handleInstalled}
-                    onStream={handleDeployStream}
-                    onRemoved={(name) => { setProjects(ps => ps.filter(x => x.name !== name)); if (activeLog?.project === name) setActiveLog(null); closeStream(name); }} />
+                  {sortMode === "machine" && (i === 0 || (p.node || "") !== (displayed[i - 1].node || "")) ? (
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px", margin: i === 0 ? "2px 0 8px" : "16px 0 8px", color: p.node ? C.purple : C.money, fontFamily: C.ff, fontSize: "12px", letterSpacing: "0.08em", fontWeight: 600 }}>
+                      <span>{p.node ? `🖧 node ${p.node}` : "▣ main machine"}</span>
+                      <span style={{ flex: 1, height: 1, background: C.bd }} />
+                    </div>
+                  ) : null}
+                  {/* The glow is an overlay outside the card, whose overflow: hidden would clip
+                      a shadow; bottom: 10px skips the card's margin. */}
+                  <div id={`fh-project-${p.name}`} style={{ position: "relative" }}>
+                    {glow?.name === p.name && (
+                      <div key={glow.key} className="fh-glow"
+                           style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: "10px", borderRadius: "14px", pointerEvents: "none", zIndex: 1 }} />
+                    )}
+                    <ProjectCard project={p} token={token} role={role}
+                      dragging={dragName === p.name}
+                      onDragStart={canDrag ? startDrag(p.name) : undefined}
+                      onDragEnd={endDrag}
+                      pane={projectPane(p.name, true)}
+                      onOperation={handleOperation}
+                      onRefresh={fetchProjects}
+                      onDeploy={handleInstalled}
+                      onStream={handleDeployStream}
+                      onRemoved={(name) => { setProjects(ps => ps.filter(x => x.name !== name)); if (activeLog?.project === name) setActiveLog(null); closeStream(name); }} />
+                  </div>
+                  {/* A project's backups: a card of their own, right under the project's. */}
+                  {(p.backup?.last_at || autoBackupOn(p.backup?.config)) && (
+                    <BackupCard project={p} token={token} role={role}
+                                onStream={handleDeployStream} onRefresh={fetchProjects} />
+                  )}
                 </div>
               ))}
             </>)
           )}
 
-          {/* Logs whose card is not on screen — a stream started from the Backups panel, or
-              a project this view is not rendering — keep their free-standing pane here. */}
+          {/* Logs whose card is not on screen — a stream started while another panel is up,
+              or a project this view is not rendering — keep their free-standing pane here. */}
           {orphanStreams.map(name => <div key={name}>{projectPane(name, false)}</div>)}
           {activeLog && !visibleProjects.has(activeLog.project) && !streams[activeLog.project]
             && projectPane(activeLog.project, false)}
@@ -4227,6 +4529,11 @@ export default function App() {
         .fh-nav:not(.fh-active):hover { background: #242D40; color: #E9EDF5; }
         .fh-item:hover:not(:disabled) { background: #242D40; }
         .fh-rail { transition: transform .2s ease; }
+        .fh-glow { animation: fh-glow 5s ease-out forwards; }
+        @keyframes fh-glow {
+          0%   { opacity: 1; box-shadow: 0 0 0 2px #4EB06B, 0 0 30px 8px rgba(78,176,107,.55); }
+          100% { opacity: 0; box-shadow: 0 0 0 2px #4EB06B, 0 0 30px 8px rgba(78,176,107,.55); }
+        }
         @media (max-width: 820px) {
           .fh-rail { transform: translateX(-100%); }
           .fh-rail.open { transform: translateX(0); box-shadow: 0 0 40px rgba(0,0,0,.6); }

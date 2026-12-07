@@ -73,6 +73,29 @@ type ProjectResponse struct {
 	Container      *ContainerInfo    `json:"container"`
 	Services       []ServiceInfo     `json:"services"`
 	Volumes        []core.VolumeInfo `json:"volumes"`
+	Backup         *BackupSummary    `json:"backup" doc:"The project's backups at a glance; config is null for a guest token."`
+}
+
+// BackupSummary is what the web UI's project card and volume table show about backups,
+// so they need no per-project request: the newest archives, and (admin only) the policy.
+type BackupSummary struct {
+	Count            int                  `json:"count" doc:"Archives with status ok."`
+	LastAt           *db.Time             `json:"last_at"`
+	LastStatus       *string              `json:"last_status"`
+	LastTarget       *string              `json:"last_target"`
+	LastLocalPresent *bool                `json:"last_local_present"`
+	LastVolumesAt    *db.Time             `json:"last_volumes_at" doc:"The newest ok archive that holds the volumes."`
+	Config           *BackupConfigSummary `json:"config"`
+}
+
+// BackupConfigSummary is the automatic-backup policy, admin only like GET backup-config.
+type BackupConfigSummary struct {
+	Enabled        bool     `json:"enabled"`
+	ScheduleCron   *string  `json:"schedule_cron"`
+	OnDeploy       bool     `json:"on_deploy"`
+	IncludeVolumes bool     `json:"include_volumes"`
+	TargetName     *string  `json:"target_name"`
+	LastRunAt      *db.Time `json:"last_run_at"`
 }
 
 // JobStatus is DockerJobStatusResponse.
@@ -141,7 +164,13 @@ func optStr(s string) *string {
 	return &s
 }
 
+// projectResponse leaves the backup policy out: only projectResponseFor, which knows the
+// caller, adds it for an admin.
 func (s *Server) projectResponse(p *models.Project) ProjectResponse {
+	return s.projectResponseFor(p, false)
+}
+
+func (s *Server) projectResponseFor(p *models.Project, withConfig bool) ProjectResponse {
 	envFiles, _ := models.ListEnvFiles(s.DB, p.ID)
 	out := ProjectResponse{
 		Name: p.Name, Type: p.Type, DeployMode: p.DeployMode, CreatedAt: p.CreatedAt,
@@ -168,6 +197,40 @@ func (s *Server) projectResponse(p *models.Project) ProjectResponse {
 		}
 	}
 	out.Volumes = core.ListProjectVolumes(p, true, false)
+	out.Backup = s.backupSummary(p, withConfig)
+	return out
+}
+
+func (s *Server) backupSummary(p *models.Project, withConfig bool) *BackupSummary {
+	out := &BackupSummary{}
+	rows, _ := models.ListBackups(s.DB, &p.ID) // newest first, fully read before the next query
+	if len(rows) > 0 {
+		b := rows[0]
+		at, st, lp := b.CreatedAt, b.Status, b.LocalPresent
+		out.LastAt, out.LastStatus, out.LastTarget, out.LastLocalPresent = &at, &st, b.TargetName, &lp
+	}
+	for _, b := range rows {
+		if b.Status != "ok" {
+			continue
+		}
+		out.Count++
+		if b.HasVolumes && out.LastVolumesAt == nil {
+			at := b.CreatedAt
+			out.LastVolumesAt = &at
+		}
+	}
+	if withConfig {
+		// FindBackupConfig, not core.GetBackupConfig: reading must not create a row.
+		if c, _ := models.FindBackupConfig(s.DB, &p.ID); c != nil {
+			cs := &BackupConfigSummary{Enabled: c.Enabled, ScheduleCron: c.ScheduleCron, OnDeploy: c.OnDeploy,
+				IncludeVolumes: c.IncludeVolumes, TargetName: c.TargetName}
+			if c.LastRunAt.Valid() {
+				t := c.LastRunAt
+				cs.LastRunAt = &t
+			}
+			out.Config = cs
+		}
+	}
 	return out
 }
 

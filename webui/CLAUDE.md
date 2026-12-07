@@ -96,15 +96,15 @@ Things that require reading the whole file to understand:
   chips/badges/inline code `7px`, progress bars `999px`.
 - **`Dashboard` layout is a fixed left nav rail + shifted main column.** A `<nav className="fh-rail">`
   (240px, `C.s2`) holds the `freeholdy` brand + version badge, the `NavItem` entries (**Projects**
-  shows the project list; **Deploy**, **Plugins** (admin-only), **Backups** and **Tokens** each open
+  shows the project list; **Nodes**, **Deploy**, **Plugins** and **Tokens** (all admin-only) each open
   their own panel in its place, with a money-green active state; **Git key** opens `GitKeyModal`),
   and a bottom **Refresh**/**Logout** footer. The content
   sits in `.fh-main` (`margin-left:240px`) under a slim sticky top bar (section title + `api ●`
   health dot + `DOMAIN`). Below 820px the rail becomes an off-canvas overlay toggled by `railOpen`
   (the `.fh-burger` hamburger + a backdrop); the media query lives in the global `<style>` block.
 - **The rail panels are mutually exclusive, and one helper enforces it.** Each panel is a boolean
-  of `Dashboard` state, and `showOnly(setter)` maps over the `PANELS` array (**Tokens**, **Backups**,
-  **Deploy**, **Plugins**) setting exactly one true; `showOnly()` with no setter is the Projects
+  of `Dashboard` state, and `showOnly(setter)` maps over the `PANELS` array (**Tokens**, **Deploy**,
+  **Plugins**, **Nodes**) setting exactly one true; `showOnly()` with no setter is the Projects
   view. Adding a panel is therefore a `useState`, an entry in `PANELS`, a
   `<NavItem onClick={() => showOnly(setShowX)}>`, a `sectionTitle` arm and a render branch — **not**
   an edit inside every other nav item's `onClick`, which is how it used to work and how it drifted.
@@ -121,8 +121,8 @@ Things that require reading the whole file to understand:
   `paneShell(attached)`, which drops the radius/margin/shadow for that. Starting a deploy only
   drops *that* project's op log (`dropLogFor`), never another's. `activeLog` itself is still
   single — one shared status poll — it just renders in place now. **Orphans fall back to the old
-  bottom position**: a stream whose card is not rendered (a rail panel is up, e.g. a backup started
-  from `BackupsPanel`, or a project this token can't see) draws a free-standing pane after the list.
+  bottom position**: a stream whose card is not rendered (a rail panel is up, or a project this
+  token can't see) draws a free-standing pane after the list.
 - **Card order is manual, persisted, and admin-only.** The header's `⠿` handle (rendered only when
   `ProjectCard` gets an `onDragStart`) starts a plain HTML5 drag — no DnD library. `startDrag` sets
   `dragNameRef` (the source of truth; `dragName` state only drives the styling) and uses the card
@@ -133,6 +133,33 @@ Things that require reading the whole file to understand:
   re-fetches to snap back to the server's truth. `key={p.name}` on the wrapper is load-bearing:
   React moves the DOM node instead of remounting it, which is what keeps an attached
   `InstallPane`'s WebSocket alive across a reorder.
+- **Sorts.** *manual* is the server's `display_order`; *A–Z*, *last deploy*, *install way* and
+  *machine* re-sort a client-side copy (`displayed`) and are never saved. *machine* puts the main
+  machine (`!p.node`) first, then node by node, and draws a slim group heading before each group.
+- **There is no Backups tab: backups live with what they back up.** A project card's **backup**
+  button, and the **open** button of its backups card, open `BackupModal` — `BackupsPanel` with
+  `fixedScope={name}` (scope pinned, picker hidden) inside a `Modal` (`pad="0"`; `Modal` scrolls
+  when taller than the viewport). The freeholdy database's panel is `fixedScope={null}`, opened by
+  **backup database** on the main machine card of the Nodes page.
+- **A project's backups are a card of their own (`BackupCard`)**, rendered right under its project
+  card (inside the same keyed wrapper, so it follows the project in every sort) whenever
+  `project.backup.last_at` is set or automatic backups are on. Its header carries the
+  `BACKUP_ICON` pictogram (drawn by `Pictogram`, which `SourceIcon` also uses), the destination,
+  the schedule and the last run; the body lists the 5 newest archives, fetched lazily and refetched
+  when `backup.last_at`/`count` change. Both it and the volume table's **BACKED UP TO** column
+  (`VolumeBackupCell`) read `ProjectResponse.backup`: `last_*` for every token, `config` (the
+  automatic-backup policy) **only for an admin** — a guest's is `null`, so neither component may
+  fetch `/backup-config` itself. Volumes are backed up all together or not at all, so one summary
+  answers for every volume row. The deploy responses leave `config` out, which is why
+  `handleInstalled` keeps the card's previous `backup` for a project it already knows.
+- **The Nodes page shows the main machine too.** `NodesPanel` fetches `GET /system/host` next to
+  `/nodes` and draws `MainMachineCard` first: the same gauges and rows as a `NodeCard`, but no
+  ping and no remove. Every machine card lists its projects (`MachineProjects`, from the
+  Dashboard's `projects`, matched on `p.node`); a click calls `openProject(name)`, which switches to
+  the Projects view and sets `glow = {name, key}`. The card's wrapper then renders a `.fh-glow`
+  overlay (outside the card, whose `overflow: hidden` would clip the shadow; `key` restarts the
+  5-second `@keyframes fh-glow` fade), and an effect scrolls the card (`#fh-project-{name}`) into
+  view and clears `glow` after 5s.
 - **`BackupsPanel` covers projects and the database with one component.** Its `scope` state is a
   project name or `null` for the freeholdy database, and `backupPath`/`configPath` map that onto
   `/projects/{n}/backups*` or `/backups/database*` — the server serves both with the same shapes,
@@ -147,8 +174,8 @@ Things that require reading the whole file to understand:
   body for that one archive (`""` there = keep it local). A row with `local_present: false` was pruned
   here while its node still holds it: download is disabled (the server would 409), restore still
   works (the server fetches it back first).
-- **`BackupsPanel` is role-gated, and a guest gets manual backups only.** `Dashboard` passes
-  `role` in alongside `token`/`projects`; the panel computes `const isAdmin = role !== "guest"`
+- **`BackupsPanel` is role-gated, and a guest gets manual backups only.** `BackupModal` passes
+  `role` in alongside `token`; the panel computes `const isAdmin = role !== "guest"`
   and hides the `freeholdy database` scope option, the `upload backup` button (importing is
   admin) and the whole automatic-backups block, replacing the last with a one-line note so the
   absence reads as intentional. `isDb` is `isAdmin && scope === null`, so the database scope is
