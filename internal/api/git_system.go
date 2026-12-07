@@ -41,6 +41,41 @@ func (s *Server) registerGitSystem() {
 		"Move the server to a new base domain (background job)", systemTag, s.changeDomain)
 	reg(s, http.MethodGet, "/system/domain/status", "domain_status_system_domain_status_get",
 		"Progress of the running (or last) base-domain change", systemTag, s.domainStatus)
+
+	reg(s, http.MethodGet, "/system/update", "get_update_system_update_get",
+		"Newer versions in git, and the state of the running (or last) self-update (admin only)", systemTag, s.getUpdate)
+	reg(s, http.MethodPost, "/system/update", "start_update_system_update_post",
+		"Update this server to a newer version with update.sh (admin only)", systemTag, s.startUpdate)
+}
+
+// ── self-update ─────────────────────────────────────────────────────────────────
+
+type getUpdateIn struct {
+	Refresh bool `query:"refresh" doc:"Fetch from origin now (waits up to 20 s) instead of answering from the last fetch"`
+}
+
+func (s *Server) getUpdate(ctx context.Context, in *getUpdateIn) (*body[core.UpdateInfo], error) {
+	if _, err := s.requireAdmin(ctx); err != nil {
+		return nil, err
+	}
+	return ok(core.GetUpdateInfo(in.Refresh))
+}
+
+type startUpdateIn struct {
+	Body struct {
+		Ref string `json:"ref" required:"true" doc:"main, or the tag GET /system/update offers"`
+	}
+}
+
+func (s *Server) startUpdate(ctx context.Context, in *startUpdateIn) (*created[core.UpdateInfo], error) {
+	if _, err := s.requireAdmin(ctx); err != nil {
+		return nil, err
+	}
+	info, err := core.StartUpdate(in.Body.Ref)
+	if err != nil {
+		return nil, err
+	}
+	return &created[core.UpdateInfo]{Status: http.StatusAccepted, Body: info}, nil
 }
 
 // ── git ─────────────────────────────────────────────────────────────────────────

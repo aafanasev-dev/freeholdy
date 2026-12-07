@@ -3973,6 +3973,123 @@ const BackupModal = ({ token, scope, role, onStream, onClose }) => (
   </Modal>
 );
 
+// ── Self-update (GET|POST /system/update) ─────────────────────────────────────
+// The server launches update.sh in a transient systemd unit and reports it from files, so
+// the state survives the restart the update itself causes. `update` is the Dashboard's
+// last GET /system/update (plus `unreachable` while the API is down mid-update); `fresh`
+// is true when the last update finished after this page was loaded — only then is its
+// result news (and a reload useful).
+const PAGE_LOADED_AT = Date.now();
+
+const UpdateModal = ({ update, fresh, health, onStart, onReload, onClose }) => {
+  const candidates = update?.candidates || [];
+  const [ref, setRef] = useState(candidates[0]?.ref || "");
+  const [expanded, setExpanded] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const logRef = useRef(null);
+  const status = update?.status;
+  const progress = status === "running" || (fresh && (status === "done" || status === "failed"));
+  useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [update?.log_tail]);
+
+  const start = async () => {
+    setBusy(true); setErr("");
+    try { await onStart(ref); } catch (e) { setErr(e.message); } finally { setBusy(false); }
+  };
+  const cur = update?.current || {};
+  const done = status === "done" && health === "ok";
+
+  return (
+    <Modal onClose={onClose} width={720}>
+      <ModalHeader title={status === "running" ? "UPDATING FREEHOLDY" : "UPDATE FREEHOLDY"} onClose={onClose} />
+      {!progress ? (
+        <>
+          <div style={{ color: C.muted, fontFamily: C.ff, fontSize: "13px", marginBottom: "12px" }}>
+            this server runs <span style={{ color: C.txt }}>v{cur.version || "?"}</span>
+            {cur.sha && <span style={{ color: C.dim }}> · {cur.sha}</span>}
+          </div>
+          {candidates.length === 0 ? (
+            <div style={{ color: C.dim, fontFamily: C.ff, fontSize: "13px", marginBottom: "12px" }}>nothing newer in git right now</div>
+          ) : (
+            <div style={{ display: "grid", gap: "8px", marginBottom: "14px" }}>
+              {candidates.map(c => (
+                <div key={c.ref} style={{ border: `1px solid ${ref === c.ref ? C.blueBd : C.bd}`, background: ref === c.ref ? C.blueFill : C.s2, borderRadius: "10px", padding: "10px 12px" }}>
+                  <label style={{ display: "flex", alignItems: "center", gap: "10px", cursor: "pointer", fontFamily: C.ff, fontSize: "13px", color: C.txt }}>
+                    <input type="radio" name="update-ref" checked={ref === c.ref} onChange={() => setRef(c.ref)} style={{ accentColor: C.blue }} />
+                    <span style={{ fontWeight: 600 }}>{c.kind === "main" ? "main" : c.ref}</span>
+                    <span style={{ color: C.muted }}>v{c.version || "?"} · {c.kind === "main" ? "latest development" : "release"}</span>
+                    <span style={{ color: C.dim }}>· {c.ahead} commit{c.ahead === 1 ? "" : "s"} ahead</span>
+                    {c.commits?.length > 0 && (
+                      <span onClick={(e) => { e.preventDefault(); setExpanded(x => (x === c.ref ? null : c.ref)); }}
+                            style={{ marginLeft: "auto", color: C.blue, fontSize: "12px", cursor: "pointer" }}>
+                        {expanded === c.ref ? "hide changes" : "show changes"}
+                      </span>
+                    )}
+                  </label>
+                  {expanded === c.ref && (
+                    <div style={{ marginTop: "8px", fontFamily: C.mono, fontSize: "12px", color: C.muted, lineHeight: 1.6, maxHeight: "200px", overflow: "auto" }}>
+                      {c.commits.map(l => <div key={l}>{l}</div>)}
+                      {c.ahead > c.commits.length && <div style={{ color: C.dim }}>… and {c.ahead - c.commits.length} more</div>}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          <div style={{ color: C.muted, fontFamily: C.ff, fontSize: "12px", lineHeight: 1.7, background: C.s2, border: `1px solid ${C.bd}`, borderRadius: "10px", padding: "10px 12px", marginBottom: "14px" }}>
+            Runs <span style={{ color: C.txt }}>update.sh</span> on the server: it gets the new binary first (nothing
+            changes if that fails), backs up and migrates the database, restarts the service and rebuilds the
+            <span style={{ color: C.txt }}> webui</span> and <span style={{ color: C.txt }}>freeholdy-help</span> plugins.
+            The API and this page are unavailable until it finishes — usually a few minutes. Your projects keep running.
+          </div>
+          {status === "failed" && update?.exit_code != null && (
+            <div style={{ color: C.amber, fontFamily: C.ff, fontSize: "12px", marginBottom: "10px" }}>
+              the last update failed (exit {update.exit_code}) — see the server's {`{DATA_DIR}`}/update/update.log
+            </div>
+          )}
+          {update?.fetch_error && (
+            <div style={{ color: C.amber, fontFamily: C.ff, fontSize: "12px", marginBottom: "10px" }}>
+              could not fetch from git: {update.fetch_error}
+            </div>
+          )}
+          <Err msg={err} />
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "6px" }}>
+            <Btn v="ghost" onClick={onClose}>cancel</Btn>
+            <Btn v="blue" onClick={start} busy={busy} disabled={!ref}>update to {ref || "…"}</Btn>
+          </div>
+        </>
+      ) : (
+        <>
+          <div style={{ fontFamily: C.ff, fontSize: "13px", marginBottom: "10px", display: "flex", alignItems: "center", gap: "8px" }}>
+            {status === "running" && (update.unreachable
+              ? <span style={{ color: C.amber }}>● server restarting — waiting for it to come back…</span>
+              : <span style={{ color: C.blue }}>● updating to {update.ref}…</span>)}
+            {status === "done" && (done
+              ? <span style={{ color: C.green }}>✓ update finished — the server runs v{cur.version}</span>
+              : <span style={{ color: C.blue }}>● finishing — waiting for the health check…</span>)}
+            {status === "failed" && (
+              <span style={{ color: C.red }}>✗ update failed{update.exit_code != null ? ` (exit ${update.exit_code})` : ""}</span>
+            )}
+          </div>
+          <div ref={logRef} style={{ background: C.bg, border: `1px solid ${C.bd}`, borderRadius: "10px", padding: "10px 12px", fontFamily: C.mono, fontSize: "12px", color: C.txt, lineHeight: 1.6, whiteSpace: "pre-wrap", wordBreak: "break-all", height: "340px", overflow: "auto" }}>
+            {update?.log_tail || "starting…"}
+          </div>
+          {status === "failed" && (
+            <div style={{ color: C.muted, fontFamily: C.ff, fontSize: "12px", marginTop: "10px", lineHeight: 1.6 }}>
+              the log above ends with update.sh's own recovery steps. To retry by hand:
+              <span style={{ color: C.txt, fontFamily: C.mono }}> sudo bash update.sh</span> in the install directory.
+            </div>
+          )}
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "12px" }}>
+            <Btn v="ghost" onClick={onClose}>{status === "running" ? "hide" : "close"}</Btn>
+            {done && <Btn v="primary" onClick={onReload}>reload page</Btn>}
+          </div>
+        </>
+      )}
+    </Modal>
+  );
+};
+
 // ── Login screen ──────────────────────────────────────────────────────────────
 const LoginScreen = ({ onAuth }) => {
   const [token, setToken] = useState(() => localStorage.getItem("freeholdy_token") || "");
@@ -4072,6 +4189,8 @@ const Dashboard = ({ token, onLogout }) => {
   // A project picked on the Nodes page: its card is scrolled to and glows, fading over 5s.
   // `key` restarts the animation when the same project is picked twice.
   const [glow, setGlow] = useState(null);           // { name, key }
+  const [update, setUpdate] = useState(null);       // GET /system/update (admin only)
+  const [showUpdate, setShowUpdate] = useState(false);
   const [me, setMe] = useState(null);          // { id, name, role, projects[] } — GET /tokens/me
   const [railOpen, setRailOpen] = useState(false);   // mobile: off-canvas nav rail
   const [activeLog, setActiveLog] = useState(null);
@@ -4121,6 +4240,44 @@ const Dashboard = ({ token, onLogout }) => {
 
   const role = me?.role || "admin";
   const isAdmin = role !== "guest";
+
+  // ── Self-update ───────────────────────────────────────────────────────────
+  // Polled every 15 min, every 2 s while an update runs. The service is stopped mid-update,
+  // so a failed poll then means "restarting", not "gone" — the last state is kept and
+  // marked unreachable. An older server without the route just never shows the button.
+  const fetchUpdate = useCallback(async (refresh = false) => {
+    try { setUpdate(await client.get(`/system/update${refresh ? "?refresh=1" : ""}`)); }
+    catch { setUpdate(u => (u?.status === "running" ? { ...u, unreachable: true } : u)); }
+  }, [client]);
+  const updateRunning = update?.status === "running";
+  // The top bar's api dot follows the update: down while the service restarts, re-checked
+  // as soon as the update is over (which is what turns the button into "reload page").
+  useEffect(() => {
+    if (update?.unreachable) setHealth("unreachable");
+    else if (update && !updateRunning) checkHealth();
+  }, [update?.status, update?.unreachable]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!me || !isAdmin) return;
+    if (!update) fetchUpdate();
+    const t = setInterval(fetchUpdate, updateRunning ? 2000 : 15 * 60 * 1000);
+    return () => clearInterval(t);
+  }, [me, isAdmin, updateRunning, fetchUpdate]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const startUpdate = async (ref) => {
+    const d = await client.post("/system/update", { ref });   // throws → the modal shows it
+    setUpdate(u => ({ ...d, candidates: u?.candidates || [] }));
+  };
+  const updateFresh = !!update?.finished_at && utcDate(update.finished_at).getTime() > PAGE_LOADED_AT;
+  const updateButton = !isAdmin || !update ? null
+    : updateRunning || (update.status === "done" && updateFresh && health !== "ok")
+      ? <Btn sm v="blue" onClick={() => setShowUpdate(true)} title="An update is running — show its progress">updating…</Btn>
+    : update.status === "done" && updateFresh
+      ? <Btn sm v="primary" onClick={() => window.location.reload()} title={`Updated to v${update.current?.version} — load the new web UI`}>reload page</Btn>
+    : update.status === "failed" && updateFresh
+      ? <Btn sm v="danger" onClick={() => setShowUpdate(true)} title="The update failed — show its log">update failed</Btn>
+    : update.candidates?.length > 0
+      ? <Btn sm v="blue" onClick={() => setShowUpdate(true)}
+             title={update.candidates.map(c => `${c.ref}: v${update.current?.version} → v${c.version || "?"} · ${c.ahead} commit${c.ahead === 1 ? "" : "s"}`).join("\n")}>update</Btn>
+    : null;
 
   // Stop/ssl poll the project-level status endpoint; compose down has its own path.
   // (Deploys, exec, and installs stream over WebSockets, not polled.)
@@ -4428,6 +4585,7 @@ const Dashboard = ({ token, onLogout }) => {
             <span style={{ color: C.txt, fontSize: "15px", fontWeight: 600 }}>{sectionTitle}</span>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+            {updateButton}
             <span style={{ color: healthColor, fontFamily: C.ff, fontSize: "12px", display: "flex", alignItems: "center", gap: "5px" }}>
               <span style={{ fontSize: "9px" }}>●</span>api {health ?? "checking…"}
             </span>
@@ -4554,6 +4712,10 @@ const Dashboard = ({ token, onLogout }) => {
 
       {showGitKey && <GitKeyModal token={token} onClose={() => setShowGitKey(false)} />}
       {showBaseDomain && <BaseDomainModal token={token} onClose={() => setShowBaseDomain(false)} />}
+      {showUpdate && update && (
+        <UpdateModal update={update} fresh={updateFresh} health={health} onStart={startUpdate}
+                     onReload={() => window.location.reload()} onClose={() => setShowUpdate(false)} />
+      )}
     </div>
   );
 };

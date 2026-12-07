@@ -2811,6 +2811,32 @@
     ]
    }
   },
+  "/system/update": {
+   "get": {
+    "operationId": "get_update_system_update_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Update",
+    "tags": [
+     "system"
+    ]
+   },
+   "post": {
+    "operationId": "start_update_system_update_post",
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Start Update",
+    "tags": [
+     "system"
+    ]
+   }
+  },
   "/nodes/register": {
    "post": {
     "operationId": "register_node_nodes_register_post",

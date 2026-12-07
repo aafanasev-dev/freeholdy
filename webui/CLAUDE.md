@@ -140,6 +140,19 @@ Things that require reading the whole file to understand:
   re-fetches to snap back to the server's truth. `key={p.name}` on the wrapper is load-bearing:
   React moves the DOM node instead of remounting it, which is what keeps an attached
   `InstallPane`'s WebSocket alive across a reorder.
+- **Self-update lives in the top bar** (admin only), left of the `api ●` dot. `Dashboard` polls
+  `GET /system/update` at start and every 15 min, every 2 s while an update runs. During that
+  window a failed poll means the service is restarting: the last state is kept with
+  `unreachable: true`, and the dot reads "unreachable". The button reads:
+  - **update** when there are `candidates`;
+  - **updating…** while running;
+  - **reload page** once `done` *and* `/health` answers;
+  - **update failed** otherwise.
+
+  `done` and `failed` only count when `finished_at` is newer than `PAGE_LOADED_AT` (an old
+  result in the state files is not news). `UpdateModal` has two phases. Confirm picks between
+  the candidates (main / newest tag), with their commit subjects. Progress shows the status and
+  the auto-scrolling `log_tail`.
 - **The sort bar is sticky** (`top: 54px`, the sticky top bar's height, `zIndex: 40`, on `C.bg`),
   so it stays at the upper edge while the list scrolls.
 - **Sorts.** *manual* is the server's `display_order`; *A–Z*, *last deploy*, *install way* and
