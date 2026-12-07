@@ -136,6 +136,11 @@ Things that require reading the whole file to understand:
 - **Sorts.** *manual* is the server's `display_order`; *A–Z*, *last deploy*, *install way* and
   *machine* re-sort a client-side copy (`displayed`) and are never saved. *machine* puts the main
   machine (`!p.node`) first, then node by node, and draws a slim group heading before each group.
+  It groups by where things physically are, so it renders `entries` rather than `displayed`: a
+  project under the machine that runs it, and its backups card as a **separate entry** under the
+  machine that stores the archives (`backupMachine`: the newest archive's `last_target`, or before
+  the first one the configured `target_name`; only `node:<name>` targets count as a node). Every
+  other sort keeps the backups card inside its project's keyed wrapper.
 - **There is no Backups tab: backups live with what they back up.** A project card's **backup**
   button, and the **open** button of its backups card, open `BackupModal` — `BackupsPanel` with
   `fixedScope={name}` (scope pinned, picker hidden) inside a `Modal` (`pad="0"`; `Modal` scrolls
@@ -155,11 +160,13 @@ Things that require reading the whole file to understand:
 - **The Nodes page shows the main machine too.** `NodesPanel` fetches `GET /system/host` next to
   `/nodes` and draws `MainMachineCard` first: the same gauges and rows as a `NodeCard`, but no
   ping and no remove. Every machine card lists its projects (`MachineProjects`, from the
-  Dashboard's `projects`, matched on `p.node`); a click calls `openProject(name)`, which switches to
-  the Projects view and sets `glow = {name, key}`. The card's wrapper then renders a `.fh-glow`
+  Dashboard's `projects`, matched on `p.node`), followed by chips with the backups pictogram for the
+  projects whose backups it stores (`hasBackupCard(p) && backupMachine(p.backup)` = this machine);
+  a click calls `openProject(name, kind)` (`kind` = `"project"` or `"backup"`), which switches to
+  the Projects view and sets `glow = {name, kind, key}`; the target is `#fh-{kind}-{name}`. The card's wrapper then renders a `.fh-glow`
   overlay (outside the card, whose `overflow: hidden` would clip the shadow; `key` restarts the
-  5-second `@keyframes fh-glow` fade), and an effect scrolls the card (`#fh-project-{name}`) into
-  view and clears `glow` after 5s.
+  5-second `@keyframes fh-glow` fade), and an effect scrolls that card into view and clears
+  `glow` after 5s.
 - **`BackupsPanel` covers projects and the database with one component.** Its `scope` state is a
   project name or `null` for the freeholdy database, and `backupPath`/`configPath` map that onto
   `/projects/{n}/backups*` or `/backups/database*` — the server serves both with the same shapes,

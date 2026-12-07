@@ -2403,6 +2403,13 @@ const cronLabel = (cfg) => {
   return parts.join(" + ");
 };
 const targetLabel = (t) => !t ? "this server" : t.startsWith("node:") ? `🖧 ${t.slice(5)}` : t;
+// The node a backup destination names ("node:box1" → "box1"); anything else — local, or an
+// rsync/ftp target from the server's .env — counts as the main machine (null).
+const nodeOfTarget = (t) => (t && t.startsWith("node:") ? t.slice(5) : null);
+// Which machine holds a project's backups: where the newest archive actually went, or — before
+// the first one — where the schedule is set to send them.
+const backupMachine = (b) => nodeOfTarget(b?.last_at ? b.last_target : b?.config?.target_name);
+const hasBackupCard = (p) => !!(p.backup?.last_at || autoBackupOn(p.backup?.config));
 const fmtWhen = (iso) => iso ? utcDate(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "";
 
 const VolumeBackupCell = ({ backup }) => {
@@ -2924,27 +2931,40 @@ const AgentChip = ({ node }) => {
 };
 
 // The projects a machine runs, as chips; a click jumps to that project's card.
-const MachineProjects = ({ projects, onOpenProject }) => (
-  <div style={{ display: "flex", gap: "8px", alignItems: "flex-start", fontSize: "12px", fontFamily: C.ff }}>
-    <span style={{ color: C.dim, minWidth: 92, paddingTop: "3px" }}>projects</span>
-    {projects.length === 0 ? (
-      <span style={{ color: C.dim, paddingTop: "3px" }}>none</span>
-    ) : (
-      <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-        {projects.map(p => (
-          <button key={p.name} onClick={() => onOpenProject(p.name)} title={`Show ${p.name} on the Projects page`}
-            style={{ display: "inline-flex", alignItems: "center", gap: "5px", background: C.s3, border: `1px solid ${C.bd}`, borderRadius: "7px", color: C.txt, fontFamily: C.ff, fontSize: "12px", padding: "2px 8px", cursor: "pointer" }}>
-            {p.name}
-          </button>
-        ))}
-      </div>
-    )}
-  </div>
-);
+// `backups` are the projects whose backups this machine stores (backupMachine); their chips
+// carry the backups pictogram and jump to the backups card instead of the project's.
+const MachineProjects = ({ projects, backups = [], onOpenProject }) => {
+  const chip = { display: "inline-flex", alignItems: "center", gap: "5px", background: C.s3, border: `1px solid ${C.bd}`, borderRadius: "7px", color: C.txt, fontFamily: C.ff, fontSize: "12px", padding: "2px 8px", cursor: "pointer" };
+  return (
+    <div style={{ display: "flex", gap: "8px", alignItems: "flex-start", fontSize: "12px", fontFamily: C.ff }}>
+      <span style={{ color: C.dim, minWidth: 92, paddingTop: "3px" }}>projects</span>
+      {projects.length === 0 && backups.length === 0 ? (
+        <span style={{ color: C.dim, paddingTop: "3px" }}>none</span>
+      ) : (
+        <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+          {projects.map(p => (
+            <button key={p.name} onClick={() => onOpenProject(p.name)} title={`Show ${p.name} on the Projects page`} style={chip}>
+              {p.name}
+            </button>
+          ))}
+          {backups.map(p => (
+            <button key={`backup:${p.name}`} onClick={() => onOpenProject(p.name, "backup")}
+              title={`Backups of ${p.name}, stored on this machine`} style={{ ...chip, color: C.money }}>
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d={BACKUP_ICON} />
+              </svg>
+              {p.name}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
 
 // The main freeholdy machine, drawn like a node but permanent: no ping (it is this server),
 // no remove, and it holds the freeholdy database's backups.
-const MainMachineCard = ({ host, projects, onOpenProject, onBackupDb }) => {
+const MainMachineCard = ({ host, projects, backups, onOpenProject, onBackupDb }) => {
   const hw = host.hardware || {};
   const row = (k, v) => (
     <div style={{ display: "flex", gap: "8px", fontSize: "12px", fontFamily: C.ff }}>
@@ -2977,12 +2997,12 @@ const MainMachineCard = ({ host, projects, onOpenProject, onBackupDb }) => {
         {row("domain", host.domain)}
         {row("WireGuard hub", host.wg_ip || "disabled")}
       </div>
-      <MachineProjects projects={projects} onOpenProject={onOpenProject} />
+      <MachineProjects projects={projects} backups={backups} onOpenProject={onOpenProject} />
     </div>
   );
 };
 
-const NodeCard = ({ node, projects = [], onOpenProject, onPing, onRemove, busy }) => {
+const NodeCard = ({ node, projects = [], backups = [], onOpenProject, onPing, onRemove, busy }) => {
   const st = NODE_STATUS[node.status] || { color: C.muted, label: node.status };
   const hw = node.hardware || {};
   const row = (k, v) => (
@@ -3035,7 +3055,7 @@ const NodeCard = ({ node, projects = [], onOpenProject, onPing, onRemove, busy }
       {node.ping_ms != null && (
         <div style={{ color: C.green, fontSize: "12px", fontFamily: C.ff }}>agent answered in {node.ping_ms} ms</div>
       )}
-      {onOpenProject && <MachineProjects projects={projects} onOpenProject={onOpenProject} />}
+      {onOpenProject && <MachineProjects projects={projects} backups={backups} onOpenProject={onOpenProject} />}
     </div>
   );
 };
@@ -3128,11 +3148,13 @@ const NodesPanel = ({ token, role, projects = [], onOpenProject }) => {
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(420px, 1fr))", gap: "14px" }}>
           {host && (
             <MainMachineCard host={host} projects={projects.filter(p => !p.node)}
+              backups={projects.filter(p => hasBackupCard(p) && !backupMachine(p.backup))}
               onOpenProject={onOpenProject} onBackupDb={() => setDbBackup(true)} />
           )}
           {(nodes || []).map(n => (
             <NodeCard key={n.name} node={n}
               projects={projects.filter(p => p.node === n.name)} onOpenProject={onOpenProject}
+              backups={projects.filter(p => hasBackupCard(p) && backupMachine(p.backup) === n.name)}
               busy={busy?.name === n.name ? busy.what : null}
               onPing={() => ping(n)} onRemove={() => setConfirm(n)} />
           ))}
@@ -4260,13 +4282,26 @@ const Dashboard = ({ token, onLogout }) => {
       const tb = b.last_deployed_at ? utcDate(b.last_deployed_at).getTime() : -Infinity;
       return tb - ta || byName(a, b);   // newest first, never-deployed last
     });
-    if (sortMode === "machine") return ps.sort((a, b) =>
-      (a.node ? 1 : 0) - (b.node ? 1 : 0)             // the main machine first
-      || (a.node || "").localeCompare(b.node || "")  // then node by node
-      || byName(a, b));
     const rank = (p) => { const i = SOURCE_ORDER.indexOf(p.source); return i < 0 ? SOURCE_ORDER.length : i; };
     return ps.sort((a, b) => rank(a) - rank(b) || byName(a, b));
   }, [projects, sortMode]);
+  // What the list renders. Normally one entry per project, its backups card riding under it.
+  // The machine sort instead groups by where things physically are: a project under the machine
+  // that runs it, its backups card — a separate entry — under the machine that stores them.
+  const entries = useMemo(() => {
+    if (sortMode !== "machine")
+      return displayed.map(p => ({ kind: "project", p, withBackup: true }));
+    const list = [];
+    for (const p of projects) {
+      list.push({ kind: "project", p, machine: p.node || null });
+      if (hasBackupCard(p)) list.push({ kind: "backup", p, machine: backupMachine(p.backup) });
+    }
+    return list.sort((a, b) =>
+      (a.machine ? 1 : 0) - (b.machine ? 1 : 0)                // the main machine first
+      || (a.machine || "").localeCompare(b.machine || "")     // then node by node
+      || a.p.name.localeCompare(b.p.name)
+      || (a.kind === "project" ? -1 : 1));                    // a project before its backups
+  }, [displayed, projects, sortMode]);
   const canDrag = isAdmin && sortMode === "manual";
   const chooseSort = (mode) => {
     setSortMode(mode);
@@ -4279,12 +4314,13 @@ const Dashboard = ({ token, onLogout }) => {
                  ["machine", "machine", "the main machine first, then each node (temporary, not saved)"]];
 
   // ── Jump to a project (from the Nodes page) ───────────────────────────────
-  const openProject = (name) => { showOnly(); setGlow({ name, key: Date.now() }); };
+  // kind "backup" targets the project's backups card rather than the project card.
+  const openProject = (name, kind = "project") => { showOnly(); setGlow({ name, kind, key: Date.now() }); };
   useEffect(() => {
     if (!glow) return;
     // Wait a frame so the Projects view has rendered the card before scrolling to it.
     const raf = requestAnimationFrame(() => {
-      document.getElementById(`fh-project-${glow.name}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      document.getElementById(`fh-${glow.kind}-${glow.name}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
     });
     const done = setTimeout(() => setGlow(g => (g?.key === glow.key ? null : g)), 5000);
     return () => { cancelAnimationFrame(raf); clearTimeout(done); };
@@ -4437,25 +4473,39 @@ const Dashboard = ({ token, onLogout }) => {
                 ))}
               </div>
               <Err msg={orderErr} />
-              {displayed.map((p, i) => (
+              {entries.map((e, i) => {
+                const p = e.p;
+                // The glow is an overlay outside the card, whose overflow: hidden would clip
+                // a shadow; bottom: 10px skips the card's margin.
+                const glowFor = (kind) => glow?.name === p.name && glow.kind === kind && (
+                  <div key={glow.key} className="fh-glow"
+                       style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: "10px", borderRadius: "14px", pointerEvents: "none", zIndex: 1 }} />
+                );
+                const backupCard = (
+                  <div id={`fh-backup-${p.name}`} style={{ position: "relative" }}>
+                    {glowFor("backup")}
+                    <BackupCard project={p} token={token} role={role}
+                                onStream={handleDeployStream} onRefresh={fetchProjects} />
+                  </div>
+                );
+                const heading = sortMode === "machine" && (i === 0 || (e.machine || "") !== (entries[i - 1].machine || "")) ? (
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px", margin: i === 0 ? "2px 0 8px" : "16px 0 8px", color: e.machine ? C.purple : C.money, fontFamily: C.ff, fontSize: "12px", letterSpacing: "0.08em", fontWeight: 600 }}>
+                    <span>{e.machine ? `🖧 node ${e.machine}` : "▣ main machine"}</span>
+                    <span style={{ flex: 1, height: 1, background: C.bd }} />
+                  </div>
+                ) : null;
+                if (e.kind === "backup") return (
+                  <div key={`backup:${p.name}`}>{heading}{backupCard}</div>
+                );
+                return (
                 // The wrapper carries the drop target; `key` stays the project name so a
                 // reorder moves the DOM node instead of remounting it — which is what keeps
                 // an attached InstallPane's WebSocket alive while you drag.
                 <div key={p.name} onDragOver={canDrag ? dragOverCard(p.name) : undefined}
-                     onDrop={canDrag ? (e) => { e.preventDefault(); endDrag(); } : undefined}>
-                  {sortMode === "machine" && (i === 0 || (p.node || "") !== (displayed[i - 1].node || "")) ? (
-                    <div style={{ display: "flex", alignItems: "center", gap: "8px", margin: i === 0 ? "2px 0 8px" : "16px 0 8px", color: p.node ? C.purple : C.money, fontFamily: C.ff, fontSize: "12px", letterSpacing: "0.08em", fontWeight: 600 }}>
-                      <span>{p.node ? `🖧 node ${p.node}` : "▣ main machine"}</span>
-                      <span style={{ flex: 1, height: 1, background: C.bd }} />
-                    </div>
-                  ) : null}
-                  {/* The glow is an overlay outside the card, whose overflow: hidden would clip
-                      a shadow; bottom: 10px skips the card's margin. */}
+                     onDrop={canDrag ? (ev) => { ev.preventDefault(); endDrag(); } : undefined}>
+                  {heading}
                   <div id={`fh-project-${p.name}`} style={{ position: "relative" }}>
-                    {glow?.name === p.name && (
-                      <div key={glow.key} className="fh-glow"
-                           style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: "10px", borderRadius: "14px", pointerEvents: "none", zIndex: 1 }} />
-                    )}
+                    {glowFor("project")}
                     <ProjectCard project={p} token={token} role={role}
                       dragging={dragName === p.name}
                       onDragStart={canDrag ? startDrag(p.name) : undefined}
@@ -4467,13 +4517,12 @@ const Dashboard = ({ token, onLogout }) => {
                       onStream={handleDeployStream}
                       onRemoved={(name) => { setProjects(ps => ps.filter(x => x.name !== name)); if (activeLog?.project === name) setActiveLog(null); closeStream(name); }} />
                   </div>
-                  {/* A project's backups: a card of their own, right under the project's. */}
-                  {(p.backup?.last_at || autoBackupOn(p.backup?.config)) && (
-                    <BackupCard project={p} token={token} role={role}
-                                onStream={handleDeployStream} onRefresh={fetchProjects} />
-                  )}
+                  {/* A project's backups: a card of their own, right under the project's
+                      (the machine sort places it as an entry of its own instead). */}
+                  {e.withBackup && hasBackupCard(p) && backupCard}
                 </div>
-              ))}
+                );
+              })}
             </>)
           )}
 
