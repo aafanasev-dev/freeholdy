@@ -95,10 +95,17 @@ Things that require reading the whole file to understand:
   scale: buttons/inputs/segments/nav items `10px`, cards/panels/modals/log panes `14px`,
   chips/badges/inline code `7px`, progress bars `999px`.
 - **`Dashboard` layout is a fixed left nav rail + shifted main column.** A `<nav className="fh-rail">`
-  (240px, `C.s2`) holds the `freeholdy` brand + version badge, the `NavItem` entries (**Projects**
-  shows the project list; **Nodes**, **Deploy**, **Plugins** and **Tokens** (all admin-only) each open
-  their own panel in its place, with a money-green active state; **Git key** opens `GitKeyModal`),
-  and a bottom **Refresh**/**Logout** footer. The content
+  (240px, `C.s2`) holds the `freeholdy` brand + version badge, the `NavItem` entries in three
+  `NavGroup`s, and a bottom **Refresh**/**Logout** footer. The groups:
+  - **Projects** + **Nodes** (no caption). Projects shows the project list.
+  - **DEPLOY**: **From folder**, **From git**, **From image**, **Plugins**. Their icons are the
+    `SOURCE` pictograms through `NavIcon`, so they match the install-way icon on the cards.
+  - **ACCESS**: **Tokens** and **Git key**, which opens `GitKeyModal`.
+
+  Everything except Projects is admin-only. Each item other than Git key opens its own panel in
+  place of the list, with a money-green active state. The three deploy items share one panel:
+  `showDeploy` plus `deployMode` (`files | git | image`). `DeployForm` takes `mode` as a prop (it
+  has no tabs) and is keyed on it, so switching type starts a clean form. The content
   sits in `.fh-main` (`margin-left:240px`) under a slim sticky top bar (section title + `api ●`
   health dot + `DOMAIN`). Below 820px the rail becomes an off-canvas overlay toggled by `railOpen`
   (the `.fh-burger` hamburger + a backdrop); the media query lives in the global `<style>` block.
@@ -133,6 +140,8 @@ Things that require reading the whole file to understand:
   re-fetches to snap back to the server's truth. `key={p.name}` on the wrapper is load-bearing:
   React moves the DOM node instead of remounting it, which is what keeps an attached
   `InstallPane`'s WebSocket alive across a reorder.
+- **The sort bar is sticky** (`top: 54px`, the sticky top bar's height, `zIndex: 40`, on `C.bg`),
+  so it stays at the upper edge while the list scrolls.
 - **Sorts.** *manual* is the server's `display_order`; *A–Z*, *last deploy*, *install way* and
   *machine* re-sort a client-side copy (`displayed`) and are never saved. *machine* puts the main
   machine (`!p.node`) first, then node by node, and draws a slim group heading before each group.

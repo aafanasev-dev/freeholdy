@@ -2568,9 +2568,11 @@ const BackupCard = ({ project, token, role, onStream, onRefresh }) => {
 // project (no separate create step), auto-detects a Dockerfile/docker-compose.yml (compose
 // wins), wires nginx + SSL, and builds + runs it — the provisioned response streams over
 // the InstallPane (onDeployed → handleInstalled). Mirrors `fhcli deploy NAME PATH-OR-URL`.
-const DeployForm = ({ token, onDeployed, onSynced, onCancel }) => {
+// `mode` ("files" | "git" | "image") is chosen by the rail item that opened the form; the
+// Dashboard keys the form on it, so switching type starts from a clean form.
+const DEPLOY_TITLES = { files: "DEPLOY FROM FILES / FOLDER", git: "DEPLOY FROM GIT", image: "DEPLOY AN IMAGE ARCHIVE" };
+const DeployForm = ({ token, mode = "files", onDeployed, onSynced, onCancel }) => {
   const [name, setName] = useState("");
-  const [mode, setMode] = useState("files");   // "files" | "git" | "image"
   const [entries, setEntries] = useState([]);   // [{ file, rel }]
   const [srcKind, setSrcKind] = useState("files");   // "files" | "folder" — which picker fired
   const [rootName, setRootName] = useState("");      // top folder name of a folder pick
@@ -2624,18 +2626,10 @@ const DeployForm = ({ token, onDeployed, onSynced, onCancel }) => {
 
   const slug = name.trim().toLowerCase();
   const dropStyle = { flex: 1, display: "block", border: `2px dashed ${C.bdB}`, borderRadius: "14px", padding: "14px", textAlign: "center", background: C.s1, cursor: "pointer" };
-  const tab = (m, label) => (
-    <button onClick={() => { setMode(m); setError(""); setResult(null); }} style={{
-      flex: 1, padding: "8px", cursor: "pointer", fontFamily: C.ff, fontSize: "13px", fontWeight: 600,
-      background: mode === m ? C.money : C.s3, color: mode === m ? C.moneyInk : C.muted,
-      border: `1px solid ${mode === m ? C.money : C.bd}`, borderRadius: "10px",
-    }}>{label}</button>
-  );
-
   return (
     <div style={{ background: C.s1, border: `1px solid ${C.bd}`, borderRadius: "14px", padding: "18px", marginBottom: "12px", boxShadow: C.shadow }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "14px" }}>
-        <span style={{ color: C.txt, fontFamily: C.ff, fontSize: "13px", letterSpacing: "0.1em", fontWeight: 600 }}>DEPLOY PROJECT</span>
+        <span style={{ color: C.txt, fontFamily: C.ff, fontSize: "13px", letterSpacing: "0.1em", fontWeight: 600 }}>{DEPLOY_TITLES[mode] || "DEPLOY PROJECT"}</span>
         <Btn v="ghost" sm onClick={onCancel}>✕</Btn>
       </div>
 
@@ -2650,12 +2644,6 @@ const DeployForm = ({ token, onDeployed, onSynced, onCancel }) => {
 
         <TargetPicker nodes={nodes} value={node} onChange={setNode}
           note="Builds and runs on that machine; this server keeps the files, nginx and the certificate, and proxies over WireGuard." />
-
-        <div style={{ display: "flex", gap: "8px" }}>
-          {tab("files", "files / folder")}
-          {tab("git", "git URL")}
-          {tab("image", "image archive")}
-        </div>
 
         {mode === "image" ? null : mode === "files" ? (
           <>
@@ -4036,6 +4024,23 @@ const LoginScreen = ({ onAuth }) => {
 };
 
 // ── Nav rail item (left rail; active state = money green) ──────────────────────
+// A SOURCE pictogram as a rail icon, in currentColor so the active state tints it.
+const NavIcon = ({ path }) => (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ display: "block", margin: "0 auto" }}>
+    <path d={path} />
+  </svg>
+);
+
+// A captioned group of rail items; the first group goes without a caption.
+const NavGroup = ({ label, children }) => (
+  <div style={{ marginTop: label ? "14px" : 0 }}>
+    {label && (
+      <div style={{ color: C.dim, fontFamily: C.ff, fontSize: "11px", letterSpacing: "0.12em", fontWeight: 600, padding: "0 14px 6px" }}>{label}</div>
+    )}
+    {children}
+  </div>
+);
+
 const NavItem = ({ icon, label, active, onClick, title }) => (
   <button onClick={onClick} title={title} className={`fh-nav${active ? " fh-active" : ""}`} style={{
     display: "flex", alignItems: "center", gap: "10px", width: "100%", textAlign: "left",
@@ -4058,6 +4063,7 @@ const Dashboard = ({ token, onLogout }) => {
   const [version, setVersion] = useState(null);
   const [loading, setLoading] = useState(true);
   const [showDeploy, setShowDeploy] = useState(false);
+  const [deployMode, setDeployMode] = useState("files");   // which DEPLOY rail item is open
   const [showPlugins, setShowPlugins] = useState(false);
   const [showGitKey, setShowGitKey] = useState(false);
   const [showBaseDomain, setShowBaseDomain] = useState(false);
@@ -4214,7 +4220,7 @@ const Dashboard = ({ token, onLogout }) => {
   const projectsView = !showTokens && !showDeploy && !showPlugins && !showNodes;
   const sectionTitle = showTokens ? "Tokens"
     : showNodes ? "Nodes"
-    : showDeploy ? "Deploy"
+    : showDeploy ? `Deploy from ${{ files: "folder", git: "git", image: "image" }[deployMode]}`
     : showPlugins ? "Plugins"
     : `Projects (${projects.length})`;
 
@@ -4366,30 +4372,40 @@ const Dashboard = ({ token, onLogout }) => {
         )}
         {/* Nav */}
         <div style={{ flex: 1 }}>
-          <NavItem icon="▣" label="Projects" active={projectsView}
-            onClick={() => { showOnly(); setRailOpen(false); }} />
-          {isAdmin && (
-            <NavItem icon="🖧" label="Nodes" active={showNodes}
-              title="Other machines that run projects for this server, connected over WireGuard"
-              onClick={() => { showOnly(setShowNodes); setRailOpen(false); }} />
-          )}
+          <NavGroup>
+            <NavItem icon="▣" label="Projects" active={projectsView}
+              onClick={() => { showOnly(); setRailOpen(false); }} />
+            {isAdmin && (
+              <NavItem icon="🖧" label="Nodes" active={showNodes}
+                title="Other machines that run projects for this server, connected over WireGuard"
+                onClick={() => { showOnly(setShowNodes); setRailOpen(false); }} />
+            )}
+          </NavGroup>
           {/* Creating projects, installing plugins, the server SSH key and token management
               are all admin-only on the API — a guest never sees them. Backups have no tab:
               a project's are opened from its card, the database's from the main machine card
-              on the Nodes page. */}
+              on the Nodes page. The three deploy items share one DeployForm panel. */}
           {isAdmin && (<>
-            <NavItem icon="＋" label="Deploy" active={showDeploy}
-              title="Deploy a new project from files, a folder, a git URL or a docker image archive"
-              onClick={() => { showOnly(setShowDeploy); setRailOpen(false); }} />
-            <NavItem icon="⧉" label="Plugins" active={showPlugins}
-              title="Install a pre-packaged project from the server's plugin catalogue"
-              onClick={() => { showOnly(setShowPlugins); setRailOpen(false); }} />
-            <NavItem icon="⚿" label="Tokens" active={showTokens}
-              title="Mint and revoke API tokens, including guest tokens scoped to one project"
-              onClick={() => { showOnly(setShowTokens); setRailOpen(false); }} />
-            <NavItem icon="🔑" label="Git key"
-              title="Get the server's GitHub SSH public key to add to GitHub for cloning private repos"
-              onClick={() => { setShowGitKey(true); setRailOpen(false); }} />
+            <NavGroup label="DEPLOY">
+              {[["files", "From folder", "Upload files or a folder — a Dockerfile or docker-compose.yml is detected and deployed"],
+                ["git", "From git", "Clone a git repository and deploy it; redeploy later from the same origin"],
+                ["image", "From image", "Upload a docker image archive (docker save) and run it"]].map(([m, label, title]) => (
+                <NavItem key={m} icon={<NavIcon path={SOURCE[m === "files" ? "folder" : m].path} />} label={label}
+                  active={showDeploy && deployMode === m} title={title}
+                  onClick={() => { showOnly(setShowDeploy); setDeployMode(m); setRailOpen(false); }} />
+              ))}
+              <NavItem icon={<NavIcon path={SOURCE.plugin.path} />} label="Plugins" active={showPlugins}
+                title="Install a pre-packaged project from the server's plugin catalogue"
+                onClick={() => { showOnly(setShowPlugins); setRailOpen(false); }} />
+            </NavGroup>
+            <NavGroup label="ACCESS">
+              <NavItem icon="⚿" label="Tokens" active={showTokens}
+                title="Mint and revoke API tokens, including guest tokens scoped to one project"
+                onClick={() => { showOnly(setShowTokens); setRailOpen(false); }} />
+              <NavItem icon="🔑" label="Git key"
+                title="Get the server's GitHub SSH public key to add to GitHub for cloning private repos"
+                onClick={() => { setShowGitKey(true); setRailOpen(false); }} />
+            </NavGroup>
           </>)}
         </div>
         {/* Footer */}
@@ -4437,7 +4453,7 @@ const Dashboard = ({ token, onLogout }) => {
         {/* Content */}
         <div style={{ maxWidth: 1260, margin: "0 auto", padding: "18px 22px" }}>
           {showDeploy && (
-            <DeployForm token={token}
+            <DeployForm key={deployMode} token={token} mode={deployMode}
               onDeployed={handleInstalled}
               onSynced={() => { showOnly(); fetchProjects(); }}
               onCancel={() => showOnly()} />
@@ -4461,11 +4477,13 @@ const Dashboard = ({ token, onLogout }) => {
             ) : projects.length === 0 ? (
               <div style={{ border: `1px dashed ${C.bd}`, borderRadius: "14px", padding: "40px", textAlign: "center", color: C.dim, fontFamily: C.ff, fontSize: "13px" }}>
                 {isAdmin
-                  ? <>no projects yet — use <span style={{ color: C.txt }}>＋ Deploy</span> or <span style={{ color: C.txt }}>⧉ Plugins</span> in the sidebar</>
+                  ? <>no projects yet — deploy one from the <span style={{ color: C.txt }}>DEPLOY</span> group in the sidebar (folder, git, image or a plugin)</>
                   : <>this token is not scoped to any project — ask the server's operator</>}
               </div>
             ) : (<>
-              <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "10px", flexWrap: "wrap" }}>
+              {/* Pinned under the sticky top bar (54px); the page background hides the cards
+                  scrolling beneath it. */}
+              <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "4px", flexWrap: "wrap", position: "sticky", top: "54px", zIndex: 40, background: C.bg, padding: "8px 0 6px" }}>
                 <span style={{ color: C.dim, fontFamily: C.ff, fontSize: "12px", marginRight: "2px" }}>sort</span>
                 {SORTS.map(([mode, label, title]) => (
                   <Btn key={mode} sm v={sortMode === mode ? "blue" : "ghost"} title={title}
