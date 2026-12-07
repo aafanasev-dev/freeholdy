@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A Go service (`cmd/freeholdy`, `internal/`) that orchestrates Docker containers behind nginx + Let's Encrypt on a single VPS, exposing each as `*.your_domain.com`. It is one static binary, `bin/freeholdy`, with three commands: `serve` (the HTTP API, chi + huma v2 — OpenAPI at `/openapi.json`, docs at `/docs`), `migrate` (bring the SQLite schema up to date; `serve` also runs it at start) and `token generate|list|revoke`. Every command reads `.env` from the working directory, as the systemd unit runs it from the install directory.
+A Go service (`cmd/freeholdy`, `internal/`) that orchestrates Docker containers behind nginx + Let's Encrypt, exposing each as `*.your_domain.com`. One **main server** holds the API, database, nginx and certificates; projects run on it or on optional **nodes** (other machines joined over WireGuard, see **Nodes** below), and every node is also a backup destination (`node:<name>`). It is one static binary, `bin/freeholdy`, with three commands: `serve` (the HTTP API, chi + huma v2 — OpenAPI at `/openapi.json`, docs at `/docs`), `migrate` (bring the SQLite schema up to date; `serve` also runs it at start) and `token generate|list|revoke`. Every command reads `.env` from the working directory, as the systemd unit runs it from the install directory.
 
 A second binary, **`bin/freeholdy-node`** (`cmd/freeholdy-node`), is the **FreeholdyNode agent**: it runs on another machine (VM or box behind NAT), joins the server over WireGuard, and runs the projects deployed to it — see **Nodes** below and `node/README.md`. Same build container, same CI, same versioned-file-behind-a-symlink scheme (`bin/freeholdy-node.<version>`).
 

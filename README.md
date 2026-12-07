@@ -4,6 +4,11 @@ Docker + Nginx orchestrator for pet projects on **your_domain.com**.
 
 REST API to deploy, manage, and expose Docker containers via HTTPS subdomains — no manual nginx or certbot work needed after setup.
 
+One **main server** holds the API, the web UI, the database, nginx and the certificates. Projects run
+on it, or on **[nodes](#nodes-running-projects-on-other-machines)** — other machines (a second VPS, a
+VM, a box at home behind NAT) that join it over WireGuard. Every node is also a **backup
+destination**, so archives can live on a different machine than the one they protect.
+
 ---
 
 ## How it works
@@ -13,6 +18,9 @@ git repo, and the server auto-creates the project row if it's new, then scans th
 `Dockerfile` or `docker-compose.yml`: that selects the deploy mode automatically (compose wins if both
 are present), allocates the subdomain(s), writes the nginx config, and issues the Let's Encrypt cert.
 The lifecycle endpoints then operate on that project. Re-deploying redeploys (blue/green).
+The first deploy also fixes **where** the project runs: this server by default, or a node
+(`--node NAME` in `fhcli`, **Run on** in the web UI, `node` in the API body) — the build, the
+containers and the volumes then live on that machine, while nginx here proxies to it.
 
 ```
 POST   /projects/{name}/upload/complete →  finish a chunked upload (a file/folder); auto-creates the
@@ -332,10 +340,17 @@ sudo -u <user> bin/freeholdy token revoke --id 2
 
 Every token has a role. `admin` (the default) can do everything. **`guest` is scoped to a
 set of projects** — for those it can redeploy, restart, read logs, manage the environment,
-list versions, roll back, and take, download or delete **manual** backups, and nothing else:
-no other project is even visible to it, and it cannot create or delete projects, open a
-shell, issue certs, install plugins, import a backup archive, read or change the
-automatic-backup settings, reach the freeholdy-database backup scope, or manage tokens.
+list versions, roll back, and list and download their backup archives. It can **back up and
+restore** them only once an admin has enabled backups for the project
+(`fhcli backup-config NAME --enable`, or the "backups enabled" switch in the web UI). Nothing
+else: no other project is even visible to it, and it cannot create or delete projects, open a
+shell, issue certs, install plugins, delete or import a backup archive, pick a backup
+destination, read or change the automatic-backup settings, reach the freeholdy-database backup
+scope, or manage tokens.
+
+A third role, **`node`**, is only for joining a [node](#nodes-running-projects-on-other-machines):
+`fhcli token-create box1 --role node` mints the token `node/install.sh --token` registers with,
+and it is refused on every other route.
 
 Crucially, a guest **redeploys rather than deploys**: `POST /projects/{name}/redeploy`
 re-clones the git URL and branch the server recorded for that project. Uploading files and
@@ -563,8 +578,9 @@ today's data.
 ### Automatic backups
 
 Automatic backups are the operator's policy, so the whole config is **admin-only** — reading it as
-well as writing it. A guest token still gets "back up now" and the archive list for its own projects;
-it just cannot see or change the schedule, the destination or the retention counts.
+well as writing it. Its `--enable` switch is also what lets a guest token back the project up and
+restore it; a guest always sees the archive list for its own projects, but never the schedule, the
+destination or the retention counts.
 
 Two independent triggers, per project, set with `fhcli backup-config` or in the web UI through the
 project card's **backup** button (the freeholdy database's through **backup database** on the main
@@ -612,6 +628,22 @@ fhcli backup-config myapp --target offsite --keep-remote 30
 A destination being down never fails the backup — the local archive is kept and the row reports
 `remote: error` with the transport's own message.
 
+**Every [node](#nodes-running-projects-on-other-machines) is a destination too**, named
+`node:<name>`, with nothing to declare: the archive travels over the node's agent link into
+`{DATA_DIR}/node-backups/` on the node, checked for free space before and by sha256 after.
+
+```bash
+fhcli backup myapp --target node:box1                          # one archive, to box1
+fhcli backup-config myapp --enable --cron '0 3 * * *' \
+      --target node:box1 --keep 3 --keep-remote 14             # 3 here, 14 on box1
+```
+
+An archive the node still holds **survives local retention**: once it is pruned here, `fhcli backups`
+lists it as held only by `node:box1`, and a restore (`fhcli backup-restore`, or
+`rollback --restore-data`) fetches it back and verifies it first. Downloading such an archive needs
+it here, so that is refused until a restore brings it back. A node that a backup config still
+points at cannot be removed.
+
 ### Backing up freeholdy itself
 
 The freeholdy database (projects, versions, env, tokens) is a backup scope of its own, with the same
@@ -648,7 +680,9 @@ A **node** is another machine, such as a VM or an Ubuntu box behind NAT, that ru
    ```
 3. The node appears as **connected**, with its CPU, RAM and disk. Choose it under **Run on** when you deploy or install a plugin, or pass `fhcli deploy … --node NAME` / `fhcli plugin-add … --node NAME`.
 
-A project stays on the host of its first deploy. Everything else works the same on a node as on this server: redeploys, rollbacks, env, logs, exec, volumes and backups, whose archives are kept here. See [`node/README.md`](node/README.md) for updating a node, how it reconnects when its IP changes, and the limits.
+A project stays on the host of its first deploy. Everything else works the same on a node as on this server: redeploys, rollbacks, env, logs, exec, volumes and backups. A node project's archives are assembled here by default; send them to any destination, including a node (`node:<name>` — see [Shipping them off the server](#shipping-them-off-the-server)), so a box at home can hold the backups of a VPS project and the other way round.
+
+What a node machine needs: Ubuntu/Debian with root, outbound UDP to this server's `WG_PORT`, and nothing inbound — `node/install.sh` installs docker and WireGuard itself. Nodes update their agent automatically to match this server's version. See [`node/README.md`](node/README.md) for updating a node by hand, how it reconnects when its IP changes, and the limits.
 
 ---
 
@@ -667,7 +701,7 @@ A project stays on the host of its first deploy. Everything else works the same 
   freeholdy rewrites the nginx config and issues a Let's Encrypt cert for the domain. Point its A record
   at this server **first**; if DNS hasn't propagated the component stays HTTP-only (`ssl_enabled: false`)
   and you can POST again later to retry.
-- Local container ports are auto-assigned from the `PORT_RANGE_START–PORT_RANGE_END` range and bound to `127.0.0.1` only; public traffic always goes through nginx.
+- Local container ports are auto-assigned from the `PORT_RANGE_START–PORT_RANGE_END` range (one range for this server and every node) and bound to `127.0.0.1` only — on a node, to its WireGuard address instead; public traffic always goes through nginx on this server.
 
 ---
 
@@ -676,12 +710,15 @@ A project stays on the host of its first deploy. Everything else works the same 
 ```
 freeholdy/
 ├── cmd/freeholdy/            # the binary: serve · migrate · token
+├── cmd/freeholdy-node/       # the node agent binary (runs on a node, see node/)
 ├── internal/
 │   ├── api/                  # HTTP + WebSocket handlers (chi + huma; OpenAPI at /docs)
 │   ├── core/                 # provisioning, blue/green deploys, rollback, volumes, backups,
 │   │                         #   scheduler, base-domain change, teardown
 │   ├── services/             # docker, compose, nginx (+ templates), env, scan, plugin, image,
-│   │                         #   backup targets
+│   │                         #   backup targets (incl. node:<name>), wg (WireGuard hub)
+│   ├── host/                 # one host interface: this machine (Local) or a node (Remote)
+│   ├── nodeagent/  nodeapi/  # the agent's server side · node registration/heartbeat
 │   ├── db/  models/          # SQLite schema, migrations, row types
 │   ├── jobs/  ws/  runner/   # background jobs, WebSocket sessions, exec wrapper (faked in tests)
 │   └── testdata/             # parity fixtures captured from the 2.x Python server
@@ -693,6 +730,7 @@ freeholdy/
 ├── examples/                 # Deployable sample projects (fhcli deploy) + DEPLOY.md
 ├── cli/                      # Standalone `fhcli` CLI (Python; own .env; uses ./venv)
 ├── webui/                    # React control panel (source for the webui plugin)
+├── node/                     # node install.sh / update.sh + README
 ├── scripts/
 │   ├── generate_token.py     # 2.x → 3.0 transition shim (forwards to `freeholdy token`)
 │   └── cert-manager.sh       # Cron-based cert renewal

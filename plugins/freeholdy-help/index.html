@@ -349,6 +349,7 @@
     <a href="#versions-rollback">Versions &amp; rollback</a>
     <a href="#backups">Backups</a>
     <a href="#backup-targets" class="sub">Backup destinations</a>
+    <a href="#backup-nodes" class="sub">Nodes as backup destinations</a>
     <a href="#restore-db" class="sub">Restoring the database</a>
     <a href="#env-vars">Environment variables</a>
     <a href="#env-scopes" class="sub">Scopes</a>
@@ -372,9 +373,16 @@
       <section id="what-is-freeholdy">
         <h1>What is freeholdy</h1>
         <p class="lead">
-          freeholdy is a <strong>single-VPS orchestrator</strong> for your Docker apps. It puts
+          freeholdy is an <strong>orchestrator for your Docker apps</strong>. It puts
           every project behind nginx + Let's Encrypt and serves each one at its own
           <code>{name}.your_domain.com</code> subdomain — with HTTPS wired up automatically.
+        </p>
+        <p>
+          One <strong>main server</strong> holds the API, the web UI, the database, nginx and the
+          certificates. Projects run on it, or on <a href="#deploy-nodes">nodes</a> — other
+          machines, such as a second VPS or a box at home behind NAT, that join it over WireGuard.
+          Every node is also a <a href="#backup-nodes">backup destination</a>, so a project's
+          archives can live on a different machine than the one it runs on.
         </p>
         <p>
           You push code (a folder, a git URL, a prebuilt image, or a pre-packaged plugin); freeholdy auto-detects
@@ -929,8 +937,10 @@ fhcli deploy myapp ./myapp --node box1
 fhcli plugin-add postgresql pg --node box1</code></pre>
         <p>
           A project stays on the machine of its first deploy. Redeploys, rollbacks, env, logs,
-          the shell, volumes and backups all work the same, and backup archives are kept on this
-          server. The Nodes tab shows each node's CPU, free RAM and disk, and whether its tunnel is
+          the shell, volumes and backups all work the same. Backup archives are kept on this
+          server unless you send them elsewhere — and any node can be that place, see
+          <a href="#backup-nodes">Nodes as backup destinations</a>. The node needs no inbound
+          port, and its agent updates itself to this server's version. The Nodes tab shows each node's CPU, free RAM and disk, and whether its tunnel is
           up. If a node's IP changes it reconnects by itself. Ports a plugin publishes directly,
           such as mail or a VPN, open on the node's own address, so a node behind NAT needs them
           forwarded on its router.
@@ -1199,6 +1209,26 @@ fhcli backup-target-test offsite   # try a connection</code></pre>
           stays on the server and is marked with the destination's error message.
         </p>
 
+        <h2 id="backup-nodes">Nodes as backup destinations</h2>
+        <p>
+          Every <a href="#deploy-nodes">node</a> is a destination too, named
+          <code>node:&lt;name&gt;</code>, with nothing to declare in <code>.env</code>. The archive
+          travels over the node's agent link into <code>node-backups/</code> under the data
+          directory on the node; free space is checked before, and the copy is checked against its
+          sha256 after. It works for any project, wherever it runs, so a box at home can hold the
+          backups of a VPS project and the other way round.
+        </p>
+        <pre><code>fhcli backup myapp --target node:box1                 # one archive, to box1
+fhcli backup-config myapp --enable --cron '0 3 * * *' \
+      --target node:box1 --keep 3 --keep-remote 14    # 3 here, 14 on box1</code></pre>
+        <p>
+          An archive the node still holds <strong>survives local retention</strong>: when it is
+          pruned here, the list shows it as held only by the node. Restoring it
+          (<code>fhcli backup-restore</code>, the <strong>restore data</strong> action, or a rollback
+          with <code>--restore-data</code>) fetches it back and verifies it first; downloading it
+          is refused until then. A node that a backup schedule still points at cannot be removed.
+        </p>
+
         <h2 id="restore-db">Restoring the database</h2>
         <p>
           The freeholdy database is restored on the server, not through the API: the running
@@ -1215,9 +1245,11 @@ sudo ./scripts/restore_db.sh db.fhbak.tar        # on the server, from the repo 
 
         <p>
           Schedules, destinations and the database scope are <strong>admin only</strong>. A
-          <a href="#api-guest-tokens">guest token</a> can take, download and delete
-          <em>manual</em> backups of the projects it is scoped to, which is enough for a CI job to
-          snapshot before it ships.
+          <a href="#api-guest-tokens">guest token</a> can always list and download the archives
+          of the projects it is scoped to. It can <strong>back them up and restore them</strong>
+          only once an admin has enabled backups for the project (the <em>backups enabled</em>
+          switch, or <code>fhcli backup-config NAME --enable</code>), which is enough for a CI job
+          to snapshot before it ships. Deleting archives stays with the admin.
         </p>
 
         <div class="note">
@@ -1395,7 +1427,9 @@ fhcli volume-upload myapp db-data db-data.tar        # REPLACE its contents with
         <h1>How projects run</h1>
         <ul>
           <li><strong>Only nginx is public.</strong> A container's port is bound to
-              <code>127.0.0.1</code>, so the internet reaches it only through nginx and HTTPS.
+              <code>127.0.0.1</code> (on a <a href="#deploy-nodes">node</a>, to its WireGuard
+              address, reachable only from this server), so the internet reaches it only through
+              nginx and HTTPS.
               The exceptions are ports a compose file publishes itself and
               <a href="#tcp-endpoints">TCP public ports</a>.</li>
           <li><strong>They survive a reboot.</strong> Containers use the
@@ -1597,9 +1631,17 @@ curl "$BASE/projects/myapp/status" -H "Authorization: Bearer $TOKEN"</code></pre
                 <td class="path"><code>guest</code></td>
                 <td>Scoped to <strong>one or more</strong> projects: redeploy them from their
                     own git origins, restart them, read their logs, edit their environment,
-                    list their versions and roll them back, and take, download or delete
-                    <em>manual</em> backups of them. Nothing else — and it cannot even
-                    see that your other projects exist.</td>
+                    list their versions and roll them back, list and download their backups,
+                    and back them up and restore them once an admin has enabled backups for
+                    the project. Nothing else — and it cannot even see that your other
+                    projects exist.</td>
+              </tr>
+              <tr>
+                <td class="path"><code>node</code></td>
+                <td>Only joins a <a href="#deploy-nodes">node</a> to this server: it is the
+                    token <code>node/install.sh --token</code> registers with, and every other
+                    route refuses it. Minted by <strong>Nodes → ＋ Add node</strong> or
+                    <code>fhcli token-create box1 --role node</code>.</td>
               </tr>
             </tbody>
           </table>

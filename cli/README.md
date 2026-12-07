@@ -268,9 +268,11 @@ fhcli rollback myapp 7 --restore-data     # activate it, data and all
 
 Every token has a role. **`admin`** (the default) can do everything. **`guest`** is scoped to
 a set of projects: for those it may **redeploy**, restart, read logs and status, manage the
-environment, list versions, roll back, and take, download or delete **manual** backups — and
-no other project. It cannot create or delete projects, upload files, point a project at a repo,
-open a shell (`exec`), issue certs, set domains, install plugins, import a backup archive,
+environment, list versions, roll back, list and download backups, and `backup` /
+`backup-restore` once an admin has enabled the project's backups (`backup-config --enable`) —
+and no other project. It cannot create or delete projects, upload files, point a project at a
+repo, open a shell (`exec`), issue certs, set domains, install plugins, delete or import a
+backup archive,
 read or change the automatic-backup settings (`backup-config`, `backup-targets`), touch the
 freeholdy-database scope (`db-backup*`), or manage tokens; any of those returns `403`, as does
 naming a project outside its scope.
