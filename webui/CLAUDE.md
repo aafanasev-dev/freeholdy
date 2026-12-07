@@ -141,6 +141,12 @@ Things that require reading the whole file to understand:
   because the database scope has no project to hang a socket on. Uploading an archive calls
   `chunkedBackupUpload` (the `chunkedVolumeUpload` shape) and then points the user at the versions
   panel: an import creates an **archived version**, and activating it is the ordinary rollback.
+- **Nodes are backup destinations (`node:<name>`).** `GET /backups/targets` lists them with
+  `type: "node"` and `online`; `TargetOptions` renders every target picker with nodes in their own
+  `<optgroup>`. The admin-only **SEND TO** select next to "back up now" adds `target` to the create
+  body for that one archive (`""` there = keep it local). A row with `local_present: false` was pruned
+  here while its node still holds it: download is disabled (the server would 409), restore still
+  works (the server fetches it back first).
 - **`BackupsPanel` is role-gated, and a guest gets manual backups only.** `Dashboard` passes
   `role` in alongside `token`/`projects`; the panel computes `const isAdmin = role !== "guest"`
   and hides the `freeholdy database` scope option, the `upload backup` button (importing is
@@ -209,7 +215,9 @@ The UI assumes these endpoints and is the place this contract is exercised from 
   `restore_data: true` to the rollback body.
 - **Backups** (both modes): `GET|POST /projects/{name}/backups`, `GET .../backups/{id}/download`
   (raw `[offset,length)` pieces like a volume download, but with no staging step to discard),
-  `DELETE .../backups/{id}?remote=`, the `upload/chunk` + `upload/complete` pair (admin only), and
+  `DELETE .../backups/{id}?remote=`, `POST .../backups/{id}/restore` (`{restore_env}` → `ws_path` of
+  the deploy socket; the row's **restore data** action, confirmed through `ConfirmModal` with its
+  `confirmLabel` + an env checkbox in `extra`), the `upload/chunk` + `upload/complete` pair (admin only), and
   `GET|PUT /projects/{name}/backup-config` (**both admin only** — reading the schedule as well as
   writing it). System scope, all admin only: `GET /backups/targets`,
   `POST /backups/targets/{name}/test`, and `/backups/database*` mirroring the project routes.

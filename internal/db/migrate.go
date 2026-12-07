@@ -79,6 +79,8 @@ func Migrate(conn *sql.DB, log io.Writer) (bool, error) {
 	// nodes is created whole by EnsureSchema; a table from 3.2.x lacks the agent
 	// self-update columns.
 	nodesDone := !t("nodes") || c("nodes", "self_update")
+	// backups.local_present (archives kept only at a node target) came with node backups.
+	backupsLocalDone := !hasBackups || c("backups", "local_present")
 	// When compose_services is rebuilt below the rebuilt table lacks proxy too, so its ADD
 	// COLUMN runs after that rebuild.
 	hasSvcProxy := hasComposeServices && c("compose_services", "proxy")
@@ -98,7 +100,7 @@ func Migrate(conn *sql.DB, log io.Writer) (bool, error) {
 
 	if bluegreenDone && composeDone && !versionsNotNull && hasEnvFiles && rolesDone &&
 		hasGitURL && hasGitBranch && hasBackups && hasBackupConfigs && hasDisplayOrder &&
-		proxyDone && hasSource && hasNodeID && nodesDone {
+		proxyDone && hasSource && hasNodeID && nodesDone && backupsLocalDone {
 		say("Database is already up to date — nothing to migrate.")
 		return false, nil
 	}
@@ -274,9 +276,14 @@ func Migrate(conn *sql.DB, log io.Writer) (bool, error) {
         target_name   VARCHAR,
         remote_status VARCHAR NOT NULL DEFAULT 'none',
         remote_path   VARCHAR,
-        created_at    DATETIME
+        created_at    DATETIME,
+        local_present BOOLEAN NOT NULL DEFAULT 1
     )`)
 		add(`CREATE INDEX ix_backups_project ON backups (project_id)`)
+	}
+	if !backupsLocalDone {
+		say("  + backups.local_present")
+		add(`ALTER TABLE backups ADD COLUMN local_present BOOLEAN NOT NULL DEFAULT 1`)
 	}
 	if !hasBackupConfigs {
 		say("  + backup_configs table")

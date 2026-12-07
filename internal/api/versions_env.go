@@ -241,6 +241,9 @@ func (s *Server) rollback(ctx context.Context, in *rollbackIn) (*body[rollbackOu
 				"No backup archive is available for v%d of '%s' — roll back without restore_data, or take a backup first (POST /projects/%s/backups)",
 				n, p.Name, p.Name))
 		}
+		if msg := core.RestoreProblem(row); msg != "" {
+			return nil, Err(http.StatusConflict, msg)
+		}
 		dataBackupID = &row.ID
 	}
 	var key string

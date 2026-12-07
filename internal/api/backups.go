@@ -22,8 +22,9 @@ import (
 )
 
 // app/routers/backups.py — project archives (router) and the /backups system routes.
-// Access: a guest may create/list/download/delete its own project's archives; importing
-// an archive, every backup config (read and write) and every /backups/* route are admin.
+// Access: a guest may create/list/download/delete/restore-from its own project's archives;
+// choosing a destination for one backup (`target`), importing an archive, every backup
+// config (read and write) and every /backups/* route are admin.
 
 var backupsTag = []string{"backups"}
 
@@ -46,6 +47,8 @@ func (s *Server) registerBackups() {
 		"The project's automatic-backup settings (admin only)", backupsTag, s.getProjectBackupConfig)
 	reg(s, http.MethodPut, p+"/backup-config", "set_project_backup_config_projects__project_name__backup_config_put",
 		"Change the project's automatic-backup settings", backupsTag, s.setProjectBackupConfig)
+	reg(s, http.MethodPost, p+"/backups/{backup_id}/restore", "restore_project_backup_projects__project_name__backups__backup_id__restore_post",
+		"Restore the project's volumes (and optionally env) from an archive — stream WS /projects/{name}/deploy", backupsTag, s.restoreProjectBackup)
 	s.ws(p+"/backup", s.backupStreamSession)
 
 	reg(s, http.MethodGet, "/backups/targets", "list_backup_targets_backups_targets_get",
@@ -88,6 +91,8 @@ type backupInfo struct {
 	RemoteStatus string   `json:"remote_status"`
 	RemotePath   *string  `json:"remote_path"`
 	CreatedAt    *db.Time `json:"created_at"`
+	// LocalPresent is false when only the target still holds the archive.
+	LocalPresent bool `json:"local_present"`
 }
 
 type backupsOut struct {
@@ -119,9 +124,10 @@ type backupConfigOut struct {
 }
 
 type createBackupBody struct {
-	Version        *int  `json:"version"`
-	IncludeVolumes *bool `json:"include_volumes"`
-	Upload         *bool `json:"upload"`
+	Version        *int    `json:"version"`
+	IncludeVolumes *bool   `json:"include_volumes"`
+	Upload         *bool   `json:"upload"`
+	Target         *string `json:"target,omitempty" doc:"Send this archive to this target instead of the configured one ('' = keep it local; admin only)"`
 }
 
 type setBackupConfigBody struct {
@@ -156,7 +162,8 @@ func (s *Server) backupInfo(row *models.Backup) backupInfo {
 	out := backupInfo{ID: row.ID, Version: row.Version, Kind: row.Kind, Imported: row.Imported, Filename: row.Filename,
 		SizeBytes: row.SizeBytes, SHA256: row.SHA256, HasImages: row.HasImages, HasVolumes: row.HasVolumes,
 		HasEnv: row.HasEnv, HasProject: row.HasProject, Status: row.Status, Message: row.Message,
-		TargetName: row.TargetName, RemoteStatus: row.RemoteStatus, RemotePath: row.RemotePath}
+		TargetName: row.TargetName, RemoteStatus: row.RemoteStatus, RemotePath: row.RemotePath,
+		LocalPresent: row.LocalPresent}
 	if row.ProjectID != nil {
 		if p, _ := models.GetProjectByID(s.DB, *row.ProjectID); p != nil {
 			out.Project = &p.Name
@@ -184,7 +191,7 @@ func (s *Server) backupsResponse(p *models.Project) (*body[backupsOut], error) {
 	out := backupsOut{Project: scopeProjectName(p), Backups: []backupInfo{}}
 	for _, r := range rows {
 		out.Backups = append(out.Backups, s.backupInfo(r))
-		if r.SizeBytes != nil {
+		if r.SizeBytes != nil && r.LocalPresent { // what this server's disk holds
 			out.TotalBytes += *r.SizeBytes
 		}
 	}
@@ -259,7 +266,7 @@ func (s *Server) launchBackup(p *models.Project, b *createBackupBody) (*body[bac
 	if p != nil {
 		pid = &p.ID
 	}
-	if _, err := core.CreateBackup(pid, "manual", b.Version, b.IncludeVolumes, b.Upload); err != nil {
+	if _, err := core.CreateBackup(pid, "manual", b.Version, b.IncludeVolumes, b.Upload, b.Target); err != nil {
 		var ve *core.ValueError
 		if errors.As(err, &ve) {
 			return nil, Err(http.StatusBadRequest, ve.Msg)
@@ -364,11 +371,82 @@ type createProjectBackupIn struct {
 }
 
 func (s *Server) createProjectBackup(ctx context.Context, in *createProjectBackupIn) (*body[backupCreateOut], error) {
-	p, err := s.projectAccess(ctx, in.ProjectName, false)
+	// Picking a destination is backup policy, which is the operator's.
+	admin := in.Body != nil && in.Body.Target != nil
+	p, err := s.projectAccess(ctx, in.ProjectName, admin)
 	if err != nil {
 		return nil, err
 	}
 	return s.launchBackup(p, in.Body)
+}
+
+type restoreBackupBody struct {
+	RestoreEnv *bool `json:"restore_env,omitempty" doc:"Also put the archive's env files back (default true)"`
+}
+
+type restoreBackupIn struct {
+	ProjectName string             `path:"project_name"`
+	BackupID    int64              `path:"backup_id"`
+	Body        *restoreBackupBody `required:"false"`
+}
+
+type restoreBackupOut struct {
+	Status  string     `json:"status"`
+	Message string     `json:"message"`
+	Project string     `json:"project"`
+	Job     *JobStatus `json:"job"`
+	WSPath  *string    `json:"ws_path"`
+}
+
+// restoreProjectBackup replaces the project's volume contents (and optionally its env)
+// with an archive's. An archive kept only at a node is fetched back inside the job.
+func (s *Server) restoreProjectBackup(ctx context.Context, in *restoreBackupIn) (*body[restoreBackupOut], error) {
+	p, err := s.projectAccess(ctx, in.ProjectName, false)
+	if err != nil {
+		return nil, err
+	}
+	row, err := s.scopedBackup(p, in.BackupID)
+	if err != nil {
+		return nil, err
+	}
+	restoreEnv := in.Body == nil || in.Body.RestoreEnv == nil || *in.Body.RestoreEnv
+	key := core.RestoreJobKey(p)
+	if job := jobs.Get(key); job != nil && job.Status() == jobs.Running {
+		return nil, Err(http.StatusConflict, fmt.Sprintf(
+			"Project '%s' is busy with a %s job — try again when it finishes", p.Name, job.Operation))
+	}
+	if _, err := core.RestoreData(p.ID, row.ID, restoreEnv); err != nil {
+		var ve *core.ValueError
+		if errors.As(err, &ve) {
+			return nil, Err(http.StatusBadRequest, ve.Msg)
+		}
+		return nil, err
+	}
+	what := "volumes"
+	if restoreEnv && row.HasEnv {
+		what = "volumes and env"
+	}
+	from := ""
+	if !row.LocalPresent {
+		from = " (fetching it from " + models.Deref(row.TargetName) + " first)"
+	}
+	op := "backup_restore"
+	wsPath := deployWSPath(p.Name)
+	return ok(restoreBackupOut{Status: "ok", Project: p.Name,
+		Message: fmt.Sprintf("Restoring %s of '%s' from %s%s — stream %s", what, p.Name, row.Filename, from, wsPath),
+		Job:     &JobStatus{Status: "running", Operation: &op, Message: "Restore launched", Logs: jobs.Logs(key)},
+		WSPath:  &wsPath})
+}
+
+// serveBackupChunk serves a piece of an archive that is on local disk.
+func serveBackupChunk(w http.ResponseWriter, path string, row *models.Backup, offset, length int64) {
+	if !row.LocalPresent {
+		writeErr(w, Err(http.StatusConflict, fmt.Sprintf(
+			"Backup %d is no longer on this server — only %s holds it (a restore fetches it back)",
+			row.ID, models.Deref(row.TargetName))))
+		return
+	}
+	serveChunk(w, path, offset, length, "Backup archive is missing from disk")
 }
 
 func (s *Server) chunkParams(r *http.Request) (int64, int64, error) {
@@ -411,7 +489,7 @@ func (s *Server) downloadProjectBackup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	serveChunk(w, core.BackupPath(p.Name, row.Filename), offset, length, "Backup archive is missing from disk")
+	serveBackupChunk(w, core.BackupPath(p.Name, row.Filename), row, offset, length)
 }
 
 type backupIDIn struct {
@@ -688,7 +766,7 @@ func (s *Server) downloadDatabaseBackup(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, err)
 		return
 	}
-	serveChunk(w, core.BackupPath(core.SystemScope, row.Filename), offset, length, "Backup archive is missing from disk")
+	serveBackupChunk(w, core.BackupPath(core.SystemScope, row.Filename), row, offset, length)
 }
 
 type dbBackupIDIn struct {

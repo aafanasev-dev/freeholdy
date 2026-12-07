@@ -12,6 +12,10 @@
 //
 // The settings loader ignores these keys, so the file is read here (process environment
 // wins). Two transports: rsync over ssh (shelling out) and ftp/ftps.
+//
+// A third kind needs no declaration: every registered FreeholdyNode is a target named
+// `node:<name>` (node.go), supplied by core through the NodeTargets hook. The node's
+// agent is the transport, so there are no credentials to keep.
 package backuptargets
 
 import (
@@ -29,6 +33,7 @@ import (
 	"github.com/jlaffaye/ftp"
 
 	"github.com/aafanasev-dev/freeholdy/internal/config"
+	"github.com/aafanasev-dev/freeholdy/internal/host"
 	"github.com/aafanasev-dev/freeholdy/internal/runner"
 	"github.com/aafanasev-dev/freeholdy/internal/services/env"
 )
@@ -44,6 +49,9 @@ var types = map[string]bool{"rsync": true, "ftp": true, "ftps": true}
 type Target struct {
 	Name, Type, Host, Port, User, Password, SSHKey, Path string
 	TLS                                                  bool
+	// Node is the agent of a `node` target; Online whether it answered recently.
+	Node   host.Host
+	Online bool
 }
 
 // Public is the API form: no secrets.
@@ -56,6 +64,8 @@ type Public struct {
 	Path        *string `json:"path"`
 	HasPassword bool    `json:"has_password"`
 	HasSSHKey   bool    `json:"has_ssh_key"`
+	// Online is set for node targets only.
+	Online *bool `json:"online,omitempty"`
 }
 
 func orNil(s string) *string {
@@ -67,8 +77,13 @@ func orNil(s string) *string {
 
 // Public strips the secrets.
 func (t *Target) Public() Public {
-	return Public{Name: t.Name, Type: t.Type, Host: t.Host, Port: orNil(t.Port), User: orNil(t.User),
+	pub := Public{Name: t.Name, Type: t.Type, Host: t.Host, Port: orNil(t.Port), User: orNil(t.User),
 		Path: orNil(t.Path), HasPassword: t.Password != "", HasSSHKey: t.SSHKey != ""}
+	if t.Type == "node" {
+		online := t.Online
+		pub.Online = &online
+	}
+	return pub
 }
 
 // EnvFilePath is the .env targets are read from (BACKUP_ENV_FILE overrides).
@@ -123,6 +138,11 @@ func Load() map[string]*Target {
 			User: strings.TrimSpace(f["user"]), Password: f["password"],
 			SSHKey: strings.TrimSpace(f["ssh_key"]), Path: strings.TrimSpace(f["path"]),
 			TLS: tlsVal == "1" || tlsVal == "true" || tlsVal == "yes" || tlsVal == "on",
+		}
+	}
+	if NodeTargets != nil {
+		for _, t := range NodeTargets() {
+			out[t.Name] = t // a .env key cannot contain ':', so these never collide
 		}
 	}
 	return out
@@ -350,6 +370,9 @@ func (t *Target) ftpDelete(remote string) (bool, string) {
 
 // Upload ships one archive: (ok, remote path or error).
 func (t *Target) Upload(local, remote string) (bool, string) {
+	if t.Type == "node" {
+		return t.nodeUpload(local, remote)
+	}
 	if t.Type == "rsync" {
 		return t.rsyncUpload(local, remote)
 	}
@@ -358,6 +381,9 @@ func (t *Target) Upload(local, remote string) (bool, string) {
 
 // ListRemote lists the destination: (ok, names, error).
 func (t *Target) ListRemote() (bool, []string, string) {
+	if t.Type == "node" {
+		return t.nodeList()
+	}
 	if t.Type == "rsync" {
 		return t.rsyncList()
 	}
@@ -366,14 +392,31 @@ func (t *Target) ListRemote() (bool, []string, string) {
 
 // DeleteRemote removes one archive at the destination.
 func (t *Target) DeleteRemote(remote string) (bool, string) {
+	if t.Type == "node" {
+		return t.nodeDelete(remote)
+	}
 	if t.Type == "rsync" {
 		return t.rsyncDelete(remote)
 	}
 	return t.ftpDelete(remote)
 }
 
+// CanDownload reports whether archives can be fetched back from this target.
+func (t *Target) CanDownload() bool { return t.Type == "node" }
+
+// Download fetches one archive back into local (written atomically).
+func (t *Target) Download(remote, local string) (bool, string) {
+	if t.Type == "node" {
+		return t.nodeDownload(remote, local)
+	}
+	return false, fmt.Sprintf("fetching archives back is supported only from node targets, not %s target '%s'", t.Type, t.Name)
+}
+
 // Check probes connectivity with a listing.
 func (t *Target) Check() (bool, string) {
+	if t.Type == "node" {
+		return t.nodeCheck()
+	}
 	ok, names, msg := t.ListRemote()
 	if !ok {
 		return false, msg

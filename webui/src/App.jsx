@@ -791,13 +791,14 @@ const InstallPluginModal = ({ token, plugin, onClose, onInstalled }) => {
 // ── Confirm modal ─────────────────────────────────────────────────────────────
 // `extra` renders between the message and the buttons — the delete flow uses it for the
 // "delete volumes too" checkbox, since volume data is the one thing a delete cannot undo.
-const ConfirmModal = ({ message, onConfirm, onCancel, loading, extra }) => (
+// `confirmLabel` names the destructive action when it is not a delete (a backup restore).
+const ConfirmModal = ({ message, onConfirm, onCancel, loading, extra, confirmLabel = "confirm delete" }) => (
   <Modal onClose={onCancel}>
     <div style={{ color: C.red, fontFamily: C.ff, fontSize: "13px", marginBottom: "18px", lineHeight: "1.6" }}>⚠ {message}</div>
     {extra}
     <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
       <Btn v="ghost" onClick={onCancel} disabled={loading}>cancel</Btn>
-      <Btn v="danger" onClick={onConfirm} busy={loading}>confirm delete</Btn>
+      <Btn v="danger" onClick={onConfirm} busy={loading}>{confirmLabel}</Btn>
     </div>
   </Modal>
 );
@@ -3178,7 +3179,30 @@ const chunkedBackupUpload = async (api, project, file, onProgress) => {
 };
 
 const BK_STATUS = { ok: C.green, creating: C.blue, error: C.red };
-const BK_REMOTE = { ok: C.green, pending: C.blue, error: C.red, none: C.dim };
+const BK_REMOTE = { ok: C.green, pending: C.blue, error: C.red, none: C.dim, pruned: C.dim };
+
+// Every FreeholdyNode is a backup destination named `node:<name>`; group them apart from
+// the .env ones in the pickers and mark the ones that are not answering.
+const TargetOptions = ({ targets }) => {
+  const declared = targets.filter(t => t.type !== "node");
+  const nodes = targets.filter(t => t.type === "node");
+  return (
+    <>
+      {declared.map(t => (
+        <option key={t.name} value={t.name}>{t.name} — {t.type} · {t.host}</option>
+      ))}
+      {nodes.length > 0 && (
+        <optgroup label="nodes">
+          {nodes.map(t => (
+            <option key={t.name} value={t.name}>
+              node · {t.host}{t.online === false ? " (offline)" : ""}
+            </option>
+          ))}
+        </optgroup>
+      )}
+    </>
+  );
+};
 
 // What the archive holds, as chips — the same information the CLI prints as I/V/E/P.
 const BackupContents = ({ row }) => {
@@ -3223,6 +3247,10 @@ const BackupsPanel = ({ token, projects, role, onCancel, onStream }) => {
   const [versions, setVersions] = useState([]);      // for the "which version" picker
   const [pickVersion, setPickVersion] = useState("");
   const [withVolumes, setWithVolumes] = useState(true);
+  // "" = the configured destination, "__local__" = keep it here, else a target name.
+  const [sendTo, setSendTo] = useState("");
+  const [restoring, setRestoring] = useState(null);  // the archive awaiting restore
+  const [restoreEnv, setRestoreEnv] = useState(true);
   const fileRef = useRef(null);
   const client = mkApi(token);
 
@@ -3272,6 +3300,7 @@ const BackupsPanel = ({ token, projects, role, onCancel, onStream }) => {
     try {
       const body = { include_volumes: withVolumes };
       if (pickVersion) body.version = parseInt(pickVersion, 10);
+      if (isAdmin && sendTo) body.target = sendTo === "__local__" ? "" : sendTo;
       const d = await client.post(backupPath(scope), body);
       // A project backup has its own WebSocket; the database's has no project to scope one to.
       if (d.ws_path) onStream({ project: scope, wsPath: d.ws_path });
@@ -3311,6 +3340,19 @@ const BackupsPanel = ({ token, projects, role, onCancel, onStream }) => {
       await load();
     } catch (e) { setError(e.message); }
     finally { setTransfer(null); if (fileRef.current) fileRef.current.value = ""; }
+  };
+
+  // Replace the project's volume contents (and env, if asked) with an archive's. It runs
+  // under the project's deploy job, so its log streams like a rollback's.
+  const restore = async (row) => {
+    setRestoring(null); setError(""); setOk("");
+    try {
+      const d = await client.post(backupPath(scope, String(row.id), "restore"),
+                                  { restore_env: restoreEnv && row.has_env });
+      if (d.ws_path) onStream({ project: scope, wsPath: d.ws_path });
+      setOk(d.message || `restoring ${scope} from ${row.filename}`);
+      await load();
+    } catch (e) { setError(e.message); }
   };
 
   const remove = async (row) => {
@@ -3386,6 +3428,15 @@ const BackupsPanel = ({ token, projects, role, onCancel, onStream }) => {
               </select>
             </Field>
           )}
+          {isAdmin && targets.length > 0 && (
+            <Field label="SEND TO" style={{ flex: "0 1 220px" }}>
+              <select value={sendTo} onChange={e => setSendTo(e.target.value)} style={sel}>
+                <option value="">{config?.target_name ? `default (${config.target_name})` : "default (local only)"}</option>
+                <option value="__local__">this server only</option>
+                <TargetOptions targets={targets} />
+              </select>
+            </Field>
+          )}
           <Btn v="primary" onClick={backupNow} busy={busy.backup} style={{ padding: "8px 14px" }}>
             back up now
           </Btn>
@@ -3451,6 +3502,10 @@ const BackupsPanel = ({ token, projects, role, onCancel, onStream }) => {
                     <td style={td}>{fmtSize(b.size_bytes)}</td>
                     <td style={td}><BackupContents row={b} /></td>
                     <td style={td}>
+                      {b.local_present === false
+                        ? <span title="pruned from this server — a restore fetches it back"
+                                style={{ color: C.dim, marginRight: "6px" }}>not here ·</span>
+                        : b.target_name && <span style={{ color: C.muted, marginRight: "6px" }}>here +</span>}
                       {b.target_name
                         ? <span style={{ color: BK_REMOTE[b.remote_status] || C.dim }}>
                             {b.target_name} · {b.remote_status}
@@ -3462,9 +3517,18 @@ const BackupsPanel = ({ token, projects, role, onCancel, onStream }) => {
                         {b.status !== "ok" ? b.status : ""}
                       </span>
                       <ActionMenu label={b.filename} items={[
+                        !isDb && (b.has_volumes || b.has_env) && {
+                          key: "restore", icon: "⟲", label: "restore data", color: C.amber,
+                          disabled: b.status !== "ok",
+                          title: b.local_present === false
+                            ? `Put this archive's volumes back — fetched from ${b.target_name} first`
+                            : "Put this archive's volumes (and env) back into the running project",
+                          onClick: () => { setRestoreEnv(!!b.has_env); setRestoring(b); } },
                         { key: "download", icon: "↓", label: "download", color: C.blue,
-                          disabled: b.status !== "ok" || !!transfer,
-                          title: "Fetch this archive to your machine",
+                          disabled: b.status !== "ok" || !!transfer || b.local_present === false,
+                          title: b.local_present === false
+                            ? `Only ${b.target_name} holds this archive now — restore fetches it back`
+                            : "Fetch this archive to your machine",
                           onClick: () => download(b) },
                         { key: "delete", icon: "🗑", label: "delete", color: C.red,
                           title: "Delete this archive here and at its destination",
@@ -3551,9 +3615,7 @@ const BackupsPanel = ({ token, projects, role, onCancel, onStream }) => {
                 <select value={config.target_name || ""}
                         onChange={e => saveConfig({ target_name: e.target.value })} style={sel}>
                   <option value="">local only</option>
-                  {targets.map(t => (
-                    <option key={t.name} value={t.name}>{t.name} — {t.type} · {t.host}</option>
-                  ))}
+                  <TargetOptions targets={targets} />
                 </select>
               </Field>
               <Field label="KEEP HERE" style={{ flex: "0 1 110px" }}>
@@ -3580,8 +3642,8 @@ const BackupsPanel = ({ token, projects, role, onCancel, onStream }) => {
 
             <div style={{ color: C.muted, fontFamily: C.ff, fontSize: "12px", lineHeight: 1.7, marginTop: "12px" }}>
               {targets.length === 0
-                ? <>no destinations configured — add a <span style={{ color: C.txt }}>BACKUP_TARGET_*</span> block to the server's <span style={{ color: C.txt }}>.env</span> (see <span style={{ color: C.txt }}>.env.example</span>) and restart freeholdy. Credentials stay on the server; they are never sent here.</>
-                : <>destination credentials live in the server's <span style={{ color: C.txt }}>.env</span> and are never sent to this page.</>}
+                ? <>no destinations configured — add a <span style={{ color: C.txt }}>BACKUP_TARGET_*</span> block to the server's <span style={{ color: C.txt }}>.env</span> (see <span style={{ color: C.txt }}>.env.example</span>) and restart freeholdy, or add a node: every node is a destination. Credentials stay on the server; they are never sent here.</>
+                : <>destination credentials live in the server's <span style={{ color: C.txt }}>.env</span> and are never sent to this page. Every node is a destination too, with nothing to configure; archives it holds stay listed (and restorable) after this server prunes its own copy.</>}
               {config.last_run_at && (
                 <div style={{ marginTop: "6px" }}>
                   last automatic run: <span style={{ color: C.txt }}>{new Date(config.last_run_at).toLocaleString()}</span>
@@ -3597,6 +3659,25 @@ const BackupsPanel = ({ token, projects, role, onCancel, onStream }) => {
         <ConfirmModal
           message={`Delete "${confirm.filename}"? It is removed from this server${confirm.remote_status === "ok" ? " and from its destination" : ""}, and cannot be recovered.`}
           onConfirm={() => remove(confirm)} onCancel={() => setConfirm(null)} />
+      )}
+      {restoring && (
+        <ConfirmModal
+          confirmLabel="restore"
+          message={`Restore ${scope} from "${restoring.filename}"? Its containers are stopped and every volume in the archive replaces the current contents of that volume. Code and images stay as they are.`}
+          extra={
+            <div style={{ marginBottom: "16px" }}>
+              {restoring.has_env
+                ? check("also restore the env files", restoreEnv, setRestoreEnv,
+                        "replaces the stored environment with the archive's")
+                : <div style={{ color: C.dim, fontFamily: C.ff, fontSize: "12px" }}>this archive holds no env files</div>}
+              {restoring.local_present === false && (
+                <div style={{ color: C.muted, fontFamily: C.ff, fontSize: "12px", marginTop: "8px" }}>
+                  only {restoring.target_name} holds this archive — it is fetched back first and checked against its checksum
+                </div>
+              )}
+            </div>
+          }
+          onConfirm={() => restore(restoring)} onCancel={() => setRestoring(null)} />
       )}
     </div>
   );

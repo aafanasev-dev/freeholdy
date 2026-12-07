@@ -3687,6 +3687,20 @@
     ]
    }
   },
+  "/projects/{project_name}/backups/{backup_id}/restore": {
+   "post": {
+    "operationId": "restore_project_backup_projects__project_name__backups__backup_id__restore_post",
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Restore Project Backup",
+    "tags": [
+     "backups"
+    ]
+   }
+  },
   "/projects/{project_name}/compose/abort": {
    "post": {
     "operationId": "compose_abort_projects__project_name__compose_abort_post",

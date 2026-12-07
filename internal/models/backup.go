@@ -28,17 +28,20 @@ type Backup struct {
 	RemoteStatus string // none | pending | ok | error
 	RemotePath   *string
 	CreatedAt    db.Time
+	// LocalPresent is false once local retention removed the file while a copy stays at
+	// the target (a restore fetches it back first).
+	LocalPresent bool
 }
 
 const backupCols = `id, project_id, version, kind, imported, filename, size_bytes, sha256, has_images,
-	has_volumes, has_env, has_project, status, message, target_name, remote_status, remote_path, created_at`
+	has_volumes, has_env, has_project, status, message, target_name, remote_status, remote_path, created_at, local_present`
 
 func scanBackup(row interface{ Scan(...any) error }) (*Backup, error) {
 	var b Backup
 	var msg sql.NullString
 	if err := row.Scan(&b.ID, &b.ProjectID, &b.Version, &b.Kind, &b.Imported, &b.Filename, &b.SizeBytes,
 		&b.SHA256, &b.HasImages, &b.HasVolumes, &b.HasEnv, &b.HasProject, &b.Status, &msg, &b.TargetName,
-		&b.RemoteStatus, &b.RemotePath, &b.CreatedAt); err != nil {
+		&b.RemoteStatus, &b.RemotePath, &b.CreatedAt, &b.LocalPresent); err != nil {
 		return nil, err
 	}
 	b.Message = msg.String
@@ -84,11 +87,13 @@ func GetBackup(q Querier, projectID *int64, id int64) (*Backup, error) {
 func (b *Backup) values() []any {
 	return []any{b.ProjectID, b.Version, b.Kind, b.Imported, b.Filename, b.SizeBytes, b.SHA256, b.HasImages,
 		b.HasVolumes, b.HasEnv, b.HasProject, b.Status, b.Message, b.TargetName, b.RemoteStatus, b.RemotePath,
-		b.CreatedAt}
+		b.CreatedAt, b.LocalPresent}
 }
 
-// Insert adds the row (defaults as the ORM had them) and sets b.ID.
+// Insert adds the row (defaults as the ORM had them) and sets b.ID. A new archive is
+// always on local disk, so LocalPresent is set here.
 func (b *Backup) Insert(q Querier) error {
+	b.LocalPresent = true
 	if !b.CreatedAt.Valid() {
 		b.CreatedAt = db.Now()
 	}
@@ -103,7 +108,7 @@ func (b *Backup) Insert(q Querier) error {
 	}
 	res, err := q.Exec(`INSERT INTO backups (project_id, version, kind, imported, filename, size_bytes, sha256,
 		has_images, has_volumes, has_env, has_project, status, message, target_name, remote_status, remote_path,
-		created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, b.values()...)
+		created_at, local_present) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, b.values()...)
 	if err != nil {
 		return err
 	}
@@ -115,7 +120,7 @@ func (b *Backup) Insert(q Querier) error {
 func (b *Backup) Save(q Querier) error {
 	_, err := q.Exec(`UPDATE backups SET project_id=?, version=?, kind=?, imported=?, filename=?, size_bytes=?,
 		sha256=?, has_images=?, has_volumes=?, has_env=?, has_project=?, status=?, message=?, target_name=?,
-		remote_status=?, remote_path=?, created_at=? WHERE id=?`, append(b.values(), b.ID)...)
+		remote_status=?, remote_path=?, created_at=?, local_present=? WHERE id=?`, append(b.values(), b.ID)...)
 	return err
 }
 
@@ -237,4 +242,27 @@ func (c *BackupConfig) Save(q Querier) error {
 		keep_remote=?, target_name=?, include_volumes=?, last_run_at=?, last_status=?, last_message=?,
 		created_at=?, updated_at=? WHERE id=?`, append(c.values(), c.ID)...)
 	return err
+}
+
+// BackupConfigsTargeting names the scopes ("the database" or a project name) whose
+// automatic backups ship to the given target.
+func BackupConfigsTargeting(q Querier, target string) ([]string, error) {
+	rows, err := q.Query(`SELECT COALESCE(p.name, '') FROM backup_configs c LEFT JOIN projects p ON p.id = c.project_id
+		WHERE c.target_name = ? ORDER BY p.name`, target)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		if name == "" {
+			name = "the freeholdy database"
+		}
+		out = append(out, name)
+	}
+	return out, rows.Err()
 }

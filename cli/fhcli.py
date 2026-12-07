@@ -1753,7 +1753,7 @@ def _backup_table(data: dict, title: str) -> Table:
     table.add_column("Size",     justify="right", min_width=9)
     table.add_column("Contents", min_width=12)
     table.add_column("Status",   min_width=9)
-    table.add_column("Remote",   min_width=10)
+    table.add_column("Where",    min_width=14)
     for b in data.get("backups", []):
         # A database archive has only the one payload, so the I/V/E/P letters would just be
         # three dots and a misleading "project files" P.
@@ -1772,10 +1772,25 @@ def _backup_table(data: dict, title: str) -> Table:
             _fmt_size(b.get("size_bytes")),
             contents,
             Text(b.get("status", "?"), style=_BACKUP_STATUS_STYLE.get(b.get("status"), "white")),
-            Text(b.get("remote_status", "none"),
-                 style=_REMOTE_STATUS_STYLE.get(b.get("remote_status"), "dim")),
+            _backup_where(b),
         )
     return table
+
+
+def _backup_where(b: dict) -> Text:
+    """Where the archive's copies are: this server, its destination, or both."""
+    out = Text()
+    if b.get("local_present", True):
+        out.append("local", style="green")
+    target, remote = b.get("target_name"), b.get("remote_status", "none")
+    if target and remote != "none":
+        if out:
+            out.append(" + ")
+        out.append(target if remote == "ok" else f"{target} ({remote})",
+                   style=_REMOTE_STATUS_STYLE.get(remote, "dim"))
+    if not out:
+        out.append("—", style="dim")
+    return out
 
 
 def _print_backup_list(data: dict, title: str, empty_hint: str) -> None:
@@ -1846,9 +1861,12 @@ def _follow_backup(project: str | None, data: dict) -> None:
 @click.option("--upload/--no-upload", default=None,
               help="Ship the archive to the configured destination (default: upload when "
                    "one is configured).")
+@click.option("--target", default=None, metavar="NAME",
+              help="Send this archive to NAME instead of the configured destination, e.g. "
+                   "node:box1 (see `fhcli backup-targets`; '' = keep it local). Admin only.")
 @click.option("--follow/--no-follow", default=True, help="Stream the backup log (default: on).")
 def backup(project: str, version: int | None, include_volumes: bool | None,
-           upload: bool | None, follow: bool):
+           upload: bool | None, target: str | None, follow: bool):
     """Back PROJECT up now — image(s), volumes, env and project files in one archive.
 
     The archive stays on the server (see `fhcli backups`) and is uploaded to the destination
@@ -1857,10 +1875,15 @@ def backup(project: str, version: int | None, include_volumes: bool | None,
     Volumes are captured as they are RIGHT NOW: docker keeps no per-version volume state, so
     backing up an older version pairs that version's image with today's data.
 
+    Every FreeholdyNode is a destination too, named node:<name> — the archive is copied to
+    the node over its agent link and can be restored from there later
+    (`fhcli backup-restore`), even once this server pruned its own copy.
+
     \b
     Examples:
       fhcli backup myapp
       fhcli backup myapp --version 3 --no-volumes
+      fhcli backup myapp --target node:box1
     """
     body = {}
     if version is not None:
@@ -1869,10 +1892,54 @@ def backup(project: str, version: int | None, include_volumes: bool | None,
         body["include_volumes"] = include_volumes
     if upload is not None:
         body["upload"] = upload
+    if target is not None:
+        body["target"] = target
     data = _post(_backup_path(project), json=body)
     console.print(f"[green]✓[/] {data.get('message', 'Backup launched')}")
     if follow:
         _follow_backup(project, data)
+
+
+@cli.command("backup-restore")
+@click.argument("project")
+@click.argument("backup_id", type=int)
+@click.option("--env/--no-env", "restore_env", default=True,
+              help="Also put the archive's env files back (default: on).")
+@click.option("--yes", "-y", is_flag=True, help="Do not ask for confirmation.")
+@click.option("--follow/--no-follow", default=True,
+              help="Stream the restore log until it completes (default: on).")
+def backup_restore(project: str, backup_id: int, restore_env: bool, yes: bool, follow: bool):
+    """Restore PROJECT's volumes (and env) from archive BACKUP_ID.
+
+    The containers are stopped, every volume in the archive REPLACES the current
+    contents of its volume, and the containers start again. Code and images are left
+    alone — to go back to an older build as well, use `fhcli rollback --restore-data`.
+
+    An archive whose local copy was pruned is fetched back from the node that holds it
+    first (and checked against its recorded checksum).
+
+    \b
+    Examples:
+      fhcli backups myapp
+      fhcli backup-restore myapp 12
+      fhcli backup-restore myapp 12 --no-env
+    """
+    if not yes:
+        click.confirm(f"Replace the volume contents of '{project}' with backup {backup_id}"
+                      + (" (and its env files)" if restore_env else "") + "?", abort=True)
+    data = _post(f"{_backup_path(project, str(backup_id))}/restore",
+                 json={"restore_env": restore_env})
+    console.print(f"[green]✓[/] {data.get('message', 'Restore launched')}")
+    ws_path = data.get("ws_path")
+    if not follow or not ws_path:
+        console.print(f"  Watch with: [bold]fhcli status {project}[/]")
+        return
+    code = asyncio.run(_install_ws(ws_path))
+    if code == 0:
+        console.print(f"\n[green]✓[/] Restored '{project}' from backup {backup_id}")
+    else:
+        console.print(f"\n[red]✗[/] Restore failed (exit {code})")
+        sys.exit(1)
 
 
 @cli.command("backups")
@@ -1994,8 +2061,8 @@ _CONFIG_OPTIONS = [
     click.option("--on-deploy/--no-on-deploy", default=None,
                  help="Back up after every successful deploy."),
     click.option("--target", default=None, metavar="NAME",
-                 help="Destination from the server's .env (see `fhcli backup-targets`). "
-                      "Pass '' for local-only."),
+                 help="Destination from the server's .env, or a node as node:<name> (see "
+                      "`fhcli backup-targets`). Pass '' for local-only."),
     click.option("--keep", type=int, default=None, metavar="N",
                  help="How many archives to keep on the server."),
     click.option("--keep-remote", type=int, default=None, metavar="N",
@@ -2025,6 +2092,7 @@ def backup_config(project: str, enabled: bool, disable: bool, cron, on_deploy, t
     Examples:
       fhcli backup-config myapp
       fhcli backup-config myapp --enable --cron '0 3 * * *' --target offsite --keep 7
+      fhcli backup-config myapp --enable --cron '0 3 * * *' --target node:box1 --keep-remote 14
       fhcli backup-config myapp --enable --on-deploy
     """
     body = _config_body(enabled, disable, cron, on_deploy, target, keep, keep_remote, volumes)
@@ -2035,10 +2103,12 @@ def backup_config(project: str, enabled: bool, disable: bool, cron, on_deploy, t
 
 @cli.command("backup-targets")
 def backup_targets():
-    """List the backup destinations declared in the server's .env.
+    """List the backup destinations: the server's .env ones and every node.
 
     Credentials never leave the server — this shows names, types and hosts only. Add a
     destination by editing the server's .env (see .env.example) and restarting freeholdy.
+    Every registered FreeholdyNode is a destination named node:<name> with nothing to
+    configure.
 
     \b
     Example:
@@ -2056,9 +2126,11 @@ def backup_targets():
     table.add_column("Type", min_width=6)
     table.add_column("Host", min_width=18)
     table.add_column("Path", min_width=14)
-    table.add_column("Auth", min_width=10)
+    table.add_column("Auth / state", min_width=10)
     for t in targets:
         auth = "ssh key" if t.get("has_ssh_key") else ("password" if t.get("has_password") else "[dim]none[/]")
+        if t.get("type") == "node":
+            auth = "[green]● online[/]" if t.get("online") else "[red]● offline[/]"
         host = t.get("host", "") + (f":{t['port']}" if t.get("port") else "")
         table.add_row(t["name"], t["type"], f"{t.get('user') + '@' if t.get('user') else ''}{host}",
                       t.get("path") or "[dim]—[/]", auth)

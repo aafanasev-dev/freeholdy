@@ -37,6 +37,7 @@ CREATE TABLE backups (
 	remote_status VARCHAR NOT NULL, 
 	remote_path VARCHAR, 
 	created_at DATETIME, 
+	local_present BOOLEAN NOT NULL DEFAULT 1, 
 	PRIMARY KEY (id), 
 	FOREIGN KEY(project_id) REFERENCES projects (id)
 );

@@ -90,7 +90,7 @@ func Tick(now time.Time) int {
 				reportScheduleError(c, err)
 				return
 			}
-			if _, err := CreateBackup(c.ProjectID, "scheduled", nil, nil, nil); err != nil {
+			if _, err := CreateBackup(c.ProjectID, "scheduled", nil, nil, nil, nil); err != nil {
 				reportScheduleError(c, err)
 				return
 			}

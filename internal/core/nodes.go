@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/aafanasev-dev/freeholdy/internal/host"
 	"github.com/aafanasev-dev/freeholdy/internal/models"
 	"github.com/aafanasev-dev/freeholdy/internal/nodeapi"
+	"github.com/aafanasev-dev/freeholdy/internal/services/backuptargets"
 	"github.com/aafanasev-dev/freeholdy/internal/services/wg"
 	"github.com/aafanasev-dev/freeholdy/internal/validate"
 )
@@ -41,6 +43,7 @@ var (
 // background: a missing wireguard-tools must not stop the API from starting).
 func InitNodes() {
 	NodeHost = nodeHost
+	backuptargets.NodeTargets = nodeBackupTargets
 	if config.S.WGDisabled {
 		return
 	}
@@ -86,6 +89,26 @@ func forgetRemote(id int64) {
 	remotesMu.Lock()
 	delete(remotes, id)
 	remotesMu.Unlock()
+}
+
+// NodeBackupDir is where a node keeps the backup archives sent to it: one flat directory
+// under the node's mirrored DATA_DIR (the agent may write there).
+func NodeBackupDir() string { return filepath.Join(absDir(config.S.DataDir), "node-backups") }
+
+// nodeBackupTargets makes every registered node a backup destination, `node:<name>`.
+func nodeBackupTargets() []*backuptargets.Target {
+	nodes, err := ListNodeStatus()
+	if err != nil {
+		return nil
+	}
+	out := make([]*backuptargets.Target, 0, len(nodes))
+	for _, st := range nodes {
+		out = append(out, &backuptargets.Target{
+			Name: backuptargets.NodeTargetName(st.Node.Name), Type: "node", Host: st.Node.Name,
+			Path: NodeBackupDir(), Node: nodeHost(st.Node.ID), Online: st.Status == "connected",
+		})
+	}
+	return out
 }
 
 // NodeRemote is the agent client of a node.
@@ -398,6 +421,11 @@ func RemoveNode(name string) error {
 	}
 	if c, _ := models.CountNodeProjects(DB, n.ID); c > 0 {
 		return apierr.New(http.StatusBadRequest, fmt.Sprintf("Node '%s' still runs %d project(s) — remove them first", name, c))
+	}
+	if scopes, _ := models.BackupConfigsTargeting(DB, backuptargets.NodeTargetName(name)); len(scopes) > 0 {
+		return apierr.New(http.StatusBadRequest, fmt.Sprintf(
+			"Node '%s' is the backup destination of %s — point them elsewhere first (fhcli backup-config … --target)",
+			name, strings.Join(scopes, ", ")))
 	}
 	if err := models.DeleteNode(DB, n.ID); err != nil {
 		return err

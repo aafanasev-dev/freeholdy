@@ -227,3 +227,36 @@ func TestMigrateAddsNodeUpdateColumns(t *testing.T) {
 		t.Fatalf("second migrate: changed=%v err=%v", changed, err)
 	}
 }
+
+// A backups table from before node targets gains local_present, true for every row.
+func TestMigrateAddsBackupLocalPresent(t *testing.T) {
+	conn := openTemp(t)
+	if err := Prepare(conn, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`DROP TABLE backups`,
+		`CREATE TABLE backups (id INTEGER PRIMARY KEY, project_id INTEGER, version INTEGER,
+			kind VARCHAR NOT NULL DEFAULT 'manual', imported BOOLEAN NOT NULL DEFAULT 0, filename VARCHAR NOT NULL,
+			size_bytes INTEGER, sha256 VARCHAR, has_images BOOLEAN NOT NULL DEFAULT 0,
+			has_volumes BOOLEAN NOT NULL DEFAULT 0, has_env BOOLEAN NOT NULL DEFAULT 0,
+			has_project BOOLEAN NOT NULL DEFAULT 0, status VARCHAR NOT NULL DEFAULT 'creating',
+			message TEXT NOT NULL DEFAULT '', target_name VARCHAR, remote_status VARCHAR NOT NULL DEFAULT 'none',
+			remote_path VARCHAR, created_at DATETIME)`,
+		`INSERT INTO backups (id, filename) VALUES (1, 'a.tar')`,
+	} {
+		if _, err := conn.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if changed, err := Migrate(conn, nil); err != nil || !changed {
+		t.Fatalf("migrate: changed=%v err=%v", changed, err)
+	}
+	var local int
+	if err := conn.QueryRow(`SELECT local_present FROM backups WHERE id = 1`).Scan(&local); err != nil || local != 1 {
+		t.Fatalf("existing row: local_present=%d err=%v", local, err)
+	}
+	if changed, err := Migrate(conn, nil); err != nil || changed {
+		t.Fatalf("second migrate: changed=%v err=%v", changed, err)
+	}
+}

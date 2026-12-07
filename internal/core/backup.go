@@ -484,7 +484,7 @@ func PruneLocal(p *models.Project, log func(string)) error {
 	}
 	var kept []*models.Backup
 	for _, b := range all {
-		if b.Status == "ok" {
+		if b.Status == "ok" && b.LocalPresent {
 			kept = append(kept, b)
 		}
 	}
@@ -498,8 +498,17 @@ func PruneLocal(p *models.Project, log func(string)) error {
 	scope := ScopeName(p)
 	for i := 0; i < len(kept)-cfg.KeepLocal; i++ {
 		old := kept[i]
-		logf(log, "── pruning local backup %s (keep_local %d) ──", old.Filename, cfg.KeepLocal)
 		os.Remove(BackupPath(scope, old.Filename))
+		if old.RemoteStatus == "ok" && models.Deref(old.TargetName) != "" {
+			// The target still holds it: keep the row so it can be fetched back.
+			logf(log, "── pruning local copy of %s (keep_local %d) — kept at %s ──", old.Filename, cfg.KeepLocal, *old.TargetName)
+			old.LocalPresent = false
+			if err := old.Save(DB); err != nil {
+				return err
+			}
+			continue
+		}
+		logf(log, "── pruning local backup %s (keep_local %d) ──", old.Filename, cfg.KeepLocal)
 		if err := models.DeleteBackup(DB, old.ID); err != nil {
 			return err
 		}
@@ -533,12 +542,24 @@ func PruneRemote(p *models.Project, log func(string)) error {
 		}
 	}
 	sort.Strings(ours)
+	rows, _ := ListBackups(p)
 	for i := 0; i < len(ours)-cfg.KeepRemote; i++ {
 		removed, m := target.DeleteRemote(ours[i])
-		if removed {
-			logf(log, "── pruning remote %s: %s", ours[i], m)
-		} else {
+		if !removed {
 			logf(log, "  ~ remote prune failed for %s: %s", ours[i], m)
+			continue
+		}
+		logf(log, "── pruning remote %s: %s", ours[i], m)
+		for _, b := range rows {
+			if b.Filename != ours[i] || models.Deref(b.TargetName) != target.Name {
+				continue
+			}
+			if b.LocalPresent {
+				b.RemoteStatus = "pruned"
+				b.Save(DB)
+			} else { // no copy left anywhere
+				models.DeleteBackup(DB, b.ID)
+			}
 		}
 	}
 	return nil
@@ -552,9 +573,10 @@ type ValueError struct{ Msg string }
 func (e *ValueError) Error() string { return e.Msg }
 
 // CreateBackup builds an archive for a project (nil = the database) and ships it when a
-// target is configured. includeVolumes/upload nil fall back to the scope's config.
-// Returns the job key.
-func CreateBackup(projectID *int64, kind string, version *int, includeVolumes, upload *bool) (string, error) {
+// target is configured. includeVolumes/upload nil fall back to the scope's config; a
+// non-nil target overrides the configured destination for this one archive ("" = keep it
+// local) and implies upload. Returns the job key.
+func CreateBackup(projectID *int64, kind string, version *int, includeVolumes, upload *bool, target *string) (string, error) {
 	var p *models.Project
 	if projectID != nil {
 		var err error
@@ -574,7 +596,17 @@ func CreateBackup(projectID *int64, kind string, version *int, includeVolumes, u
 	if includeVolumes != nil {
 		incl = *includeVolumes
 	}
-	hasTarget := cfg.TargetName != nil && *cfg.TargetName != ""
+	targetName := cfg.TargetName
+	if target != nil {
+		name := strings.TrimSpace(*target)
+		if name != "" && backuptargets.Get(name) == nil {
+			return "", &ValueError{fmt.Sprintf("Unknown backup target '%s'", name)}
+		}
+		targetName = &name
+		t := name != ""
+		upload = &t
+	}
+	hasTarget := targetName != nil && *targetName != ""
 	up := hasTarget
 	if upload != nil {
 		up = *upload
@@ -601,7 +633,7 @@ func CreateBackup(projectID *int64, kind string, version *int, includeVolumes, u
 	row := &models.Backup{ProjectID: projectIDPtr(p), Version: resolved, Kind: kind, Filename: filename,
 		Status: "creating", RemoteStatus: "none"}
 	if up {
-		row.TargetName = cfg.TargetName
+		row.TargetName = targetName
 		if hasTarget {
 			row.RemoteStatus = "pending"
 		}
@@ -1229,9 +1261,69 @@ func applyEnvFromArchive(p *models.Project, envs map[string]string, log func(str
 	return err
 }
 
-// RestoreData puts an archive's volume contents and env files back, then brings the
-// containers up, under the project's deploy job key.
-func RestoreData(projectID, backupID int64) (string, error) {
+// RestoreProblem says why a backup row cannot be restored from ("" = it can). An archive
+// pruned locally is fine as long as its target can hand it back.
+func RestoreProblem(row *models.Backup) string {
+	if row.Status != "ok" {
+		return fmt.Sprintf("backup %d is not usable (status %s)", row.ID, row.Status)
+	}
+	if row.LocalPresent {
+		return ""
+	}
+	name := deref(row.TargetName)
+	t := backuptargets.Get(name)
+	switch {
+	case t == nil:
+		return fmt.Sprintf("backup %d is no longer on this server and its target '%s' does not exist any more", row.ID, name)
+	case !t.CanDownload():
+		return fmt.Sprintf("backup %d is only at %s target '%s', which freeholdy cannot fetch back — download it from there and upload it (fhcli backup-upload)", row.ID, t.Type, name)
+	}
+	return ""
+}
+
+// ensureLocal returns the archive's local path, fetching it back from its target first
+// when local retention removed it (and checking it against the recorded sha256).
+func ensureLocal(p *models.Project, row *models.Backup, log func(string)) (string, error) {
+	path := BackupPath(ScopeName(p), row.Filename)
+	if row.LocalPresent && fileExists(path) {
+		return path, nil
+	}
+	name := deref(row.TargetName)
+	t := backuptargets.Get(name)
+	if t == nil || !t.CanDownload() || row.RemoteStatus != "ok" {
+		if row.LocalPresent {
+			return "", fmt.Errorf("backup archive is gone from disk (%s)", path)
+		}
+		return "", errors.New(RestoreProblem(row))
+	}
+	logf(log, "── fetching %s from %s ──", row.Filename, name)
+	ok, msg := t.Download(row.Filename, path)
+	if !ok {
+		return "", errors.New(msg)
+	}
+	if row.SHA256 != nil && *row.SHA256 != "" {
+		sum, err := sha256File(path)
+		if err != nil {
+			os.Remove(path)
+			return "", err
+		}
+		if sum != *row.SHA256 {
+			os.Remove(path)
+			return "", fmt.Errorf("fetched archive does not match its checksum (got %s, want %s)", sum, *row.SHA256)
+		}
+	}
+	row.LocalPresent = true
+	if err := row.Save(DB); err != nil {
+		return "", err
+	}
+	logf(log, "── fetched %s ──", row.Filename)
+	return path, nil
+}
+
+// RestoreData puts an archive's volume contents (and, with restoreEnv, its env files)
+// back, then brings the containers up, under the project's deploy job key. An archive
+// kept only at a node is fetched back first, inside the job.
+func RestoreData(projectID, backupID int64, restoreEnv bool) (string, error) {
 	p, err := models.GetProjectByID(DB, projectID)
 	if err != nil {
 		return "", err
@@ -1246,15 +1338,25 @@ func RestoreData(projectID, backupID int64) (string, error) {
 	if row == nil {
 		return "", &ValueError{fmt.Sprintf("backup %d not found for project '%s'", backupID, p.Name)}
 	}
-	tarPath := BackupPath(p.Name, row.Filename)
+	if msg := RestoreProblem(row); msg != "" {
+		return "", &ValueError{msg}
+	}
+	if !row.HasVolumes && !(restoreEnv && row.HasEnv) {
+		return "", &ValueError{fmt.Sprintf("backup %d holds no volumes%s — nothing to restore", backupID,
+			map[bool]string{true: " (and env restore was not asked for)", false: " and no env"}[row.HasEnv])}
+	}
 	jobKey := RestoreJobKey(p)
 	logPath := registerMulti(jobKey, "backup_restore", []string{"backup-restore", p.Name, fmt.Sprint(backupID)})
 	go func() {
 		log := func(msg string) { appendLog(logPath, msg) }
 		workDir := filepath.Join(BackupDir(p.Name), ".restore-"+randHex(8))
 		defer os.RemoveAll(workDir)
-		if err := runRestorePhases(projectID, p.Name, p.DeployMode, deref(p.ContainerName), tarPath,
-			absProjectDir(p.Name), workDir, jobKey, logPath, log); err != nil {
+		tarPath, err := ensureLocal(p, row, log)
+		if err == nil {
+			err = runRestorePhases(projectID, p.Name, p.DeployMode, deref(p.ContainerName), tarPath,
+				absProjectDir(p.Name), workDir, jobKey, logPath, restoreEnv, log)
+		}
+		if err != nil {
 			logf(log, "── data restore failed: %v ──", err)
 			finishCode(jobKey, 1, false)
 			return
@@ -1265,11 +1367,16 @@ func RestoreData(projectID, backupID int64) (string, error) {
 }
 
 // runRestorePhases: stop → restore volumes + env → start.
-func runRestorePhases(projectID int64, name, mode, container, tarPath, projectDir, workDir, jobKey, logPath string, log func(string)) error {
+func runRestorePhases(projectID int64, name, mode, container, tarPath, projectDir, workDir, jobKey, logPath string,
+	restoreEnv bool, log func(string)) error {
 	logf(log, "── restoring data from %s ──", filepath.Base(tarPath))
 	entries, envs, err := restoreDataMembers(tarPath, workDir, log)
 	if err != nil {
 		return err
+	}
+	if !restoreEnv && len(envs) > 0 {
+		logf(log, "  ~ env files in the archive left alone (%d) — restore_env is off", len(envs))
+		envs = nil
 	}
 	var matched []volumeMatch
 	if p, _ := models.GetProjectByID(DB, projectID); p != nil {
@@ -1323,9 +1430,9 @@ func restoreVersionData(projectID, backupID int64, jobKey string, log func(strin
 		logf(log, "── no usable backup %d — volume data left as it is ──", backupID)
 		return
 	}
-	tarPath := BackupPath(p.Name, row.Filename)
-	if !fileExists(tarPath) {
-		logf(log, "── backup archive is gone from disk (%s) — volume data left as it is ──", tarPath)
+	tarPath, err := ensureLocal(p, row, log)
+	if err != nil {
+		logf(log, "── %v — volume data left as it is ──", err)
 		return
 	}
 	logPath := ""
@@ -1342,7 +1449,7 @@ func restoreVersionData(projectID, backupID int64, jobKey string, log func(strin
 		}
 	}()
 	if err := runRestorePhases(projectID, p.Name, p.DeployMode, deref(p.ContainerName), tarPath,
-		absProjectDir(p.Name), workDir, jobKey, logPath, log); err != nil {
+		absProjectDir(p.Name), workDir, jobKey, logPath, true, log); err != nil {
 		logf(log, "── data restore failed: %v — the version itself is active ──", err)
 	}
 }
@@ -1358,7 +1465,7 @@ func AfterDeploy(projectID int64, version int) bool {
 	if err != nil || !(cfg.Enabled && cfg.OnDeploy) {
 		return false
 	}
-	_, err = CreateBackup(&projectID, "deploy", &version, nil, nil)
+	_, err = CreateBackup(&projectID, "deploy", &version, nil, nil, nil)
 	return err == nil
 }
 
