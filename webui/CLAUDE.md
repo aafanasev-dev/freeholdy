@@ -149,7 +149,11 @@ Things that require reading the whole file to understand:
   - **update** when there are `candidates`;
   - **updating…** while running;
   - **reload page** once `done` *and* `/health` answers;
-  - **update failed** otherwise.
+  - **update failed** otherwise;
+  - **check updates** when none of the above applies (no candidates). It sends
+    `GET /system/update?refresh=1`, which makes the server fetch origin now. Candidates turn
+    the slot into **update** by themselves; otherwise "up to date · vX" (green) or
+    "check failed: …" (red) shows in its place for 6 s.
 
   `done` and `failed` only count when `finished_at` is newer than `PAGE_LOADED_AT` (an old
   result in the state files is not news). `UpdateModal` has two phases. Confirm picks between

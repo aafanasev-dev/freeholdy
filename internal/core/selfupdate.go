@@ -93,14 +93,23 @@ var fetchState struct {
 	at      time.Time
 	err     string
 	running bool
+	done    chan struct{} // closed when the in-flight fetch ends; nil while none runs
 }
 
-// fetchOrigin runs `git fetch` and records when and how it went.
+// fetchWaitCap bounds how long a forced check waits for a fetch.
+var fetchWaitCap = 20 * time.Second
+
+// fetchOrigin runs `git fetch` and records when and how it went, ending the in-flight
+// state in the same critical section so a fetch started right after keeps its own done.
 func fetchOrigin() {
 	r := git("fetch", "--tags", "--prune", "origin")
 	fetchState.Lock()
 	defer fetchState.Unlock()
 	fetchState.running = false
+	if fetchState.done != nil {
+		close(fetchState.done)
+		fetchState.done = nil
+	}
 	fetchState.at = time.Now()
 	fetchState.err = ""
 	if !r.OK() {
@@ -112,24 +121,23 @@ func fetchOrigin() {
 }
 
 // maybeFetch starts a background fetch when the last one is older than updateFetchEvery;
-// with wait it also waits for it (up to 20 s). A request never blocks on the network
-// otherwise: it answers from the refs already fetched.
+// with wait it also waits (up to fetchWaitCap) for the fetch in flight — the one it
+// started, or one a poll had already started, whose result is just as fresh. A request
+// never blocks on the network otherwise: it answers from the refs already fetched.
 func maybeFetch(force, wait bool) {
 	fetchState.Lock()
 	due := force || time.Since(fetchState.at) > updateFetchEvery
-	start := due && !fetchState.running
-	if start {
+	if due && !fetchState.running {
 		fetchState.running = true
+		fetchState.done = make(chan struct{})
+		go fetchOrigin()
 	}
+	done := fetchState.done
 	fetchState.Unlock()
-	if start {
-		done := make(chan struct{})
-		go func() { fetchOrigin(); close(done) }()
-		if wait {
-			select {
-			case <-done:
-			case <-time.After(20 * time.Second):
-			}
+	if wait && done != nil {
+		select {
+		case <-done:
+		case <-time.After(fetchWaitCap):
 		}
 	}
 }

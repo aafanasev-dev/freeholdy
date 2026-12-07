@@ -181,3 +181,41 @@ func TestStartUpdate(t *testing.T) {
 		t.Fatalf("after a failed launch status = %s", after.Status)
 	}
 }
+
+// A forced check that finds a fetch already in flight (a poll started it) waits for that
+// fetch instead of answering at once from the refs it is about to replace.
+func TestMaybeFetchWaitsForInFlightFetch(t *testing.T) {
+	done := make(chan struct{})
+	fetchState.Lock()
+	fetchState.running, fetchState.done = true, done
+	fetchState.Unlock()
+	defer func() {
+		fetchState.Lock()
+		fetchState.running, fetchState.done = false, nil
+		fetchState.Unlock()
+	}()
+
+	returned := make(chan struct{})
+	go func() { maybeFetch(true, true); close(returned) }()
+	select {
+	case <-returned:
+		t.Fatal("maybeFetch returned before the in-flight fetch ended")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(done)
+	select {
+	case <-returned:
+	case <-time.After(2 * time.Second):
+		t.Fatal("maybeFetch did not return once the in-flight fetch ended")
+	}
+
+	// Without wait it never blocks, in flight or not.
+	fetchState.Lock()
+	fetchState.done = make(chan struct{})
+	fetchState.Unlock()
+	start := time.Now()
+	maybeFetch(true, false)
+	if time.Since(start) > time.Second {
+		t.Fatal("maybeFetch without wait blocked")
+	}
+}

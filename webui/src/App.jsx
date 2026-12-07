@@ -4277,10 +4277,36 @@ const Dashboard = ({ token, onLogout }) => {
   // Polled every 15 min, every 2 s while an update runs. The service is stopped mid-update,
   // so a failed poll then means "restarting", not "gone" — the last state is kept and
   // marked unreachable. An older server without the route just never shows the button.
+  // Returns the response (null on failure) so "check updates" can tell what it found.
   const fetchUpdate = useCallback(async (refresh = false) => {
-    try { setUpdate(await client.get(`/system/update${refresh ? "?refresh=1" : ""}`)); }
-    catch { setUpdate(u => (u?.status === "running" ? { ...u, unreachable: true } : u)); }
+    try {
+      const d = await client.get(`/system/update${refresh ? "?refresh=1" : ""}`);
+      setUpdate(d);
+      return d;
+    } catch {
+      setUpdate(u => (u?.status === "running" ? { ...u, unreachable: true } : u));
+      return null;
+    }
   }, [client]);
+  // "check updates": ?refresh=1 makes the server fetch origin now (waiting up to 20 s, also
+  // for a fetch a poll already started). Candidates turn the slot into "update" by
+  // themselves; otherwise the outcome is shown in its place for a few seconds.
+  const [checking, setChecking] = useState(false);
+  const [checkMsg, setCheckMsg] = useState(null);   // { text, error }
+  const checkMsgTimer = useRef(null);
+  useEffect(() => () => clearTimeout(checkMsgTimer.current), []);
+  const checkUpdates = async () => {
+    setChecking(true);
+    const d = await fetchUpdate(true);
+    setChecking(false);
+    if (d?.candidates?.length > 0) return;
+    const msg = !d ? { text: "check failed — the server did not answer", error: true }
+      : d.fetch_error ? { text: `check failed: ${d.fetch_error}`, error: true }
+      : { text: `up to date · v${d.current?.version || "?"}`, error: false };
+    setCheckMsg(msg);
+    clearTimeout(checkMsgTimer.current);
+    checkMsgTimer.current = setTimeout(() => setCheckMsg(null), 6000);
+  };
   const updateRunning = update?.status === "running";
   // The top bar's api dot follows the update: down while the service restarts, re-checked
   // as soon as the update is over (which is what turns the button into "reload page").
@@ -4309,7 +4335,14 @@ const Dashboard = ({ token, onLogout }) => {
     : update.candidates?.length > 0
       ? <Btn sm v="blue" onClick={() => setShowUpdate(true)}
              title={update.candidates.map(c => `${c.ref}: v${update.current?.version} → v${c.version || "?"} · ${c.ahead} commit${c.ahead === 1 ? "" : "s"}`).join("\n")}>update</Btn>
-    : null;
+    : checkMsg
+      ? <span title={checkMsg.text}
+              style={{ color: checkMsg.error ? C.red : C.green, fontFamily: C.ff, fontSize: "12px",
+                       maxWidth: "320px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          {checkMsg.text}
+        </span>
+    : <Btn sm v="ghost" busy={checking} onClick={checkUpdates}
+           title="Ask the server to fetch origin now and look for a newer version">check updates</Btn>;
 
   // Stop/ssl poll the project-level status endpoint; compose down has its own path.
   // (Deploys, exec, and installs stream over WebSockets, not polled.)
