@@ -109,7 +109,7 @@ if [[ "$PHASE" == "pre" ]]; then
 
     # ── Data folder: detect a cluster left by an earlier install with this name ──
     PG_DATA_DIR="${DATA_DIR}/postgresql/${PROJECT_NAME}"
-    # ctl.sh's credential JSONs (/home/projects in the container). A sibling tree rather
+    # cmd.sh's credential JSONs (/home/projects in the container). A sibling tree rather
     # than postgresql/{project}-projects, which a project named "{project}-projects" owns.
     PG_PROJECTS_DIR="${DATA_DIR}/postgresql-projects/${PROJECT_NAME}"
     KEEP_CLUSTER=0
@@ -128,7 +128,7 @@ if [[ "$PHASE" == "pre" ]]; then
                     if [[ "$CONFIRM" == "$PROJECT_NAME" ]]; then
                         docker run --rm -v "${PG_DATA_DIR}:/d" alpine \
                             sh -c 'find /d -mindepth 1 -delete && chown '"$(id -u):$(id -g)"' /d'
-                        # ctl.sh's credential files belong to the wiped cluster too.
+                        # cmd.sh's credential files belong to the wiped cluster too.
                         if [[ -d "$PG_PROJECTS_DIR" ]]; then
                             docker run --rm -v "${PG_PROJECTS_DIR}:/d" alpine \
                                 sh -c 'find /d -mindepth 1 -delete'
@@ -260,7 +260,7 @@ if [[ "$PHASE" == "pre" ]]; then
     [[ "$SNI_JSON" == true ]] && echo "  SNI : ${HOST}:${SNI_PORT}"
     [[ -n "$PUBLIC_PORT" ]]  && echo "  Port: ${HOST}:${PUBLIC_PORT}"
     echo "Data folder: ${PG_DATA_DIR}"
-    echo "App databases: docker exec -it freeholdy_${PROJECT_NAME}_db /home/ctl.sh add myapp"
+    echo "App databases: web UI → manage, or fhcli cmd ${PROJECT_NAME} databases.create name=myapp"
     echo "Connection strings will be saved to ${CREDS_FILE}."
     exit 0
 fi
@@ -335,5 +335,7 @@ echo "Open TCP port(s) ${FW_PORTS[*]} in your firewall (cloud firewall and ufw, 
 echo "Data lives in ${PG_DATA_DIR} and is KEPT when the project is deleted."
 echo ""
 echo "One database + user per app (credentials land in /home/projects/<name>.json):"
-echo "  docker exec -it ${DB_CONTAINER} /home/ctl.sh add myapp      # also: list, remove myapp"
+echo "  the web UI's ⚙ manage on this project, or:"
+echo "  fhcli cmd ${PROJECT_NAME} databases.create name=myapp      # also: databases.list, databases.remove"
+echo "  docker exec ${DB_CONTAINER} /cmd.sh help"
 exit 0

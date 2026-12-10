@@ -35,21 +35,23 @@ The admin credentials and ready-to-paste settings are saved to `kafka-credential
 
 **Server prerequisite:** nginx's stream module must be wired in. `install.sh` and `update.sh` do this automatically. If it was skipped, run `sudo bash scripts/setup_nginx_stream.sh` from the freeholdy directory.
 
-## Users for your apps (`ctl.sh`)
+## Users for your apps (**⚙ manage**)
 
-One broker can serve many apps. Each install has a small manager script at `/home/ctl.sh` in the container. Open a shell on the `broker` service (the **exec** action in the web UI), or run it from the server:
+One broker can serve many apps. Open **⚙ manage** on the project card in the web UI: the *users* tab lists, adds and removes them and shows their client settings, the *topics* tab lists every topic. The same commands work from the CLI and inside the container (`/cmd.sh`, freeholdy's plugin command interface):
 
 ```bash
-docker exec -it freeholdy_<project>_broker /home/ctl.sh add shop                   # new user "shop"
-docker exec -it freeholdy_<project>_broker /home/ctl.sh list                       # users
-docker exec -it freeholdy_<project>_broker /home/ctl.sh remove shop                # drop the user, keep topics
-docker exec -it freeholdy_<project>_broker /home/ctl.sh remove shop --delete-topics
+fhcli cmd <project> users.add name=shop                    # new user "shop"
+fhcli cmd <project> users.list                             # users
+fhcli cmd <project> users.credentials name=shop
+fhcli cmd <project> users.remove name=shop                 # drop the user, keep topics
+fhcli cmd <project> users.remove name=shop delete_topics   # …and its topics
+docker exec freeholdy_<project>_broker /cmd.sh help        # the same, by hand (prints JSON)
 ```
 
-- **`add NAME`** creates a SCRAM-SHA-512 user `NAME` with a random password. Access is denied by default on this broker. The new user is allowed everything on **topics, consumer groups and transactional ids whose names start with `NAME.`**, and nothing else. So `shop` may create and use `shop.orders` with the group `shop.billing`, but it cannot see `blog.posts`. The trailing dot keeps `shop` away from `shopping.*`.
-- The credentials are saved to **`/home/projects/NAME.json`** (mode 600): `user`, `password`, `mechanism`, `bootstrap`, the prefixes, and a ready-to-use `java_properties` block. Read it with `docker exec freeholdy_<project>_broker cat /home/projects/NAME.json`.
-- **`remove NAME`** deletes the user, its ACLs and the JSON file. Its topics are **kept** unless you add `--delete-topics`, which deletes every `NAME.*` topic for good.
-- **`list`** shows every user except the admin, and whether a credentials file exists.
+- **`users.add`** creates a SCRAM-SHA-512 user `NAME` with a random password. Access is denied by default on this broker. The new user is allowed everything on **topics, consumer groups and transactional ids whose names start with `NAME.`**, and nothing else. So `shop` may create and use `shop.orders` with the group `shop.billing`, but it cannot see `blog.posts`. The trailing dot keeps `shop` away from `shopping.*`.
+- The credentials are saved to **`/home/projects/NAME.json`** (mode 600): `user`, `password`, `mechanism`, `bootstrap`, the prefixes, and a ready-to-use `java_properties` block. Read it with **`users.credentials`**.
+- **`users.remove`** deletes the user, its ACLs and the JSON file. Its topics are **kept** unless you tick *delete_topics*, which deletes every `NAME.*` topic for good.
+- **`users.list`** shows every user except the admin, and whether a credentials file exists.
 
 The admin user chosen during the install is a super user: it can do everything, including creating topics with any name. Use it for administration, not in apps.
 

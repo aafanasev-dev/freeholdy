@@ -22,9 +22,10 @@
 # entrypoint copies ./tls into /run/pgtls as root with the right owner/mode, then hands
 # off to the stock entrypoint. ($$ escapes compose interpolation.)
 #
-# App databases: ./ctl.sh is installed as /home/ctl.sh (exec bit set by the entrypoint,
-# whatever mode staging left it with). `ctl.sh add NAME` creates a database + a user that can
-# connect to it only, and saves credentials to /home/projects/NAME.json. /home/projects is the
+# App databases: ./cmd.sh is installed as /cmd.sh (exec bit set by the entrypoint, whatever
+# mode staging left it with) — freeholdy's plugin command interface (plugins/CMD_SH.md), found
+# through the label freeholdy.cmd. `cmd.sh databases.create --name NAME` creates a database +
+# a user that can connect to it only, and saves credentials to /home/projects/NAME.json. /home/projects is the
 # named volume `projects`, a bind of ${PG_PROJECTS_DIR} = {DATA_DIR}/postgresql-projects/{project},
 # so the files survive the container being recreated. FH_PG_* tell it the public address.
 #
@@ -39,6 +40,7 @@ services:
       - "127.0.0.1::5432"
     labels:
       freeholdy.proxy: tcp
+      freeholdy.cmd: "1"
     environment:
       - POSTGRES_DB=${PG_DB}
       - POSTGRES_USER=${PG_USER}
@@ -50,7 +52,7 @@ services:
       - data:/var/lib/postgresql/data
       - projects:/home/projects
       - ./tls:/tls-src:ro
-      - ./ctl.sh:/ctl-src/ctl.sh:ro
+      - ./cmd.sh:/cmd-src/cmd.sh:ro
     entrypoint:
       - bash
       - -c
@@ -58,7 +60,7 @@ services:
         install -d -o postgres -g postgres -m 700 /run/pgtls &&
         install -o postgres -g postgres -m 600 /tls-src/server.key /run/pgtls/server.key &&
         install -o postgres -g postgres -m 644 /tls-src/server.crt /run/pgtls/server.crt &&
-        install -m 755 /ctl-src/ctl.sh /home/ctl.sh &&
+        install -m 755 /cmd-src/cmd.sh /cmd.sh &&
         chmod 700 /home/projects &&
         exec docker-entrypoint.sh "$$@"
       - --

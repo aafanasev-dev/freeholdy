@@ -53,6 +53,8 @@ sudo ln -s "$(pwd)/cli/fhcli.py" /usr/local/bin/fhcli   # from the repo root
 | `fhcli env-set PROJECT FILE [-s SERVICE]` | Upload `FILE` as that `.env` file (`-` reads stdin). Saved only — run `restart` to apply |
 | `fhcli env-clear PROJECT [-s SERVICE]` | Delete that `.env` file |
 | `fhcli exec PROJECT "COMMAND"` | Run a command inside the container |
+| `fhcli commands PROJECT` | List the **plugin commands** the project's `/cmd.sh` offers — users, databases, tokens, credentials (admin only) |
+| `fhcli cmd PROJECT COMMAND [key=value …] [-s SERVICE] [-y] [--json]` | Run one of them, e.g. `fhcli cmd pg databases.create name=shop`. A bool parameter is just its name; commands that declare a confirmation ask unless `-y` (admin only) |
 | `fhcli ssl PROJECT` | Issue / retry the SSL certificate |
 | `fhcli compose-down PROJECT` | `docker compose down` |
 | `fhcli compose-status PROJECT` | Last compose operation's status + logs |
@@ -330,6 +332,20 @@ fhcli plugin-add freeholdy-help mysite
 # Don't wait for build/run to finish
 fhcli plugin-add freeholdy-help mysite --no-follow
 fhcli status mysite          # check progress later
+```
+
+## Manage a plugin (`/cmd.sh`)
+
+Plugins ship a `/cmd.sh` that manages what lives inside them, described in
+[`plugins/CMD_SH.md`](../plugins/CMD_SH.md). The web UI's **⚙ manage** window and these two
+commands are generated from what the script declares:
+
+```bash
+fhcli commands pg                                  # what pg's /cmd.sh offers
+fhcli cmd pg databases.create name=shop            # credentials are printed
+fhcli cmd pg databases.list
+fhcli cmd pg databases.credentials name=shop --json
+fhcli cmd kafka users.remove name=shop delete_topics -y
 ```
 
 ## Deploy from a git repository

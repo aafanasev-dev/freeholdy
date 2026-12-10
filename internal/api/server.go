@@ -89,6 +89,7 @@ func New(conn *sql.DB) *Server {
 	s.registerPlugins()
 	s.registerGitSystem()
 	s.registerNodes()
+	s.registerCommands()
 	return s
 }
 

@@ -5819,6 +5819,34 @@
      "system"
     ]
    }
+  },
+  "/projects/{project_name}/commands": {
+   "get": {
+    "operationId": "list_commands_projects__project_name__commands_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     }
+    },
+    "summary": "List Commands",
+    "tags": [
+     "commands"
+    ]
+   }
+  },
+  "/projects/{project_name}/commands/{command}": {
+   "post": {
+    "operationId": "run_command_projects__project_name__commands__command__post",
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Run Command",
+    "tags": [
+     "commands"
+    ]
+   }
   }
  }
 }

@@ -80,6 +80,7 @@ from rich.progress import (
     TransferSpeedColumn,
 )
 from rich.table import Table
+from rich.markup import escape as rich_escape
 from rich.text import Text
 
 # ── Load .env from the script's own directory ──────────────────────────────────
@@ -300,7 +301,8 @@ def _print_http_error(response: requests.Response):
         detail = response.json().get("detail", response.text)
     except Exception:
         detail = response.text
-    console.print(f"[bold red]HTTP {response.status_code}:[/] {detail}")
+    # escape: a detail may contain square brackets (a regex, a list) that rich would eat as markup.
+    console.print(f"[bold red]HTTP {response.status_code}:[/] {rich_escape(str(detail))}")
     # A 403 is authorization, not a bad request — the token is valid but the route is out of
     # its reach (a guest hitting an admin-only endpoint, or a project outside its scope).
     if response.status_code == 403:
@@ -2986,6 +2988,147 @@ def restart_project(project: str, follow: bool):
     result = _poll_status_path(status_path)
     _print_job_result(result, success_msg="Restarted", fail_msg="Restart failed")
     if result["status"] != "done":
+        sys.exit(1)
+
+
+# ── plugin commands (/cmd.sh) ────────────────────────────────────────────────────
+
+def _cmd_services(project: str) -> list:
+    """The project's containers that offer /cmd.sh commands (GET …/commands)."""
+    return _get(f"/projects/{project}/commands").get("services", [])
+
+
+@cli.command("commands")
+@click.argument("project")
+def list_commands(project: str):
+    """List the commands PROJECT's /cmd.sh offers (admin only).
+
+    Plugins ship a /cmd.sh (see plugins/CMD_SH.md) that manages what lives inside them —
+    users, databases, tokens, credentials. Run one with `fhcli cmd`.
+    """
+    services = _cmd_services(project)
+    if not services:
+        console.print(f"[yellow]{project} offers no commands[/] "
+                      "(no running container carries the freeholdy.cmd label).")
+        return
+    for svc in services:
+        where = f"service [cyan]{svc['service']}[/]" if svc.get("service") else "container"
+        caps = svc.get("capabilities")
+        title = (caps or {}).get("title") or project
+        console.print(f"\n[bold]{title}[/] — {where} [dim]{svc.get('container')}[/]")
+        if not caps:
+            console.print(f"  [red]{svc.get('error') or svc.get('status')}[/]")
+            continue
+        table = Table(box=box.SIMPLE, show_header=True, header_style="bold")
+        table.add_column("command", style="cyan", no_wrap=True)
+        table.add_column("params")
+        table.add_column("description")
+        for c in caps.get("commands", []):
+            params = []
+            for p in c.get("params", []):
+                t = p.get("type", "string")
+                s = p["name"] if t == "bool" else f"{p['name']}=<{'|'.join(p['options']) if t == 'select' else t}>"
+                params.append(s if p.get("required") else f"[{s}]")
+            table.add_row(c["name"], rich_escape(" ".join(params)), rich_escape(c.get("description") or c.get("title") or ""))
+        console.print(table)
+    console.print("[dim]Run one: fhcli cmd PROJECT COMMAND key=value …[/]")
+
+
+def _print_cmd_result(res: dict) -> None:
+    data, output = res.get("data"), res.get("output")
+    if res.get("message"):
+        console.print(rich_escape(res["message"]), highlight=False)
+    if output == "table" and isinstance(data, dict):
+        cols = data.get("columns") or []
+        table = Table(box=box.SIMPLE, show_header=True, header_style="bold")
+        for c in cols:
+            table.add_column(str(c))
+        for row in data.get("rows") or []:
+            table.add_row(*["-" if v is None else rich_escape(str(v)) for v in row])
+        if data.get("rows"):
+            console.print(table)
+    elif isinstance(data, dict):
+        width = max((len(k) for k in data), default=0)
+        for k, v in data.items():
+            v = "-" if v is None else (v if isinstance(v, str) else json.dumps(v))
+            if "\n" in v.rstrip("\n"):
+                console.print(f"[bold]{rich_escape(k)}[/]:", highlight=False)
+                click.echo("  " + v.rstrip("\n").replace("\n", "\n  "))
+            else:
+                console.print(f"[bold]{rich_escape(k.ljust(width))}[/]  {rich_escape(v)}", highlight=False, soft_wrap=True)
+    elif data is not None:
+        click.echo(json.dumps(data, indent=2))
+
+
+@cli.command("cmd")
+@click.argument("project")
+@click.argument("command")
+@click.argument("params", nargs=-1)
+@click.option("--service", "-s", default=None, help="Compose service whose /cmd.sh to run.")
+@click.option("--yes", "-y", is_flag=True, default=False, help="Skip the command's confirmation.")
+@click.option("--json", "as_json", is_flag=True, default=False, help="Print the raw result as JSON.")
+def run_command(project: str, command: str, params: tuple, service: str | None, yes: bool, as_json: bool):
+    """Run one /cmd.sh COMMAND in PROJECT, with PARAMS as key=value (admin only).
+
+    A bool parameter is just its name (or name=true / name=false). See the commands with
+    `fhcli commands PROJECT`. Secrets in the result are printed: this is an admin tool.
+
+    \b
+    Examples:
+      fhcli cmd pg databases.list
+      fhcli cmd pg databases.create name=shop
+      fhcli cmd pg databases.credentials name=shop --json
+      fhcli cmd kafka users.remove name=shop delete_topics -y
+    """
+    services = [s for s in _cmd_services(project)
+                if s.get("capabilities") and (service is None or s.get("service") == service)]
+    offering = [s for s in services
+                if any(c["name"] == command for c in s["capabilities"].get("commands", []))]
+    if not offering:
+        known = sorted({c["name"] for s in services for c in s["capabilities"].get("commands", [])})
+        console.print(f"[red]{project} has no command '{command}'[/]"
+                      + (f" — available: {', '.join(known)}" if known else ""))
+        sys.exit(1)
+    if len(offering) > 1:
+        names = ", ".join(s["service"] for s in offering)
+        console.print(f"[red]Several services offer '{command}' ({names}) — pick one with --service[/]")
+        sys.exit(1)
+    svc = offering[0]
+    spec = next(c for c in svc["capabilities"]["commands"] if c["name"] == command)
+    types = {p["name"]: p.get("type", "string") for p in spec.get("params", [])}
+
+    values: dict = {}
+    for item in params:
+        key, sep, val = item.partition("=")
+        if key not in types:
+            console.print(f"[red]Unknown parameter '{key}'[/] — '{command}' takes: "
+                          f"{', '.join(types) or 'none'}")
+            sys.exit(2)
+        if types[key] == "bool":
+            values[key] = (val.lower() in ("1", "true", "yes", "on")) if sep else True
+        elif not sep:
+            console.print(f"[red]Parameter '{key}' needs a value:[/] {key}=…")
+            sys.exit(2)
+        else:
+            values[key] = val
+
+    if spec.get("confirm") and not yes:
+        question = spec["confirm"]
+        for k, v in values.items():
+            question = question.replace("{" + k + "}", str(v))
+        click.confirm(question, abort=True)
+
+    body: dict = {"params": values}
+    if svc.get("service"):
+        body["service"] = svc["service"]
+    res = _post(f"/projects/{project}/commands/{urllib.parse.quote(command, safe='')}", json=body, timeout=150)
+    if as_json:
+        click.echo(json.dumps(res, indent=2))
+    elif res.get("ok"):
+        _print_cmd_result(res)
+    else:
+        console.print(f"[bold red]✗[/] {rich_escape(res.get('message') or 'failed')}", highlight=False)
+    if not res.get("ok"):
         sys.exit(1)
 
 

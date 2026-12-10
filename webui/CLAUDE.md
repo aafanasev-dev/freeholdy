@@ -226,6 +226,24 @@ Things that require reading the whole file to understand:
   `internal/api/backups.go` for its access check first: list and download may be called by
   anyone the panel is shown to, create/restore by an admin or a guest while `enabled`; admin-only calls must be
   behind `isAdmin` **and** must not be fetched unconditionally.
+- **Plugin commands live in `CommandsModal`** (admin only), opened by **⚙ manage** on the
+  `ProjectCard` header. The button shows only when `container.commands` or some
+  `services[].commands` is true: a running container labelled `freeholdy.cmd` ships a `/cmd.sh`.
+  The whole window is generated from `GET /projects/{n}/commands` (contract in
+  `../plugins/CMD_SH.md`):
+  - a service selector appears only when several containers offer commands;
+  - there is one tab per command `group`;
+  - the group's `auto` commands (lists) run when it opens, and again after any successful
+    command in it;
+  - every other command is a button that opens a form built from `params` by `CmdField`;
+  - `cmdFormError` checks the form client-side, mirroring the server.
+  - Results render through `CmdResult`. A table gets one button per `row_actions` entry: it
+    prefills the target command, and runs it when the row covers every parameter. An object
+    renders as key/value rows, and `secret` keys or columns go through `SecretVal`
+    (reveal + copy).
+  - A command's `confirm` uses `ConfirmModal`, never `window.confirm`.
+  - Runs are `POST /projects/{n}/commands/{command}` with `{service, params}`. A script failure
+    comes back as 200 `ok: false` and renders as `<Err>`.
 - **Container/job status is a fixed vocabulary** rendered by the `SC` (color) and `SI` (glyph)
   maps and the `<Tag>` component: `running | done | exited | aborted | error | no_image |
   not_found | no_job`. These mirror the server's synthesized states — keep the maps in sync if the

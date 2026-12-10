@@ -33,17 +33,30 @@ func isMissing(stderr string) bool {
 
 // ContainerStatus is running | exited | … | not_found | error.
 func ContainerStatus(h host.Host, name string) string {
-	r := run(h, "docker", "inspect", "--format", "{{.State.Status}}", name)
+	st, _ := ContainerState(h, name)
+	return st
+}
+
+// CmdLabel marks a container that ships the plugin command interface, /cmd.sh.
+const CmdLabel = "freeholdy.cmd"
+
+// ContainerState is ContainerStatus plus whether the container carries CmdLabel (any
+// value but "", "0" and "false"), read in the same docker inspect call.
+func ContainerState(h host.Host, name string) (status string, cmd bool) {
+	r := run(h, "docker", "inspect", "--format", `{{.State.Status}}|{{index .Config.Labels "`+CmdLabel+`"}}`, name)
 	if r.Code != 0 || r.Err != nil {
 		if isMissing(r.Stderr) {
-			return "not_found"
+			return "not_found", false
 		}
-		return "error"
+		return "error", false
 	}
-	if s := strings.TrimSpace(r.Stdout); s != "" {
-		return s
+	st, label, _ := strings.Cut(strings.TrimSpace(r.Stdout), "|")
+	label = strings.ToLower(strings.TrimSpace(label))
+	cmd = label != "" && label != "0" && label != "false" && label != "<no value>"
+	if st = strings.TrimSpace(st); st != "" {
+		return st, cmd
 	}
-	return "not_found"
+	return "not_found", false
 }
 
 // ContainerLogs is `docker logs --tail N`: (ok, output). A missing container reports

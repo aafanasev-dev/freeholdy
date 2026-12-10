@@ -1947,6 +1947,330 @@ const VersionsModal = ({ token, project, role, onClose, onStream, onRefresh }) =
   );
 };
 
+// ── Plugin commands modal (/cmd.sh) ───────────────────────────────────────────────
+// Generated entirely from what the project's /cmd.sh declares (GET /projects/{n}/commands,
+// contract in plugins/CMD_SH.md): a tab per command group; the group's `auto` commands
+// (lists) run on open and after every successful command in the group; every other command
+// is a button that opens a form built from its `params`. Table rows carry the command's
+// `row_actions`. Keys or columns named in a result's `secret` are masked behind reveal/copy.
+// Admin only (the server 403s a guest) — ProjectCard shows the button only to admins, and
+// only while some running container carries the freeholdy.cmd label (`commands` flag).
+const SecretVal = ({ value }) => {
+  const [shown, setShown] = useState(false);
+  const [copied, setCopied] = useState(false);
+  if (value == null || value === "") return <span style={{ color: C.dim }}>—</span>;
+  const copy = () => {
+    navigator.clipboard?.writeText(String(value)).then(() => {
+      setCopied(true); setTimeout(() => setCopied(false), 1200);
+    }).catch(() => {});
+  };
+  return (
+    <span style={{ display: "inline-flex", alignItems: "flex-start", gap: "6px", maxWidth: "100%" }}>
+      <span style={{ fontFamily: C.mono, fontSize: "12px", whiteSpace: "pre-wrap", wordBreak: "break-all" }}>
+        {shown ? String(value) : "••••••••"}
+      </span>
+      <Btn sm v="ghost" onClick={() => setShown(s => !s)} style={{ padding: "0 6px" }}>{shown ? "hide" : "reveal"}</Btn>
+      <Btn sm v="ghost" onClick={copy} style={{ padding: "0 6px" }}>{copied ? "copied" : "copy"}</Btn>
+    </span>
+  );
+};
+
+const cmdCell = (v) => v == null ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v);
+
+const CmdResult = ({ result, spec, onRowAction }) => {
+  if (!result) return null;
+  if (result.error) return <Err msg={result.error} />;
+  const r = result.res;
+  if (!r.ok) return <Err msg={r.message || "failed"} />;
+  const secret = new Set(r.secret || []);
+  const data = r.data;
+  const output = r.output || spec?.output;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+      {r.message && (
+        <div style={{ color: C.muted, fontFamily: C.ff, fontSize: "13px", whiteSpace: "pre-wrap" }}>{r.message}</div>
+      )}
+      {output === "table" && data && Array.isArray(data.rows) && data.rows.length > 0 && (
+        <div style={{ overflowX: "auto", border: `1px solid ${C.bd}`, borderRadius: "10px" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontFamily: C.ff, fontSize: "13px" }}>
+            <thead>
+              <tr style={{ borderBottom: `1px solid ${C.bd}`, background: C.s2 }}>
+                {(data.columns || []).map(c => (
+                  <th key={c} style={{ textAlign: "left", padding: "7px 10px", color: C.muted, fontSize: "11px", letterSpacing: "0.1em", fontWeight: 500 }}>{String(c).toUpperCase()}</th>
+                ))}
+                {(spec?.row_actions || []).length > 0 && <th />}
+              </tr>
+            </thead>
+            <tbody>
+              {data.rows.map((row, i) => (
+                <tr key={i} style={{ borderBottom: i < data.rows.length - 1 ? `1px solid ${C.bd}` : "none" }}>
+                  {row.map((v, j) => (
+                    <td key={j} style={{ padding: "7px 10px", color: C.txt, verticalAlign: "top" }}>
+                      {secret.has((data.columns || [])[j]) ? <SecretVal value={v} /> : cmdCell(v)}
+                    </td>
+                  ))}
+                  {(spec?.row_actions || []).length > 0 && (
+                    <td style={{ padding: "4px 8px", textAlign: "right", whiteSpace: "nowrap" }}>
+                      {spec.row_actions.map(a => (
+                        <Btn key={a.command} sm v={/remove|delete|drop/.test(a.command) ? "danger" : "ghost"}
+                             style={{ marginLeft: "4px" }}
+                             onClick={() => onRowAction(a, Object.fromEntries(
+                               Object.entries(a.params || {}).map(([p, col]) => [p, row[(data.columns || []).indexOf(col)]])))}>
+                          {a.label || a.command}
+                        </Btn>
+                      ))}
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {output !== "table" && data && typeof data === "object" && !Array.isArray(data) && (
+        <div style={{ border: `1px solid ${C.bd}`, borderRadius: "10px", padding: "8px 12px", display: "grid", gridTemplateColumns: "max-content 1fr", gap: "6px 14px", alignItems: "start" }}>
+          {Object.entries(data).map(([k, v]) => (
+            <div key={k} style={{ display: "contents" }}>
+              <span style={{ color: C.muted, fontFamily: C.ff, fontSize: "12px", paddingTop: "2px" }}>{k}</span>
+              {secret.has(k) ? <SecretVal value={v} /> : (
+                <span style={{ color: C.txt, fontFamily: C.mono, fontSize: "12px", whiteSpace: "pre-wrap", wordBreak: "break-all" }}>{cmdCell(v)}</span>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {data != null && (typeof data !== "object" || Array.isArray(data)) && (
+        <pre style={{ margin: 0, fontFamily: C.mono, fontSize: "12px", color: C.txt, whiteSpace: "pre-wrap" }}>{JSON.stringify(data, null, 2)}</pre>
+      )}
+    </div>
+  );
+};
+
+// Client-side check mirroring the server's (core.CmdArgv): it only saves a round trip.
+const cmdFormError = (spec, values) => {
+  for (const p of spec.params || []) {
+    const v = values[p.name];
+    if (p.type === "bool") continue;
+    const s = v == null ? "" : String(v);
+    if (!s) { if (p.required) return `${p.label || p.name} is required`; continue; }
+    if (p.type === "int" && !/^-?\d+$/.test(s)) return `${p.label || p.name} must be an integer`;
+    if (p.pattern) {
+      try { if (!new RegExp(p.pattern).test(s)) return `${p.label || p.name} does not match ${p.pattern}`; }
+      catch { /* a pattern JS cannot parse is still checked by the server */ }
+    }
+  }
+  return null;
+};
+
+const cmdDefaults = (spec, prefill = {}) => Object.fromEntries((spec.params || []).map(p => [
+  p.name, prefill[p.name] ?? p.default ?? (p.type === "bool" ? false : p.type === "select" ? (p.options || [])[0] ?? "" : ""),
+]));
+
+const CmdField = ({ param, value, onChange }) => {
+  const label = (param.label || param.name) + (param.required ? " *" : "");
+  let input;
+  if (param.type === "bool") {
+    input = (
+      <label style={{ display: "flex", alignItems: "center", gap: "8px", color: C.txt, fontFamily: C.ff, fontSize: "13px", cursor: "pointer" }}>
+        <input type="checkbox" checked={!!value} onChange={e => onChange(e.target.checked)} />
+        {param.label || param.name}
+      </label>
+    );
+  } else if (param.type === "select") {
+    input = (
+      <select value={value} onChange={e => onChange(e.target.value)} style={{
+        background: C.s2, border: `1px solid ${C.bdB}`, color: C.txt, fontFamily: C.ff, fontSize: "14px",
+        padding: "9px 13px", borderRadius: "10px", width: "100%",
+      }}>
+        {(param.options || []).map(o => <option key={o} value={o}>{o}</option>)}
+      </select>
+    );
+  } else if (param.type === "text") {
+    input = <TextArea rows={5} value={value} onChange={onChange} />;
+  } else {
+    input = <TextIn value={value} onChange={onChange} type={param.type === "password" ? "password" : param.type === "int" ? "number" : "text"} />;
+  }
+  return (
+    <Field label={param.type === "bool" ? null : label.toUpperCase()}>
+      {input}
+      {param.help && <div style={{ color: C.dim, fontFamily: C.ff, fontSize: "12px", marginTop: "4px" }}>{param.help}</div>}
+    </Field>
+  );
+};
+
+const CommandsModal = ({ token, project, onClose }) => {
+  const [services, setServices] = useState(null);
+  const [loadErr, setLoadErr] = useState("");
+  const [svcIdx, setSvcIdx] = useState(0);
+  const [group, setGroup] = useState(null);
+  const [selected, setSelected] = useState(null);   // name of the command whose form is open
+  const [values, setValues] = useState({});
+  const [formErr, setFormErr] = useState("");
+  const [results, setResults] = useState({});       // command name → {res} | {error}
+  const [running, setRunning] = useState({});       // command name → true
+  const [confirm, setConfirm] = useState(null);     // {spec, values, text}
+
+  useEffect(() => {
+    mkApi(token).get(`/projects/${project}/commands`)
+      .then(d => setServices(d.services || []))
+      .catch(e => setLoadErr(e.message));
+  }, [token, project]);
+
+  const svc = services?.[svcIdx];
+  const commands = svc?.capabilities?.commands || [];
+  const groups = [...new Set(commands.map(c => c.group || c.name.split(".")[0]))];
+  const inGroup = commands.filter(c => (c.group || c.name.split(".")[0]) === group);
+  const autos = inGroup.filter(c => c.auto);
+  const actions = inGroup.filter(c => !c.auto);
+  const find = (name) => commands.find(c => c.name === name);
+  const selSpec = selected ? find(selected) : null;
+
+  const run = useCallback(async (spec, vals) => {
+    setRunning(r => ({ ...r, [spec.name]: true }));
+    let ok = false;
+    try {
+      const body = { params: vals || {} };
+      if (svc?.service) body.service = svc.service;
+      const res = await mkApi(token).post(`/projects/${project}/commands/${encodeURIComponent(spec.name)}`, body);
+      setResults(r => ({ ...r, [spec.name]: { res } }));
+      ok = res.ok;
+    } catch (e) {
+      setResults(r => ({ ...r, [spec.name]: { error: e.message } }));
+    } finally {
+      setRunning(r => ({ ...r, [spec.name]: false }));
+    }
+    return ok;
+  }, [token, project, svc?.service]);
+
+  const runAutos = useCallback((list) => { list.forEach(c => run(c, {})); }, [run]);
+
+  // Pick the first group once the commands arrive, and whenever the service changes.
+  useEffect(() => {
+    if (groups.length && !groups.includes(group)) setGroup(groups[0]);
+  }, [svcIdx, services]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Opening a group runs its lists.
+  useEffect(() => {
+    if (group) { setSelected(null); runAutos(autos); }
+  }, [group, svcIdx]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  const open = (spec, prefill = {}) => {
+    setSelected(spec.name);
+    setValues(cmdDefaults(spec, prefill));
+    setFormErr("");
+    setResults(r => { const n = { ...r }; delete n[spec.name]; return n; });
+  };
+
+  const execute = async (spec, vals) => {
+    const ok = await run(spec, vals);
+    if (ok && !spec.auto) runAutos(autos);
+  };
+
+  const submit = (spec, vals) => {
+    const err = cmdFormError(spec, vals);
+    setFormErr(err || "");
+    if (err) return;
+    // Empty optional values are left out, exactly as the server would drop them.
+    const clean = Object.fromEntries(Object.entries(vals).filter(([, v]) => v !== "" && v != null));
+    if (spec.confirm) {
+      const text = spec.confirm.replace(/\{(\w+)\}/g, (m, k) => clean[k] != null ? String(clean[k]) : m);
+      setConfirm({ spec, values: clean, text });
+    } else {
+      execute(spec, clean);
+    }
+  };
+
+  const rowAction = (action, prefill) => {
+    const spec = find(action.command);
+    if (!spec) return;
+    open(spec, prefill);
+    const covered = (spec.params || []).every(p => !p.required || (prefill[p.name] != null && prefill[p.name] !== ""));
+    const extra = (spec.params || []).some(p => !(p.name in prefill) && p.type !== "bool");
+    if (covered && !extra) submit(spec, cmdDefaults(spec, prefill));
+  };
+
+  const seg = (active) => ({
+    padding: "5px 12px", borderRadius: "10px", cursor: "pointer", fontFamily: C.ff, fontSize: "13px",
+    border: `1px solid ${active ? C.moneyBd : C.bd}`, background: active ? C.moneyFill : "transparent",
+    color: active ? C.money : C.muted,
+  });
+
+  return (
+    <Modal onClose={onClose} width={880}>
+      <ModalHeader title={`MANAGE · ${project}${svc?.capabilities?.title ? ` · ${svc.capabilities.title}` : ""}`} color={C.money} onClose={onClose} />
+      {loadErr && <Err msg={loadErr} />}
+      {!services && !loadErr && <div style={{ color: C.dim, fontFamily: C.ff, fontSize: "13px" }}>loading commands…</div>}
+      {services && services.length === 0 && (
+        <div style={{ color: C.dim, fontFamily: C.ff, fontSize: "13px" }}>
+          This project offers no commands — no running container carries the <code style={{ fontFamily: C.mono }}>freeholdy.cmd</code> label.
+        </div>
+      )}
+      {services && services.length > 1 && (
+        <div style={{ display: "flex", gap: "6px", marginBottom: "12px", alignItems: "center" }}>
+          <span style={{ color: C.muted, fontFamily: C.ff, fontSize: "11px", letterSpacing: "0.1em", marginRight: "4px" }}>SERVICE</span>
+          {services.map((s, i) => (
+            <button key={s.service} style={seg(i === svcIdx)} onClick={() => { setSvcIdx(i); setGroup(null); setResults({}); }}>{s.service}</button>
+          ))}
+        </div>
+      )}
+      {svc && !svc.capabilities && <Err msg={svc.error || `the container is ${svc.status}`} />}
+      {svc?.capabilities && (
+        <>
+          <div style={{ display: "flex", gap: "6px", marginBottom: "14px", flexWrap: "wrap" }}>
+            {groups.map(g => <button key={g} style={seg(g === group)} onClick={() => setGroup(g)}>{g}</button>)}
+          </div>
+
+          {autos.map(spec => (
+            <div key={spec.name} style={{ marginBottom: "14px" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "6px" }}>
+                <span style={{ color: C.txt, fontFamily: C.ff, fontSize: "14px", fontWeight: 500 }} title={spec.description}>{spec.title || spec.name}</span>
+                <Btn sm v="ghost" busy={running[spec.name]} onClick={() => run(spec, {})}>↻ refresh</Btn>
+              </div>
+              {running[spec.name] && !results[spec.name]
+                ? <div style={{ color: C.dim, fontFamily: C.ff, fontSize: "13px" }}>loading…</div>
+                : <CmdResult result={results[spec.name]} spec={spec} onRowAction={rowAction} />}
+            </div>
+          ))}
+
+          {actions.length > 0 && (
+            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "12px" }}>
+              {actions.map(spec => (
+                <Btn key={spec.name} sm v={selected === spec.name ? "primary" : (spec.confirm ? "danger" : "default")}
+                     title={spec.description} onClick={() => open(spec)}>{spec.title || spec.name}</Btn>
+              ))}
+            </div>
+          )}
+
+          {selSpec && !selSpec.auto && (
+            <div style={{ border: `1px solid ${C.bd}`, borderRadius: "14px", padding: "14px", background: C.s2, display: "flex", flexDirection: "column", gap: "10px" }}>
+              <div>
+                <div style={{ color: C.txt, fontFamily: C.ff, fontSize: "15px", fontWeight: 500 }}>{selSpec.title || selSpec.name}</div>
+                {selSpec.description && <div style={{ color: C.muted, fontFamily: C.ff, fontSize: "12px", marginTop: "3px" }}>{selSpec.description}</div>}
+              </div>
+              {(selSpec.params || []).map(p => (
+                <CmdField key={p.name} param={p} value={values[p.name] ?? ""}
+                          onChange={v => setValues(vs => ({ ...vs, [p.name]: v }))} />
+              ))}
+              <Err msg={formErr} />
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+                <Btn sm v="ghost" onClick={() => setSelected(null)}>close</Btn>
+                <Btn sm v={selSpec.confirm ? "danger" : "primary"} busy={running[selSpec.name]}
+                     onClick={() => submit(selSpec, values)}>run</Btn>
+              </div>
+              <CmdResult result={results[selSpec.name]} spec={selSpec} onRowAction={rowAction} />
+            </div>
+          )}
+        </>
+      )}
+      {confirm && (
+        <ConfirmModal message={confirm.text} confirmLabel={confirm.spec.title || confirm.spec.name}
+                      onCancel={() => setConfirm(null)}
+                      onConfirm={() => { const c = confirm; setConfirm(null); execute(c.spec, c.values); }} />
+      )}
+    </Modal>
+  );
+};
+
 // ── Row cells (shared layout) ───────────────────────────────────────────────────
 const Cells = ({ label, info }) => (
   <>
@@ -2110,6 +2434,7 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
   const [envModal, setEnvModal] = useState(false);
   const [logsModal, setLogsModal] = useState(false);
   const [backupModal, setBackupModal] = useState(false);
+  const [cmdModal, setCmdModal] = useState(false);
   const [volModal, setVolModal] = useState(null);      // null | {kind: "download"|"upload", volume}
   const [dropVolumes, setDropVolumes] = useState(true); // delete's checkbox — matches the API default
   const cardRef = useRef(null);                        // drag image: the whole card, not the ⠿
@@ -2120,6 +2445,8 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
   // A git-backed project can be rebuilt from the origin the server recorded — the only
   // deploy a guest token has (uploads and POST /git/add are admin-only).
   const gitUrl = project.git_url;
+  // Some running container ships /cmd.sh (label freeholdy.cmd) — admin only, like the API.
+  const hasCommands = isAdmin && (project.container?.commands || (project.services || []).some(s => s.commands));
 
   const remove = async () => {
     setRemoving(true);
@@ -2254,6 +2581,10 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
             {isCompose && (
               <Btn sm v="ghost" onClick={() => setLogsModal(true)} title="Read the whole stack's output (every service, interleaved)">logs</Btn>
             )}
+            {hasCommands && (
+              <Btn sm v="primary" onClick={() => setCmdModal(true)}
+                   title="Manage what lives inside this plugin — users, databases, tokens, credentials (its /cmd.sh)">⚙ manage</Btn>
+            )}
             {!isPending && (
               <Btn sm v="ghost" onClick={() => setBackupModal(true)}
                    title={isAdmin ? "Back up this project, restore from an archive, schedule automatic backups"
@@ -2353,6 +2684,7 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
       {versionsModal && <VersionsModal token={token} project={project.name} role={role} onClose={() => setVersionsModal(false)} onStream={onStream} onRefresh={onRefresh} />}
       {envModal && <EnvModal token={token} project={project.name} compose onClose={() => setEnvModal(false)} onRefresh={onRefresh} onRestart={restart} />}
       {logsModal && <LogsModal token={token} project={project.name} onClose={() => setLogsModal(false)} />}
+      {cmdModal && <CommandsModal token={token} project={project.name} onClose={() => setCmdModal(false)} />}
       {backupModal && (
         <BackupModal token={token} scope={project.name} role={role} onStream={onStream}
                      onClose={() => { setBackupModal(false); onRefresh && onRefresh(); }} />

@@ -38,6 +38,7 @@ type ContainerInfo struct {
 	Websocket       bool    `json:"websocket"`
 	ContainerStatus string  `json:"container_status"`
 	EnvCount        int     `json:"env_count"`
+	Commands        bool    `json:"commands" doc:"The running container offers /cmd.sh commands (label freeholdy.cmd)."`
 }
 
 // ServiceInfo is one compose service.
@@ -53,6 +54,7 @@ type ServiceInfo struct {
 	Websocket       bool    `json:"websocket"`
 	ContainerStatus string  `json:"container_status"`
 	EnvCount        int     `json:"env_count"`
+	Commands        bool    `json:"commands" doc:"The running container offers /cmd.sh commands (label freeholdy.cmd)."`
 	Proxy           string  `json:"proxy"`
 	SNIPort         *int    `json:"sni_port"`
 	PublicPort      *int    `json:"public_port"`
@@ -137,15 +139,17 @@ type PluginAddResponse struct {
 
 // ── converters ──────────────────────────────────────────────────────────────────
 
-func containerStatus(h host.Host, container, image string) string {
+// containerStatus also reports whether the running container offers /cmd.sh commands,
+// from the same docker inspect.
+func containerStatus(h host.Host, container, image string) (string, bool) {
 	if container == "" {
-		return "not_found"
+		return "not_found", false
 	}
-	st := docker.ContainerStatus(h, container)
+	st, cmd := docker.ContainerState(h, container)
 	if st == "not_found" && image != "" && !docker.ImageExists(h, image) {
 		st = "no_image"
 	}
-	return st
+	return st, cmd && st == "running"
 }
 
 func envCount(files []*models.EnvFile, scope string) int {
@@ -182,12 +186,13 @@ func (s *Server) projectResponseFor(p *models.Project, withConfig bool) ProjectR
 	}
 	switch p.DeployMode {
 	case "dockerfile":
+		st, cmd := containerStatus(core.HostFor(p), models.Deref(p.ContainerName), models.Deref(p.ImageName))
 		out.Container = &ContainerInfo{
 			Exposed: p.LocalPort != nil, Subdomain: optStr(p.EffectiveDomain()), CustomDomain: p.CustomDomain,
 			LocalPort: p.LocalPort, ContainerPort: p.ContainerPort, ImageName: p.ImageName,
 			ContainerName: p.ContainerName, SSLEnabled: p.SSLEnabled, Websocket: p.Websocket,
-			ContainerStatus: containerStatus(core.HostFor(p), models.Deref(p.ContainerName), models.Deref(p.ImageName)),
-			EnvCount:        envCount(envFiles, env.ProjectScope),
+			ContainerStatus: st, Commands: cmd,
+			EnvCount: envCount(envFiles, env.ProjectScope),
 		}
 	case "compose":
 		services, _ := models.ListServices(s.DB, p.ID)
@@ -239,11 +244,12 @@ func serviceInfo(p *models.Project, svc *models.ComposeService, envFiles []*mode
 	if proxy == "" {
 		proxy = "http"
 	}
+	st, cmd := containerStatus(core.HostFor(p), svc.ContainerName, "")
 	info := ServiceInfo{
 		Name: svc.Name, Exposed: svc.Exposed, Subdomain: optStr(svc.EffectiveDomain()), CustomDomain: svc.CustomDomain,
 		LocalPort: svc.LocalPort, ContainerPort: svc.ContainerPort, ContainerName: svc.ContainerName,
-		SSLEnabled: svc.SSLEnabled, Websocket: svc.Websocket, ContainerStatus: containerStatus(core.HostFor(p), svc.ContainerName, ""),
-		EnvCount: envCount(envFiles, svc.Name), Proxy: proxy,
+		SSLEnabled: svc.SSLEnabled, Websocket: svc.Websocket, ContainerStatus: st,
+		EnvCount: envCount(envFiles, svc.Name), Commands: cmd, Proxy: proxy,
 	}
 	if proxy == "tcp" && svc.Exposed {
 		if *stream == nil {

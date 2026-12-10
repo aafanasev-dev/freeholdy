@@ -32,7 +32,9 @@
 # env-to-properties generator is bypassed entirely. The admin SCRAM user is (re)set by
 # install.sh's post phase over the INTERNAL listener. ($$ escapes compose interpolation.)
 #
-# App users: ./ctl.sh is mounted as /home/ctl.sh. `ctl.sh add NAME` creates a SCRAM user
+# App users: ./cmd.sh is mounted as /cmd.sh — freeholdy's plugin command interface
+# (plugins/CMD_SH.md), found through the label freeholdy.cmd. `cmd.sh users.add --name NAME`
+# creates a SCRAM user
 # allowed only on topics/groups/transactional ids prefixed "NAME." and saves credentials
 # to /home/projects/NAME.json. /home/projects is the named volume `projects`, a bind of
 # ${KAFKA_PROJECTS_DIR} = {DATA_DIR}/kafka-projects/{project}. FH_KAFKA_* tell it the
@@ -49,6 +51,7 @@ services:
       - "127.0.0.1::9094"
     labels:
       freeholdy.proxy: tcp
+      freeholdy.cmd: "1"
     environment:
       - KAFKA_CLUSTER_ID=${KAFKA_CLUSTER_ID}
       - KAFKA_HEAP_OPTS=${KAFKA_HEAP_OPTS:--Xmx512m -Xms512m}
@@ -59,7 +62,7 @@ services:
       - data:/var/lib/kafka/data
       - projects:/home/projects
       - ./server.properties:/fh/server.properties:ro
-      - ./ctl.sh:/home/ctl.sh:ro
+      - ./cmd.sh:/cmd.sh:ro
     # The image declares VOLUMEs for these two paths, which this setup never uses; tmpfs
     # over them stops docker from minting two empty anonymous volumes per container
     # (they would clutter the project's volume list and backups).

@@ -28,20 +28,22 @@ The exact connection strings are saved to `postgresql-credentials` (mode 600) in
 
 **Server prerequisite:** nginx's stream module must be wired in. `install.sh` and `update.sh` do this automatically. If it was skipped, run `sudo bash scripts/setup_nginx_stream.sh` from the freeholdy directory. You need nginx 1.21.4 or newer.
 
-## Databases for your apps (`ctl.sh`)
+## Databases for your apps (**⚙ manage**)
 
-One server can hold the databases of many apps. Each install has a small manager script at `/home/ctl.sh` in the container. Open a shell on the `db` service (the **exec** action in the web UI), or run it from the server:
+One server can hold the databases of many apps. Open **⚙ manage** on the project card in the web UI: the *databases* tab lists them, creates new ones and shows their credentials. The same commands work from the CLI and inside the container (`/cmd.sh`, freeholdy's plugin command interface):
 
 ```bash
-docker exec -it freeholdy_<project>_db /home/ctl.sh add shop      # new database + user "shop"
-docker exec -it freeholdy_<project>_db /home/ctl.sh list          # users and their databases
-docker exec -it freeholdy_<project>_db /home/ctl.sh remove shop   # drop them again
+fhcli cmd <project> databases.create name=shop     # new database + user "shop"
+fhcli cmd <project> databases.list                 # databases, owners, credentials files
+fhcli cmd <project> databases.credentials name=shop
+fhcli cmd <project> databases.remove name=shop     # drop them again
+docker exec freeholdy_<project>_db /cmd.sh help    # the same, by hand (prints JSON)
 ```
 
-- **`add NAME`** creates a database and a login user, both named `NAME` (`-` becomes `_`), with a random password. The user owns its database and **can connect to it only**: `add` removes the default "everyone may connect" right from every database on the server, so an app's credentials never open another app's data.
-- The credentials are saved to **`/home/projects/NAME.json`** (mode 600): `database`, `user`, `password`, `host`, the ports, and ready-to-use `sni_url` / `port_url` (for whichever connection modes this install uses), plus an `internal_url` for use inside the container. Read it with `docker exec freeholdy_<project>_db cat /home/projects/NAME.json`.
-- **`remove NAME`** drops the database (closing its open connections), the user and the JSON file. **The data is gone for good**, so take a `pg_dump` first if you might need it.
-- **`list`** shows every login user (except the server's own admin user), the databases it owns, and whether a credentials file exists.
+- **`databases.create`** creates a database and a login user, both named `NAME` (`-` becomes `_`), with a random password. The user owns its database and **can connect to it only**: `databases.create` removes the default "everyone may connect" right from every database on the server, so an app's credentials never open another app's data.
+- The credentials are saved to **`/home/projects/NAME.json`** (mode 600): `database`, `user`, `password`, `host`, the ports, and ready-to-use `sni_url` / `port_url` (for whichever connection modes this install uses), plus an `internal_url` for use inside the container. Read it with **`databases.credentials`**.
+- **`databases.remove`** drops the database (closing its open connections), the user and the JSON file. **The data is gone for good**, so take a `pg_dump` first if you might need it.
+- **`databases.list`** shows every app database, its owner and whether a credentials file exists; **`users.list`** shows every login user (except the server's own admin user) and the databases it owns.
 
 `/home/projects` is a host folder, **`<freeholdy data dir>/postgresql-projects/<project>`**, so the files survive restarts and redeploys. Like the data folder, it is kept when the project is deleted, and it is kept or wiped together with the data folder when you add the plugin again. Users you created by hand with SQL lose the default right to connect to *other* databases the first time `add` runs. Grant them back with `GRANT CONNECT ON DATABASE … TO …` if they need it.
 

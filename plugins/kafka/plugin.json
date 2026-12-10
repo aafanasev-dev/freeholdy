@@ -1,6 +1,6 @@
 {
   "name": "kafka",
-  "description": "Apache Kafka 4 broker (single node, KRaft) at <project>.<domain> — install it several times, one broker per project. Clients connect with SASL_SSL (SCRAM-SHA-512) on the shared TLS port 5432, routed by hostname (SNI) with the Let's Encrypt certificate — no truststore needed. Interactive install: admin user, password, and heap size. Data lives in a host folder named after the project. Open TCP 5432 in your firewall. Inside the container, /home/ctl.sh add|remove|list creates a user per app that can reach only topics, groups and transactional ids prefixed '<name>.', and saves credentials to /home/projects/<name>.json.",
+  "description": "Apache Kafka 4 broker (single node, KRaft) at <project>.<domain> — install it several times, one broker per project. Clients connect with SASL_SSL (SCRAM-SHA-512) on the shared TLS port 5432, routed by hostname (SNI) with the Let's Encrypt certificate — no truststore needed. Interactive install: admin user, password, and heap size. Data lives in a host folder named after the project. Open TCP 5432 in your firewall. Manage it from the web UI's ⚙ manage window (or fhcli cmd): create, list and remove one user per app that can reach only topics, groups and transactional ids prefixed '<name>.', and read their stored client settings.",
   "deploy_mode": "compose",
   "type": "plugin",
   "domain_prefix": "{project}",

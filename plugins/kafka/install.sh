@@ -93,7 +93,7 @@ if [[ "$PHASE" == "pre" ]]; then
 
     # ── Data folder: detect a cluster left by an earlier install with this name ──
     KAFKA_DATA_DIR="${DATA_DIR}/kafka/${PROJECT_NAME}"
-    # ctl.sh's credential JSONs (/home/projects in the container). A sibling tree rather
+    # cmd.sh's credential JSONs (/home/projects in the container). A sibling tree rather
     # than kafka/{project}-projects, which a project named "{project}-projects" owns.
     KAFKA_PROJECTS_DIR="${DATA_DIR}/kafka-projects/${PROJECT_NAME}"
     mkdir -p "$KAFKA_DATA_DIR" "$KAFKA_PROJECTS_DIR"
@@ -118,7 +118,7 @@ if [[ "$PHASE" == "pre" ]]; then
                     read -r -p "Type the project name '${PROJECT_NAME}' to confirm wiping it: " CONFIRM
                     if [[ "$CONFIRM" == "$PROJECT_NAME" ]]; then
                         _in_dir "$KAFKA_DATA_DIR" 'find /d -mindepth 1 -delete'
-                        # ctl.sh's credential files belong to the wiped cluster too.
+                        # cmd.sh's credential files belong to the wiped cluster too.
                         _in_dir "$KAFKA_PROJECTS_DIR" 'find /d -mindepth 1 -delete'
                         echo "Wiped."
                         break
@@ -206,7 +206,7 @@ share.coordinator.state.topic.min.isr=1
 group.initial.rebalance.delay.ms=0
 EOF
     chmod 644 "$PROPS_FILE"
-    chmod 755 "${PROJECT_DIR}/ctl.sh"
+    chmod 755 "${PROJECT_DIR}/cmd.sh"
 
     _env_set BASE_DOMAIN "$BASE_DOMAIN"
     _env_set KAFKA_CLUSTER_ID "$CLUSTER_ID"
@@ -225,7 +225,7 @@ EOF
     echo "Configured: admin user '${ADMIN_USER}', heap ${HEAP}."
     echo "  Bootstrap: ${HOST}:${SNI_PORT} (SASL_SSL, SCRAM-SHA-512)"
     echo "Data folder: ${KAFKA_DATA_DIR}"
-    echo "App users: docker exec -it freeholdy_${PROJECT_NAME}_broker /home/ctl.sh add myapp"
+    echo "App users: web UI → manage, or fhcli cmd ${PROJECT_NAME} users.add name=myapp"
     echo "Client settings will be saved to ${CREDS_FILE}."
     exit 0
 fi
@@ -295,5 +295,7 @@ echo "Data lives in ${KAFKA_DATA_DIR} and is KEPT when the project is deleted."
 echo ""
 echo "One user per app, limited to topics/groups prefixed '<name>.' (credentials land in"
 echo "/home/projects/<name>.json):"
-echo "  docker exec -it ${BROKER} /home/ctl.sh add myapp      # also: list, remove myapp"
+echo "  the web UI's ⚙ manage on this project, or:"
+echo "  fhcli cmd ${PROJECT_NAME} users.add name=myapp      # also: users.list, users.remove"
+echo "  docker exec ${BROKER} /cmd.sh help"
 exit 0

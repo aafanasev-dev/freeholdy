@@ -973,13 +973,13 @@ fhcli plugin-add postgresql pg --node box1</code></pre>
         <div class="card">
           <h3>🐘 postgresql <span class="badge">interactive · TCP 5432 / own port</span></h3>
           <p>A PostgreSQL 17 server at <code>&lt;project&gt;.&lt;domain&gt;</code>. Add it as many times as you like: each project is its own server with its own data folder (<code>data/postgresql/&lt;project&gt;</code>, kept when the project is deleted). The install asks for the database, user, password and connection mode. <b>sni</b> uses the shared port 5432 with Let's Encrypt TLS and needs psql/libpq 17+ with <code>sslnegotiation=direct</code>. <b>port</b> gives the server a dedicated public port and works with any client (<code>sslmode=require</code>). <b>both</b> enables both. Open the port(s) in your firewall.</p>
-          <p>One server can hold the databases of many apps. <code>docker exec -it freeholdy_&lt;project&gt;_db /home/ctl.sh add shop</code> creates a database and a user, both named <code>shop</code>, with a random password. The user can connect only to its own database. The credentials and ready-to-use connection URLs are saved to <code>/home/projects/shop.json</code>, which is kept on the host in <code>data/postgresql-projects/&lt;project&gt;</code>. <code>ctl.sh list</code> shows the users, and <code>ctl.sh remove shop</code> drops the database for good.</p>
+          <p>One server can hold the databases of many apps. Open <strong>⚙ manage</strong> on the project card (or run <code>fhcli cmd &lt;project&gt; databases.create name=shop</code>) to create a database and a user, both named <code>shop</code>, with a random password. The user can connect only to its own database. The credentials and ready-to-use connection URLs are saved to <code>/home/projects/shop.json</code>, which is kept on the host in <code>data/postgresql-projects/&lt;project&gt;</code>. The <em>databases</em> tab lists them, shows their credentials, and removes one (the data is gone for good).</p>
         </div>
 
         <div class="card">
           <h3>📨 kafka <span class="badge">interactive · TCP 5432</span></h3>
           <p>An Apache Kafka 4 broker (single node, KRaft) at <code>&lt;project&gt;.&lt;domain&gt;:5432</code>. Add it as many times as you like: each project is its own broker with its own data folder (<code>data/kafka/&lt;project&gt;</code>, kept when the project is deleted). Clients connect with <code>SASL_SSL</code> and <code>SCRAM-SHA-512</code> on the shared TLS port. nginx routes them by hostname and terminates TLS with the Let's Encrypt certificate, so no truststore is needed. The install asks for the admin user, its password and the JVM heap. Open TCP 5432 in your firewall.</p>
-          <p><code>docker exec -it freeholdy_&lt;project&gt;_broker /home/ctl.sh add shop</code> creates a user <code>shop</code> with a random password. It may use only topics, consumer groups and transactional ids that start with <code>shop.</code>. The credentials and a ready-to-use client config are saved to <code>/home/projects/shop.json</code>, which is kept on the host in <code>data/kafka-projects/&lt;project&gt;</code>. <code>ctl.sh list</code> shows the users, and <code>ctl.sh remove shop</code> removes one (add <code>--delete-topics</code> to delete its topics too).</p>
+          <p><strong>⚙ manage</strong> on the project card (or <code>fhcli cmd &lt;project&gt; users.add name=shop</code>) creates a user <code>shop</code> with a random password. It may use only topics, consumer groups and transactional ids that start with <code>shop.</code>. The credentials and a ready-to-use client config are saved to <code>/home/projects/shop.json</code>, which is kept on the host in <code>data/kafka-projects/&lt;project&gt;</code>. The <em>users</em> tab lists them, shows their client settings, and removes one (tick <em>delete_topics</em> to delete its topics too).</p>
         </div>
 
         <div class="card">
@@ -1017,6 +1017,7 @@ fhcli plugin-add postgresql pg --node box1</code></pre>
   Dockerfile            # dockerfile plugins …
   docker-compose.yml    # … or compose plugins
   install.sh            # optional: setup before (and after) the first start
+  cmd.sh                # required for new plugins: the ⚙ manage commands
   ABOUT.md              # optional: the long description in the web UI
   nginx-extra.conf      # optional: see Custom nginx directives
   nginx-stream.json     # optional: see Raw TCP endpoints</code></pre>
@@ -1052,6 +1053,23 @@ fhcli plugin-add postgresql pg --node box1</code></pre>
           <code>PROJECT_NAME</code>, <code>BASE_DOMAIN</code> and <code>DATA_DIR</code>, and the
           <code>post</code> phase gets <code>SERVICE_&lt;NAME&gt;_LOCAL_PORT</code> for each
           exposed service. Only the <code>pre</code> phase can be interactive.
+        </p>
+        <p>
+          <strong><code>cmd.sh</code></strong> is how a plugin is managed after it is installed:
+          users, databases, tokens, credentials. Every new plugin must ship one. Put it in the
+          container at <code>/cmd.sh</code> (executable) and give that container the label
+          <code>freeholdy.cmd: "1"</code>. <code>/cmd.sh capabilities</code> prints a JSON list of
+          commands with their parameters. freeholdy runs a command as
+          <code>/cmd.sh users.add --name shop</code> and reads one JSON object back:
+          <code>{"ok": true, "message": …, "data": …, "secret": [...]}</code>. The web UI's
+          <strong>⚙ manage</strong> window and <code>fhcli commands</code> /
+          <code>fhcli cmd</code> are generated from that list, so a plugin needs no UI code. Use
+          the standard names when the plugin has the concept: <code>users.list</code>,
+          <code>users.add</code>, <code>users.remove</code>, <code>users.credentials</code>,
+          <code>users.token</code>, <code>databases.list</code>, <code>databases.create</code>,
+          <code>databases.remove</code>, <code>databases.credentials</code>. The full contract
+          and a bash skeleton are in <code>plugins/CMD_SH.md</code>; postgresql and kafka are
+          complete examples.
         </p>
         <div class="note">
           <code>update.sh</code> resets the checkout and removes untracked files, so a plugin
