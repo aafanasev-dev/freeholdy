@@ -194,7 +194,7 @@ func (s *Server) issueSSL(ctx context.Context, in *projectPath) (*body[sslOut], 
 	if err := rejectHeadless(p); err != nil {
 		return nil, err
 	}
-	success, msg := nginx.IssueCert(p.EffectiveDomain())
+	success, msg := nginx.EnsureCert(p.EffectiveDomain())
 	status := "error"
 	if success {
 		status = "ok"

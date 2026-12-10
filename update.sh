@@ -728,6 +728,30 @@ wait_for_build() {
     return 1
 }
 
+# A plugin that had HTTPS before the update must have it again. Re-adding re-runs
+# certbot, which can fail for reasons that have nothing to do with the certificate (its
+# renewal timer holding the lock took the web UI down once); POST …/ssl re-runs that step,
+# and the server keeps a still-valid certificate when certbot fails again.
+project_ssl() {
+    api_get "/projects/" 2>/dev/null \
+        | json_field "([x for x in d if x['name'] == '$1'][0].get('container') or {}).get('ssl_enabled')" || true
+}
+ensure_https() {
+    local p="$1"
+    [[ "${PLUGIN_SSL[$p]:-false}" == "true" ]] || return 0
+    [[ "$(project_ssl "$p")" == "true" ]] && return 0
+    warn "${p} came back without HTTPS — re-running the certificate step"
+    curl -fsS -X POST -H "Authorization: Bearer ${UPDATE_TOKEN}" \
+        "${API_URL}/projects/${p}/ssl" >/dev/null 2>&1 || true
+    if [[ "$(project_ssl "$p")" == "true" ]]; then
+        ok "${p}: HTTPS restored"
+        return 0
+    fi
+    warn "${p} still has no HTTPS. Retry with an admin token:"
+    warn "    curl -X POST -H 'Authorization: Bearer <token>' ${API_URL}/projects/${p}/ssl"
+    return 1
+}
+
 if [[ "${#INSTALLED[@]}" -gt 0 ]]; then
     section "Reinstalling managed plugins"
     for p in "${INSTALLED[@]}"; do
@@ -747,7 +771,11 @@ if [[ "${#INSTALLED[@]}" -gt 0 ]]; then
                 | json_field "([x for x in d if x['name'] == '${p}'][0].get('container') or {}).get('container_status')" || true)"
             if [[ "$cstatus" == "running" ]]; then
                 ok "${p} is running again"
-                REBUILT+=( "$p" )
+                if ensure_https "$p"; then
+                    REBUILT+=( "$p" )
+                else
+                    FAILED+=( "$p" )
+                fi
             else
                 warn "${p} built, but its container status is '${cstatus:-unknown}'."
                 FAILED+=( "$p" )

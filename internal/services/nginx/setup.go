@@ -1,9 +1,12 @@
 package nginx
 
 import (
+	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"time"
 
 	"github.com/aafanasev-dev/freeholdy/internal/config"
 	"github.com/aafanasev-dev/freeholdy/internal/runner"
@@ -134,14 +137,86 @@ func Reload() (bool, string) {
 // --nginx: freeholdy owns the nginx files, and the nginx plugin's checkpoint/revert
 // rewriting fights that ownership and can leave a checkpoint that breaks all later
 // issuance.
-func IssueCert(host string) (bool, string) {
+//
+// certbot allows one instance at a time, and its own renewal timer may be running (it
+// fired during a self-update once and left the web UI without HTTPS). A run refused for
+// that reason is retried, for about half a minute; any other failure is returned at once.
+func IssueCert(host string) (bool, string) { return issueCert(host, certAttempts) }
+
+// issueCert is IssueCert with a bound on attempts. Provisioning runs inside the request,
+// so a host that already has a valid certificate does not wait for a busy certbot at all
+// (one attempt, then the certificate is kept): only a host with nothing to fall back on
+// is worth holding the request for.
+func issueCert(host string, attempts int) (bool, string) {
 	os.MkdirAll(filepath.Join(config.S.CertbotWebroot, ".well-known", "acme-challenge"), 0o755)
-	r := runner.Run("sudo", "certbot", "certonly",
-		"--webroot", "-w", config.S.CertbotWebroot,
-		"--non-interactive", "--agree-tos",
-		"--email", config.S.CertbotEmail,
-		"-d", host)
-	return r.OK(), strings.TrimSpace(r.Stdout + r.Stderr)
+	var msg string
+	for attempt := 1; ; attempt++ {
+		r := runner.Run("sudo", "certbot", "certonly",
+			"--webroot", "-w", config.S.CertbotWebroot,
+			"--non-interactive", "--agree-tos",
+			"--email", config.S.CertbotEmail,
+			"-d", host)
+		msg = strings.TrimSpace(r.Stdout + r.Stderr)
+		if r.OK() {
+			return true, msg
+		}
+		if !strings.Contains(msg, certbotBusy) || attempt >= attempts {
+			return false, msg
+		}
+		log.Printf("certbot is busy (another instance holds its lock); retrying %s in %s (%d/%d)",
+			host, certRetryDelay, attempt, attempts)
+		time.Sleep(certRetryDelay)
+	}
+}
+
+const certbotBusy = "Another instance of Certbot is already running"
+
+// certAttempts and certRetryDelay bound the wait for a busy certbot (25 s of sleeping —
+// it runs inside an HTTP request). Variables so tests can run without sleeping.
+var (
+	certAttempts   = 6
+	certRetryDelay = 5 * time.Second
+)
+
+var certHostRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
+
+// CertValid reports whether Let's Encrypt holds a certificate for host that stays valid
+// for at least another day. /etc/letsencrypt/live is root-only, hence sudo. Only a
+// positive answer from openssl counts.
+func CertValid(host string) bool {
+	if !certHostRe.MatchString(host) {
+		return false
+	}
+	r := runner.Run("sudo", "-n", "openssl", "x509", "-checkend", "86400", "-noout",
+		"-in", "/etc/letsencrypt/live/"+host+"/fullchain.pem")
+	return r.OK() && strings.Contains(r.Stdout, "will not expire")
+}
+
+// keptCertMessage explains a certbot failure that the existing certificate covers.
+func keptCertMessage(msg string) string {
+	return "certbot failed (" + msg + "); kept the existing certificate, valid for more than a day"
+}
+
+// EnsureCert is IssueCert for callers that need a usable certificate: when certbot fails
+// but the host's current certificate is still valid for a day or more, that counts. (The
+// base-domain preflight must not use it: there, issuing is the proof that DNS points here.)
+func EnsureCert(host string) (bool, string) {
+	valid := CertValid(host)
+	return certWithFallback(host, valid)
+}
+
+// certWithFallback runs certbot (once when valid, else with retries) and keeps a valid
+// certificate when certbot fails.
+func certWithFallback(host string, valid bool) (bool, string) {
+	attempts := certAttempts
+	if valid {
+		attempts = 1
+	}
+	ok, msg := issueCert(host, attempts)
+	if !ok && valid {
+		return true, keptCertMessage(msg)
+	}
+	return ok, msg
 }
 
 // CertResult is one hostname's certbot outcome.
@@ -175,7 +250,15 @@ func Setup(project string, endpoints []Endpoint) SetupResult {
 		return res
 	}
 
-	if _, err := writeConfig(project, HTTPConfig(endpoints)); err != nil {
+	// Hosts that already hold a valid certificate keep HTTPS while certbot runs, and keep
+	// it if certbot then fails.
+	valid := map[string]bool{}
+	for _, e := range endpoints {
+		if _, seen := valid[e.Subdomain]; !seen {
+			valid[e.Subdomain] = CertValid(e.Subdomain)
+		}
+	}
+	if _, err := writeConfig(project, InitialConfig(project, endpoints, valid)); err != nil {
 		res.Error = "nginx config write failed: " + err.Error()
 		return res
 	}
@@ -188,7 +271,7 @@ func Setup(project string, endpoints []Endpoint) SetupResult {
 	allOK := true
 	certOK := map[string]bool{}
 	for _, e := range endpoints {
-		ok, msg := IssueCert(e.Subdomain)
+		ok, msg := certWithFallback(e.Subdomain, valid[e.Subdomain])
 		if _, seen := res.SSL[e.Subdomain]; !seen {
 			res.Hosts = append(res.Hosts, e.Subdomain)
 		}
