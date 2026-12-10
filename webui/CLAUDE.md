@@ -56,6 +56,24 @@ Things that require reading the whole file to understand:
   the returned `ws_path` to `onStream` (`Dashboard.handleDeployStream` → `InstallPane`), exactly
   like a rollback. The upload/`deploy` button is admin-only, because choosing a source is. A
   card also shows its git origin next to the created date when there is one.
+- **The card header's buttons are one ordered list, `actions`, in `ProjectCard`**, left to
+  right: manage, redeploy, deploy, versions, backup, env, restart, logs, down, remove. Each is
+  `{key, label, icon, v, busy, disabled, badge, title, onClick}`, and a `false` entry is gated out
+  (same role rules as before). **Both modes get the full set**: on a dockerfile card, env shows
+  `container.env_count`, and down is `POST …/stop` (disabled while the container isn't running).
+  These also stay in `ContainerRow`'s ⋮ menu.
+- **The header collapses on resize, meta text first.** A hidden, `width: max-content` measuring
+  copy of the meta text and of every button sits inside the header. A `useLayoutEffect` with a
+  `ResizeObserver` on the header and the measuring copy (web fonts change widths) computes
+  `fit = {metaHidden, visible}`:
+  - everything when it all fits;
+  - otherwise the meta text (type, created, deployed, git origin) is dropped;
+  - otherwise only the first `visible` buttons stay. The rest, rightmost first, go into an
+    `ActionMenu` with the `outlined` trigger.
+
+  The essentials (⠿, source icon, name, node/compose/pending chips) never hide. While
+  `metaHidden`, hovering the project name shows the meta text in a `position: fixed` popover
+  (closed on scroll), fixed for the same clipping reason as `ActionMenu`'s panel.
 - **`TokensPanel`** (admin only) mints, re-scopes and revokes tokens. A guest token's scope is a
   checkbox list (`ProjectPicker`, shared by the create form and the per-token edit modal) that
   PUTs `/tokens/{id}/projects`; a minted token's plaintext is shown once, in a `Modal`, because
@@ -86,6 +104,11 @@ Things that require reading the whole file to understand:
   - **`C.green` mint `#34D399` / `amber` / `red` stay reserved for status semantics** (`SC`/`SI`/
     `Tag`, `Ok`, danger buttons). Mint and money green are deliberately distinct — mint never
     fills a button, money never marks a status.
+  - **The `ProjectCard` header actions are the one exception: each has its own color**, as
+    outlined tints (`BTN_TINTS`, spread into `Btn`'s variants; tokens `C.dkgreen/magenta/yellow/
+    orange/dkorange/ltgrey/dkred` + their `Fill`/`Bd`). Manage blue, redeploy green (money tint),
+    deploy dark green, versions magenta, backup yellow, env orange, restart dark orange, logs light
+    grey, down red, remove dark red. Use those variants nowhere else.
 
   The **type scale** is 11px (field labels, table headers, chips) / 12px (meta text, hints,
   subdomains) / 13px (body text, small buttons, menu rows) / 14px (default buttons, inputs) /
@@ -306,8 +329,8 @@ The UI assumes these endpoints and is the place this contract is exercised from 
   list + counts + backup limit; compose versions are active/archived only and carry null
   `image_name`/`container_name`/`local_port`), `PUT /projects/{name}/backup-limit` (`{limit}`), and
   `POST /projects/{name}/rollback` (`{version}`, returns `{job, ws_path}`). The **versions** button
-  lives on `ContainerRow` for dockerfile projects and on the `ProjectCard` header for compose ones;
-  both open the shared `VersionsModal` (backup-limit control + versions table). A **rollback** streams
+  lives on the `ProjectCard` header for both modes (and in `ContainerRow`'s menu for dockerfile);
+  all open the shared `VersionsModal` (backup-limit control + versions table). A **rollback** streams
   over `WS /projects/{name}/deploy` — the modal hands the returned `ws_path` up via `onStream`
   (`Dashboard.handleDeployStream`) to the shared `InstallPane`, exactly like a deploy. `mkApi` now also
   has a `put`. `VersionInfo.backup_count` drives a 💾 marker per row, and the modal's
@@ -367,7 +390,7 @@ The UI assumes these endpoints and is the place this contract is exercised from 
   `GET /projects/{name}/services/{service}/logs?tail=N` does one service. `LogsResponse` carries
   `{ project, service, container, tail, lines, content, status, message }`. Distinct from
   `/status`, which is the last build/run **job**'s log. A **logs** button sits on `ContainerRow`,
-  on `ServiceRow`, and on the `ProjectCard` header for compose (stack-wide); all three open the
+  on `ServiceRow`, and on the `ProjectCard` header (stack-wide for compose); all three open the
   shared `LogsModal`, which has a line-count input + **fetch** button and pins its mono pane to the
   bottom after each fetch. It is a snapshot, not a follow — no socket, re-fetch to refresh. `tail`
   is bounded server-side (1…10000 → 422 outside), and a container that no longer exists is a 404.
@@ -474,7 +497,8 @@ but under `Modal` (9999), so a modal opened *from* the menu still covers it. It 
 mousedown, Escape and scroll, and **re-measures** (rather than closing) on resize. A gated-out
 action is omitted entirely — same role rules as before — while a merely unavailable one (`exec` /
 `stop` on a stopped container) stays visible and greyed, so the list doesn't reshuffle. The
-`ProjectCard` **header** buttons are project-level and stay plain buttons.
+`ProjectCard` **header** buttons are project-level and stay plain buttons until the header is too
+narrow; they then collapse into the header's own ⋮ (see `actions` above).
 
 Note both rows render their modals as `<div>`s directly under `<tbody>` (`ContainerRow`) — React
 logs a `validateDOMNesting` warning for that. It predates the env work (`DomainModal`,

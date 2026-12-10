@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { zip as fflateZip } from "fflate";
@@ -133,6 +133,14 @@ const C = {
   greenFill: "rgba(52,211,153,.14)",  greenBd: "rgba(52,211,153,.40)",
   amberFill: "rgba(245,183,64,.14)",  amberBd: "rgba(245,183,64,.42)",
   redFill:   "rgba(242,109,98,.15)",  redBd:   "rgba(242,109,98,.42)",
+  // project-card header actions — one color per button (see ProjectCard's `actions`)
+  dkgreen: "#2F9E55", dkgreenFill: "rgba(47,158,85,.16)",  dkgreenBd: "rgba(47,158,85,.50)",
+  magenta: "#E05FD0", magentaFill: "rgba(224,95,208,.14)", magentaBd: "rgba(224,95,208,.42)",
+  yellow:  "#EED24A", yellowFill:  "rgba(238,210,74,.13)", yellowBd:  "rgba(238,210,74,.42)",
+  orange:  "#FF9F43", orangeFill:  "rgba(255,159,67,.14)", orangeBd:  "rgba(255,159,67,.42)",
+  dkorange:"#E2702A", dkorangeFill:"rgba(226,112,42,.16)", dkorangeBd:"rgba(226,112,42,.48)",
+  ltgrey:  "#C3CAD8", ltgreyFill:  "rgba(195,202,216,.10)",ltgreyBd:  "rgba(195,202,216,.40)",
+  dkred:   "#D0413A", dkredFill:   "rgba(208,65,58,.22)",  dkredBd:   "rgba(208,65,58,.55)",
 };
 
 const SC = {
@@ -149,6 +157,17 @@ const SI = {
 };
 
 // ── Tiny shared components ────────────────────────────────────────────────────
+// Outlined tint variants for the ProjectCard header actions (one color per action).
+const BTN_TINTS = {
+  green:    { bg: C.moneyFill,    color: C.money,    bd: C.moneyBd },
+  dkgreen:  { bg: C.dkgreenFill,  color: C.dkgreen,  bd: C.dkgreenBd },
+  magenta:  { bg: C.magentaFill,  color: C.magenta,  bd: C.magentaBd },
+  yellow:   { bg: C.yellowFill,   color: C.yellow,   bd: C.yellowBd },
+  orange:   { bg: C.orangeFill,   color: C.orange,   bd: C.orangeBd },
+  dkorange: { bg: C.dkorangeFill, color: C.dkorange, bd: C.dkorangeBd },
+  grey:     { bg: C.ltgreyFill,   color: C.ltgrey,   bd: C.ltgreyBd },
+  dkred:    { bg: C.dkredFill,    color: C.dkred,    bd: C.dkredBd },
+};
 const Btn = ({ children, onClick, v = "default", sm, disabled, busy, title, style: st = {} }) => {
   const vs = {
     default: { bg: C.s3,           color: C.txt,      bd: C.bdB },
@@ -158,6 +177,7 @@ const Btn = ({ children, onClick, v = "default", sm, disabled, busy, title, styl
     ghost:   { bg: "transparent",  color: C.muted,    bd: "transparent" },
     blue:    { bg: C.blueFill,     color: C.blue,     bd: C.blueBd },
     purple:  { bg: C.purpleFill,   color: C.purple,   bd: C.purpleBd },
+    ...BTN_TINTS,
   };
   const vv = vs[v] || vs.default;
   return (
@@ -186,7 +206,9 @@ const Btn = ({ children, onClick, v = "default", sm, disabled, busy, title, styl
 // transform, so fixed resolves to the viewport as expected.
 const MENU_W = 210;
 
-const ActionMenu = ({ items, label }) => {
+// `outlined` gives the trigger a visible border at rest — used where it sits among
+// outlined buttons (the ProjectCard header's overflow menu).
+const ActionMenu = ({ items, label, outlined }) => {
   const [rect, setRect] = useState(null);   // non-null ⇒ open, holds the anchor rect
   const btnRef = useRef(null);
   const panelRef = useRef(null);
@@ -229,9 +251,9 @@ const ActionMenu = ({ items, label }) => {
         title={`Actions for ${label}`}
         aria-haspopup="menu" aria-expanded={!!rect}
         style={{
-          background: rect ? C.s3 : "transparent", color: rect ? C.txt : C.muted,
-          border: `1px solid ${rect ? C.bdB : "transparent"}`, borderRadius: "10px",
-          width: "30px", height: "30px", lineHeight: 1, fontSize: "16px",
+          background: rect || outlined ? C.s3 : "transparent", color: rect ? C.txt : C.muted,
+          border: `1px solid ${rect || outlined ? C.bdB : "transparent"}`, borderRadius: "10px",
+          width: "30px", height: outlined ? "28px" : "30px", lineHeight: 1, fontSize: "16px",
           fontFamily: C.ff, cursor: "pointer", padding: 0,
         }}>⋮</button>
 
@@ -2629,6 +2651,20 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
     }
   };
 
+  // The header's **down** on a dockerfile project: stop its one container (compose uses
+  // composeAct("down")). Reports through the card's LogPane like ContainerRow's stop.
+  const stop = async () => {
+    setBusy(b => ({ ...b, down: true }));
+    try {
+      const data = await mkApi(token).post(`/projects/${project.name}/stop`);
+      onOperation({ project: project.name, operation: data.operation || "stop", status: data.status, logs: data.logs || data.message || "" });
+    } catch (e) {
+      onOperation({ project: project.name, operation: "stop", status: "error", logs: e.message });
+    } finally {
+      setBusy(b => ({ ...b, down: false }));
+    }
+  };
+
   const restart = async () => {
     setBusy(b => ({ ...b, restart: true }));
     try {
@@ -2645,6 +2681,122 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
     }
   };
 
+  // ── Header actions: one ordered list, drawn as buttons and, when they don't fit,
+  // collapsed from the right into a ⋮ menu (see the fit effect below).
+  const containerRunning = project.container?.container_status === "running";
+  const envCount = !isCompose ? project.container?.env_count : null;
+  const actions = [
+    hasCommands && { key: "manage", label: "manage", icon: "⚙", v: "blue",
+      title: "Manage what lives inside this plugin — users, databases, tokens, credentials (its /cmd.sh)",
+      onClick: () => setCmdModal(true) },
+    gitUrl && { key: "redeploy", label: "redeploy", icon: "⟳", v: "green", busy: busy.redeploy,
+      title: `Re-clone ${gitUrl}${project.git_branch ? ` (${project.git_branch})` : ""} and deploy a new version`,
+      onClick: redeploy },
+    isAdmin && { key: "deploy", label: isPending ? "upload" : "deploy", icon: "⇪", v: "dkgreen",
+      title: "Upload files, a folder or a docker image archive — auto-detects Dockerfile / docker-compose.yml, provisions, and deploys",
+      onClick: () => setUploadModal(true) },
+    !isPending && { key: "versions", label: "versions", icon: "⧉", v: "magenta",
+      title: "View versions, roll back, set backup limit", onClick: () => setVersionsModal(true) },
+    !isPending && { key: "backup", label: "backup", icon: "▣", v: "yellow",
+      title: isAdmin ? "Back up this project, restore from an archive, schedule automatic backups"
+                     : "Back up this project, download or restore an archive",
+      onClick: () => setBackupModal(true) },
+    !isPending && { key: "env", label: "env", icon: "✎", v: "orange", badge: envCount > 0 ? envCount : null,
+      title: isCompose ? "Edit the environment variables shared by every service" : "Edit environment variables",
+      onClick: () => setEnvModal(true) },
+    !isPending && { key: "restart", label: "restart", icon: "↻", v: "dkorange", busy: busy.restart,
+      title: isCompose ? "Recreate the stack's containers so env changes take effect (no rebuild)"
+                       : "Recreate the container so env changes take effect (no rebuild)",
+      onClick: restart },
+    !isPending && { key: "logs", label: "logs", icon: "▤", v: "grey",
+      title: isCompose ? "Read the whole stack's output (every service, interleaved)" : "Read the container's own output",
+      onClick: () => setLogsModal(true) },
+    isAdmin && !isPending && { key: "down", label: "down", icon: "■", v: "danger", busy: busy.down,
+      disabled: !isCompose && !containerRunning,
+      title: isCompose ? "docker compose down" : "Stop the container",
+      onClick: isCompose ? () => composeAct("down") : stop },
+    isAdmin && { key: "remove", label: "remove", icon: "✕", v: "dkred", busy: removing,
+      title: "Delete this project", onClick: () => setConfirm(true) },
+  ].filter(Boolean);
+  const tintColor = (v) => (BTN_TINTS[v] || { blue: { color: C.blue }, danger: { color: C.red } }[v])?.color;
+  const renderAction = (a, measuring) => (
+    <Btn key={a.key} sm v={a.v} onClick={a.onClick} title={a.title}
+         busy={measuring ? false : a.busy} disabled={a.disabled}>
+      {a.key === "manage" ? `${a.icon} ${a.label}` : a.label}
+      {a.badge != null && <span style={{ marginLeft: "6px", opacity: 0.8 }}>{a.badge}</span>}
+    </Btn>
+  );
+
+  // The meta text after the name. It is the first thing to go when the header is too
+  // narrow; it then shows in a popover on hover over the project name.
+  const typeText = isCompose ? `${project.services?.length ?? 0} service${project.services?.length !== 1 ? "s" : ""}` : isPending ? "awaiting upload" : "container";
+  const metaStyle = { color: C.dim, fontFamily: C.ff, fontSize: "12px", whiteSpace: "nowrap" };
+  const metaEls = (
+    <>
+      <span style={metaStyle}>{typeText}</span>
+      {project.created_at && (
+        <span style={metaStyle}>created {new Date(project.created_at).toLocaleDateString()}</span>
+      )}
+      {project.last_deployed_at && (
+        <span title={utcDate(project.last_deployed_at).toLocaleString()} style={metaStyle}>
+          deployed {utcDate(project.last_deployed_at).toLocaleDateString()}
+        </span>
+      )}
+      {gitUrl && (
+        <span title={gitUrl} style={{ ...metaStyle, maxWidth: "320px", overflow: "hidden", textOverflow: "ellipsis" }}>
+          ⑂ {gitUrl.replace(/^https?:\/\//, "")}{project.git_branch ? ` · ${project.git_branch}` : ""}
+        </span>
+      )}
+    </>
+  );
+
+  // Fit: a hidden copy of the meta text and of every button is measured; the header then
+  // shows everything, or drops the meta, or also keeps only the first k buttons + ⋮.
+  const headerRef = useRef(null);
+  const essRef = useRef(null);
+  const measureRef = useRef(null);
+  const [fit, setFit] = useState({ metaHidden: false, visible: 99 });
+  const [nameRect, setNameRect] = useState(null);   // hover popover anchor
+  const actionSig = actions.map(a => `${a.key}:${a.label}:${a.badge ?? ""}`).join(",");
+  useLayoutEffect(() => {
+    const compute = () => {
+      const h = headerRef.current, m = measureRef.current, e = essRef.current;
+      if (!h || !m || !e) return;
+      const cs = getComputedStyle(h);
+      const avail = h.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 4;
+      const ess = e.offsetWidth;
+      const meta = m.querySelector("[data-meta]")?.offsetWidth || 0;
+      const ws = [...m.querySelectorAll("[data-btn]")].map(n => n.offsetWidth);
+      const row = n => (n ? ws.slice(0, n).reduce((s, w) => s + w, 0) + 6 * (n - 1) : 0);
+      const LR = 10, KEBAB = 30;
+      let next;
+      if (ess + (meta ? 10 + meta : 0) + LR + row(ws.length) <= avail) next = { metaHidden: false, visible: ws.length };
+      else if (ess + LR + row(ws.length) <= avail) next = { metaHidden: true, visible: ws.length };
+      else {
+        let k = ws.length - 1;
+        while (k > 0 && ess + LR + row(k) + 6 + KEBAB > avail) k--;
+        next = { metaHidden: true, visible: Math.max(0, k) };
+      }
+      setFit(f => (f.metaHidden === next.metaHidden && f.visible === next.visible ? f : next));
+    };
+    compute();
+    const ro = new ResizeObserver(compute);
+    if (headerRef.current) ro.observe(headerRef.current);
+    if (measureRef.current) ro.observe(measureRef.current);   // web fonts landing change widths
+    return () => ro.disconnect();
+  }, [actionSig, typeText, project.created_at, project.last_deployed_at, gitUrl, project.git_branch,
+      project.node, isPending, isCompose, !!onDragStart]);
+  const shown = actions.slice(0, fit.visible);
+  const overflow = actions.slice(fit.visible);
+  // The popover only exists while the meta is hidden; drop a stale anchor when it returns.
+  useEffect(() => { if (!fit.metaHidden) setNameRect(null); }, [fit.metaHidden]);
+  useEffect(() => {   // a fixed popover would float away from the name on scroll
+    if (!nameRect) return;
+    const close = () => setNameRect(null);
+    window.addEventListener("scroll", close, true);
+    return () => window.removeEventListener("scroll", close, true);
+  }, [nameRect]);
+
   const TH = ({ children, right, center }) => (
     <th style={{ padding: "6px 12px", textAlign: right ? "right" : center ? "center" : "left", color: C.dim, fontFamily: C.ff, fontSize: "11px", letterSpacing: "0.1em", fontWeight: 400, whiteSpace: "nowrap" }}>
       {children}
@@ -2654,15 +2806,23 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
   return (
     <>
       <div ref={cardRef} style={{ background: C.s1, border: `1px solid ${dragging ? C.money : C.bd}`, borderRadius: "14px", marginBottom: "10px", overflow: "hidden", boxShadow: C.shadow, opacity: dragging ? 0.6 : 1 }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 14px", background: C.s2, borderBottom: `1px solid ${C.bd}` }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+        <div ref={headerRef} style={{ position: "relative", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", padding: "10px 14px", background: C.s2, borderBottom: `1px solid ${C.bd}` }}>
+          {/* Hidden measuring copy of the meta text and every button (see the fit effect). */}
+          <div ref={measureRef} aria-hidden="true" style={{ position: "absolute", left: 0, top: 0, width: "max-content", visibility: "hidden", pointerEvents: "none", display: "flex", alignItems: "center", gap: "6px" }}>
+            <div data-meta style={{ display: "flex", alignItems: "center", gap: "10px" }}>{metaEls}</div>
+            {actions.map(a => <span key={a.key} data-btn style={{ display: "inline-flex", flexShrink: 0 }}>{renderAction(a, true)}</span>)}
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>
+          <div ref={essRef} style={{ display: "flex", alignItems: "center", gap: "10px", flexShrink: 0 }}>
             {onDragStart && (
               <span draggable title="drag to reorder"
                     onDragStart={e => onDragStart(e, cardRef.current)} onDragEnd={onDragEnd}
                     style={{ color: C.dim, fontSize: "15px", lineHeight: 1, cursor: "grab", userSelect: "none", padding: "0 2px" }}>⠿</span>
             )}
             <SourceIcon source={project.source} />
-            <span style={{ color: C.txt, fontFamily: C.ff, fontSize: "16px", fontWeight: 600 }}>{project.name}</span>
+            <span style={{ color: C.txt, fontFamily: C.ff, fontSize: "16px", fontWeight: 600, cursor: fit.metaHidden ? "help" : undefined }}
+                  onMouseEnter={e => { if (fit.metaHidden) setNameRect(e.currentTarget.getBoundingClientRect()); }}
+                  onMouseLeave={() => setNameRect(null)}>{project.name}</span>
             {project.node && (
               <span title={`Runs on node ${project.node} (proxied over WireGuard)`}
                 style={{ color: C.purple, background: C.purpleFill, border: `1px solid ${C.purpleBd}`, fontFamily: C.ff, fontSize: "11px", letterSpacing: "0.08em", padding: "1px 7px", borderRadius: "7px" }}>🖧 {project.node}</span>
@@ -2673,58 +2833,32 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
             {isPending && (
               <span style={{ color: C.amber, background: C.amberFill, border: `1px solid ${C.amberBd}`, fontFamily: C.ff, fontSize: "11px", letterSpacing: "0.08em", padding: "1px 7px", borderRadius: "7px" }}>pending</span>
             )}
-            <span style={{ color: C.dim, fontFamily: C.ff, fontSize: "12px" }}>
-              {isCompose ? `${project.services?.length ?? 0} service${project.services?.length !== 1 ? "s" : ""}` : isPending ? "awaiting upload" : "container"}
-            </span>
-            {project.created_at && (
-              <span style={{ color: C.dim, fontFamily: C.ff, fontSize: "12px" }}>created {new Date(project.created_at).toLocaleDateString()}</span>
-            )}
-            {project.last_deployed_at && (
-              <span title={utcDate(project.last_deployed_at).toLocaleString()} style={{ color: C.dim, fontFamily: C.ff, fontSize: "12px" }}>
-                deployed {utcDate(project.last_deployed_at).toLocaleDateString()}
-              </span>
-            )}
-            {gitUrl && (
-              <span title={gitUrl} style={{ color: C.dim, fontFamily: C.ff, fontSize: "12px", maxWidth: "320px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                ⑂ {gitUrl.replace(/^https?:\/\//, "")}{project.git_branch ? ` · ${project.git_branch}` : ""}
-              </span>
-            )}
           </div>
-          <div style={{ display: "flex", gap: "6px" }}>
-            {gitUrl && (
-              <Btn sm v="primary" onClick={redeploy} busy={busy.redeploy}
-                   title={`Re-clone ${gitUrl}${project.git_branch ? ` (${project.git_branch})` : ""} and deploy a new version`}>redeploy</Btn>
+            {!fit.metaHidden && metaEls}
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+            {shown.map(a => renderAction(a, false))}
+            {overflow.length > 0 && (
+              <ActionMenu label={project.name} outlined items={overflow.map(a => ({
+                key: a.key, label: a.label, icon: a.icon, color: tintColor(a.v), badge: a.badge,
+                busy: a.busy, disabled: a.disabled, title: a.title, onClick: a.onClick,
+              }))} />
             )}
-            {isAdmin && (
-              <Btn sm v={gitUrl ? "ghost" : "primary"} onClick={() => setUploadModal(true)} title="Upload files, a folder or a docker image archive — auto-detects Dockerfile / docker-compose.yml, provisions, and deploys">{isPending ? "upload" : "deploy"}</Btn>
-            )}
-            {isCompose && (
-              <Btn sm v="blue" onClick={() => setEnvModal(true)} title="Edit the environment variables shared by every service">env</Btn>
-            )}
-            {isCompose && (
-              <Btn sm v="amber" onClick={restart} busy={busy.restart} title="Recreate the stack's containers so env changes take effect (no rebuild)">restart</Btn>
-            )}
-            {isCompose && (
-              <Btn sm v="purple" onClick={() => setVersionsModal(true)} title="View versions, roll back, set backup limit">versions</Btn>
-            )}
-            {isCompose && (
-              <Btn sm v="ghost" onClick={() => setLogsModal(true)} title="Read the whole stack's output (every service, interleaved)">logs</Btn>
-            )}
-            {hasCommands && (
-              <Btn sm v="primary" onClick={() => setCmdModal(true)}
-                   title="Manage what lives inside this plugin — users, databases, tokens, credentials (its /cmd.sh)">⚙ manage</Btn>
-            )}
-            {!isPending && (
-              <Btn sm v="ghost" onClick={() => setBackupModal(true)}
-                   title={isAdmin ? "Back up this project, restore from an archive, schedule automatic backups"
-                                  : "Back up this project, download or restore an archive"}>backup</Btn>
-            )}
-            {isCompose && isAdmin && (
-              <Btn sm v="danger" onClick={() => composeAct("down")} busy={busy.down} title="docker compose down">down</Btn>
-            )}
-            {isAdmin && <Btn v="danger" sm onClick={() => setConfirm(true)} busy={removing}>remove</Btn>}
           </div>
         </div>
+
+        {/* The hidden meta text, on hover over the project name. Fixed like ActionMenu's
+            panel, because the card's overflow: hidden would clip it. */}
+        {nameRect && fit.metaHidden && (
+          <div style={{
+            position: "fixed", top: nameRect.bottom + 6, left: Math.max(8, nameRect.left), zIndex: 200,
+            background: C.s2, border: `1px solid ${C.bdB}`, borderRadius: "10px", padding: "8px 11px",
+            boxShadow: "0 18px 48px rgba(0,0,0,.55)", display: "flex", flexDirection: "column", gap: "4px",
+            maxWidth: "360px", pointerEvents: "none",
+          }}>
+            {metaEls}
+          </div>
+        )}
 
         {isPending ? (
           <div style={{ padding: "18px", textAlign: "center", color: C.dim, fontFamily: C.ff, fontSize: "13px" }}>
@@ -2811,7 +2945,7 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
 
       {uploadModal && <UploadModal token={token} project={project.name} onClose={() => setUploadModal(false)} onUploaded={() => onRefresh && onRefresh()} onDeploy={onDeploy} />}
       {versionsModal && <VersionsModal token={token} project={project.name} role={role} onClose={() => setVersionsModal(false)} onStream={onStream} onRefresh={onRefresh} />}
-      {envModal && <EnvModal token={token} project={project.name} compose onClose={() => setEnvModal(false)} onRefresh={onRefresh} onRestart={restart} />}
+      {envModal && <EnvModal token={token} project={project.name} compose={isCompose} onClose={() => setEnvModal(false)} onRefresh={onRefresh} onRestart={restart} />}
       {logsModal && <LogsModal token={token} project={project.name} onClose={() => setLogsModal(false)} />}
       {cmdModal && <CommandsModal token={token} project={project.name} onClose={() => setCmdModal(false)} />}
       {backupModal && (
