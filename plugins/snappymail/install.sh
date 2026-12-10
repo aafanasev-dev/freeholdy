@@ -1,8 +1,9 @@
 #!/bin/bash
 # install.sh — SnappyMail plugin setup.
 #
-# Interactive compose plugin (plugin.json "interactive": true): the pre phase runs
-# attached to a WebSocket session (pty) so it can prompt the user.
+# Install wizard plugin (plugin.json "wizard": true, contract in plugins/INSTALL_SH.md):
+# the questions are declared in fh_fields, freeholdy shows them as a form (web UI) or
+# prompts (fhcli) and runs the pre phase with the answers.
 #
 #   Phase "pre"  (interactive, before docker compose up):
 #     If ${PROJECT_DIR}/docker-data/snappymail holds data from a previous
@@ -46,12 +47,27 @@ _env_set() {
     printf "%s='%s'\n" "$key" "${value//\'/\'\\\'\'}" >> "${PROJECT_DIR}/.env"
 }
 
+# shellcheck source=../_lib/install-lib.sh
+source "${FH_INSTALL_LIB:-${PLUGIN_DIR}/../_lib/install-lib.sh}"
+
+_has_old_data() { [[ -d "$DATA_ROOT" ]] && [[ -n "$(ls -A "$DATA_ROOT" 2>/dev/null)" ]]; }
+
+fh_fields() {
+    if _has_old_data; then
+        fh_field existing_data select "Existing SnappyMail data" options="keep|recreate" default=keep \
+            help="${DATA_ROOT} holds data from an earlier install: keep its config, or wipe it when the container starts"
+    fi
+    fh_field admin_user string "Admin username" default=admin required \
+        pattern='^[A-Za-z0-9._-]+$' help="letters, digits and . _ -"
+    fh_field admin_password password "Admin password" help="blank = auto-generate"
+}
+fh_wizard "$PHASE" "SnappyMail" "Webmail at **https://mailui.${BASE_DOMAIN}**, configured with an admin account."
+
 # ── Pre phase ──────────────────────────────────────────────────────────────────
 if [[ "$PHASE" == "pre" ]]; then
     RESET=0
-    if [[ -d "$DATA_ROOT" ]] && [[ -n "$(ls -A "$DATA_ROOT" 2>/dev/null)" ]]; then
-        read -r -p "Existing SnappyMail data found in ${DATA_ROOT} — keep the old config or recreate it? [Keep/recreate]: " ANSWER
-        if [[ "${ANSWER,,}" == r* ]]; then
+    if _has_old_data; then
+        if [[ "$(fh_get existing_data)" == recreate ]]; then
             RESET=1
             echo "Old SnappyMail data will be wiped when the container starts."
         else
@@ -61,15 +77,8 @@ if [[ "$PHASE" == "pre" ]]; then
         echo "No previous SnappyMail data found — fresh install."
     fi
 
-    while :; do
-        read -r -p "Admin username [admin]: " ADMIN_USER
-        ADMIN_USER="${ADMIN_USER:-admin}"
-        if [[ "$ADMIN_USER" =~ ^[A-Za-z0-9._-]+$ ]]; then
-            break
-        fi
-        echo "'${ADMIN_USER}' is not a valid username — use letters, digits, and . _ -"
-    done
-    read -r -p "Admin password [blank = auto-generate]: " ADMIN_PASS
+    ADMIN_USER="$(fh_get admin_user)"
+    ADMIN_PASS="$(fh_get admin_password)"
     ADMIN_PASS="${ADMIN_PASS:-$(_gen_pass)}"
 
     _env_set SNAPPYMAIL_RESET "$RESET"

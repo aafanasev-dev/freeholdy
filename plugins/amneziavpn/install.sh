@@ -1,8 +1,9 @@
 #!/bin/bash
 # install.sh — AmneziaWG VPN plugin setup.
 #
-# Interactive compose plugin (plugin.json "interactive": true): the pre phase runs
-# attached to a WebSocket session (pty) so it can prompt the user.
+# Install wizard plugin (plugin.json "wizard": true, contract in plugins/INSTALL_SH.md):
+# the questions are declared in fh_fields, freeholdy shows them as a form (web UI) or
+# prompts (fhcli) and runs the pre phase with the answers.
 #
 #   Phase "pre"  (interactive, before docker compose up):
 #     Seeds ./awg-data from the pinned image (awguser/awgstart live INSIDE
@@ -100,11 +101,45 @@ _next_free_udp_port() {
     echo "$p"
 }
 
+# shellcheck source=../_lib/install-lib.sh
+source "${FH_INSTALL_LIB:-${PLUGIN_DIR}/../_lib/install-lib.sh}"
+
+# Questions; the defaults are a previous run's answers (from .env) when there are any.
+fh_fields() {
+    local def_port
+    def_port="$(fh_env_get AWG_PORT)"
+    def_port="${def_port:-51820}"
+    _udp_port_free "$def_port" || def_port=$(_next_free_udp_port "$def_port")
+    local def_dns def_ip def_client
+    def_dns="$(fh_env_get AWG_DNS)"
+    def_ip="$(fh_env_get AWG_PUBLIC_IP)"
+    [[ -z "$def_ip" ]] && def_ip="$(fh_public_ip)"
+    def_client="$(fh_env_get AWG_CLIENT1)"
+    fh_field port int "VPN UDP port" default="$def_port" required \
+        help="the WireGuard listen port; must be open (UDP) in the cloud firewall"
+    fh_field dns string "DNS servers for VPN clients" default="${def_dns:-1.1.1.1, 1.0.0.1}" required \
+        pattern='^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+( *, *[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)*$' \
+        help="comma-separated IPv4 addresses, e.g. 1.1.1.1, 1.0.0.1"
+    fh_field public_ip string "Public IP clients connect to" default="$def_ip" required \
+        help="goes into every client config as the endpoint"
+    fh_field client_name string "First client name" default="${def_client:-client1}" required \
+        pattern='^[a-zA-Z0-9][a-zA-Z0-9_-]*$' help="letters, digits and _ -, starting with a letter or digit"
+}
+fh_check() {
+    local port msg
+    port="$(fh_get port)"
+    if ! msg="$(fh_port_number_problem "$port")"; then
+        fh_err port "$msg"
+    elif ! _udp_port_free "$port"; then
+        fh_err port "UDP ${port} is already in use on this host — $(_next_free_udp_port "$port") is free"
+    fi
+    [[ "$(fh_get client_name)" != awg0 ]] || fh_err client_name "'awg0' is the server's own config name — pick another"
+}
+fh_wizard "$PHASE" "AmneziaWG VPN" "DPI-resistant WireGuard on a raw UDP port. No subdomain and no SSL: nginx is
+not involved. Clients need the **AmneziaVPN** apps; stock WireGuard clients cannot connect."
+
 # ── Pre phase ──────────────────────────────────────────────────────────────────
 if [[ "$PHASE" == "pre" ]]; then
-    echo "AmneziaWG VPN setup — DPI-resistant WireGuard on a raw UDP port."
-    echo "No subdomain, no SSL — nginx is not involved at all."
-    echo ""
 
     RUNNING=$(docker inspect -f '{{.State.Running}}' "$AWG_CONTAINER" 2>/dev/null || echo false)
     if [[ "$RUNNING" == "true" ]]; then
@@ -133,61 +168,12 @@ if [[ "$PHASE" == "pre" ]]; then
         echo "Seeded."
     fi
 
-    # UDP port. Host port == WireGuard listen port (written to serverip.cfg).
-    DEF_PORT="${PRIOR_PORT:-51820}"
-    _udp_port_free "$DEF_PORT" || DEF_PORT=$(_next_free_udp_port "$DEF_PORT")
-    while :; do
-        read -r -p "VPN UDP port [${DEF_PORT}]: " PORT_IN
-        AWG_PORT="${PORT_IN:-$DEF_PORT}"
-        if ! [[ "$AWG_PORT" =~ ^[0-9]+$ ]] || (( AWG_PORT < 1024 || AWG_PORT > 65535 )); then
-            echo "'${AWG_PORT}' is not a valid port — use a number between 1024 and 65535."
-            continue
-        fi
-        if ! _udp_port_free "$AWG_PORT"; then
-            echo "UDP ${AWG_PORT} is already in use on this host — $(_next_free_udp_port "$AWG_PORT") is free."
-            continue
-        fi
-        break
-    done
-
-    # DNS servers pushed to clients.
-    DEF_DNS="${AWG_DNS:-1.1.1.1, 1.0.0.1}"
-    while :; do
-        read -r -p "DNS servers for VPN clients [${DEF_DNS}]: " DNS_IN
-        AWG_DNS="${DNS_IN:-$DEF_DNS}"
-        if [[ "$AWG_DNS" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+([[:space:]]*,[[:space:]]*[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)*$ ]]; then
-            break
-        fi
-        echo "'${AWG_DNS}' doesn't look like comma-separated IPv4 addresses (e.g. 1.1.1.1, 1.0.0.1)."
-    done
-
-    # Public IP clients connect to. Try DNS on the base domain first (it should
-    # already point at this VPS), then an external echo service.
-    IP="${AWG_PUBLIC_IP:-}"
-    [[ -z "$IP" ]] && IP=$(dig +short A "$BASE_DOMAIN" 2>/dev/null | head -n1 || true)
-    [[ -z "$IP" ]] && IP=$(getent ahostsv4 "$BASE_DOMAIN" 2>/dev/null | awk 'NR==1{print $1}' || true)
-    [[ -z "$IP" ]] && IP=$(curl -fsS --max-time 10 https://api.ipify.org 2>/dev/null || true)
-    while :; do
-        read -r -p "Public IP clients connect to [${IP:-required}]: " IP_IN
-        IP="${IP_IN:-$IP}"
-        [[ -n "$IP" ]] && break
-        echo "A public IP is required — it goes into every client config as the endpoint."
-    done
-
-    # First client name (the post phase creates it once the container is up).
-    DEF_CLIENT="${AWG_CLIENT1:-client1}"
-    while :; do
-        read -r -p "First client name [${DEF_CLIENT}]: " CLIENT_IN
-        AWG_CLIENT1="${CLIENT_IN:-$DEF_CLIENT}"
-        if [[ "$AWG_CLIENT1" == "awg0" ]]; then
-            echo "'awg0' is the server's own config name — pick another."
-            continue
-        fi
-        if [[ "$AWG_CLIENT1" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]]; then
-            break
-        fi
-        echo "'${AWG_CLIENT1}' is not a valid name — use letters, digits, and _ - (must start alphanumeric)."
-    done
+    # UDP port (host port == WireGuard listen port, written to serverip.cfg), client DNS,
+    # public endpoint IP and the first client (the post phase creates it).
+    AWG_PORT="$(fh_get port)"
+    AWG_DNS="$(fh_get dns)"
+    IP="$(fh_get public_ip)"
+    AWG_CLIENT1="$(fh_get client_name)"
 
     _env_set AWG_PORT "$AWG_PORT"
     _env_set AWG_DNS "$AWG_DNS"

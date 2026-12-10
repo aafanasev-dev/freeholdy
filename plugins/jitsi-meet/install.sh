@@ -1,8 +1,9 @@
 #!/bin/bash
 # install.sh — Jitsi Meet plugin setup.
 #
-# Interactive compose plugin (plugin.json "interactive": true): the pre phase runs
-# attached to a WebSocket session (pty) so it can prompt the user.
+# Install wizard plugin (plugin.json "wizard": true, contract in plugins/INSTALL_SH.md):
+# the questions are declared in fh_fields, freeholdy shows them as a form (web UI) or
+# prompts (fhcli) and runs the pre phase with the answers.
 #
 #   Phase "pre"  (interactive, before docker compose up):
 #     Creates the ./jitsi-cfg volume tree, asks for the moderator account
@@ -36,6 +37,25 @@ set -euo pipefail
 
 PHASE="${1:-post}"
 
+# shellcheck source=../_lib/install-lib.sh
+source "${FH_INSTALL_LIB:-${PLUGIN_DIR}/../_lib/install-lib.sh}"
+
+fh_fields() {
+    fh_field moderator_user string "Moderator username" default=moderator required \
+        pattern='^[a-z0-9][a-z0-9._-]*$' help="lowercase letters, digits and . _ -" \
+        section="Moderator account"
+    fh_field moderator_password password "Moderator password" help="blank = auto-generate" \
+        section="Moderator account"
+    fh_field public_ip string "Public IP for WebRTC media" default="$(fh_public_ip)" required \
+        help="JVB_ADVERTISE_IPS — without the right address remote participants get no audio/video" \
+        section="Network"
+}
+fh_wizard "$PHASE" "Jitsi Meet" "Video conferencing at **https://meet.${BASE_DOMAIN}**.
+
+Only the moderator starts meetings; guests join without an account. **UDP port 10000** must be
+reachable from the internet (cloud firewall / security group), or calls with 3+ participants
+have no audio or video."
+
 # 32 hex chars. (openssl, not a `tr </dev/urandom | head` pipe — under pipefail
 # that dies with SIGPIPE and `set -e` silently kills the whole install.)
 _gen_pass() {
@@ -61,35 +81,16 @@ _env_keep() {
 
 # ── Pre phase ──────────────────────────────────────────────────────────────────
 if [[ "$PHASE" == "pre" ]]; then
-    echo "Jitsi Meet setup — video conferencing at https://meet.${BASE_DOMAIN}"
-    echo ""
-
     mkdir -p "${PROJECT_DIR}"/jitsi-cfg/{web,prosody/config,prosody/prosody-plugins-custom,jicofo,jvb}
 
     # Moderator account (secure domain: meetings start only after a moderator
     # logs in; guests join without an account).
-    while :; do
-        read -r -p "Moderator username [moderator]: " MOD_USER
-        MOD_USER="${MOD_USER:-moderator}"
-        if [[ "$MOD_USER" =~ ^[a-z0-9][a-z0-9._-]*$ ]]; then
-            break
-        fi
-        echo "'${MOD_USER}' is not a valid username — use lowercase letters, digits, and . _ -"
-    done
-    read -r -p "Moderator password [blank = auto-generate]: " MOD_PASS
+    MOD_USER="$(fh_get moderator_user)"
+    MOD_PASS="$(fh_get moderator_password)"
     MOD_PASS="${MOD_PASS:-$(_gen_pass)}"
-
-    # Public IP for WebRTC media (JVB_ADVERTISE_IPS). Try DNS on the base domain
-    # first (it should already point at this VPS), then an external echo service.
-    IP=$(dig +short A "$BASE_DOMAIN" 2>/dev/null | head -n1 || true)
-    [[ -z "$IP" ]] && IP=$(getent ahostsv4 "$BASE_DOMAIN" 2>/dev/null | awk 'NR==1{print $1}' || true)
-    [[ -z "$IP" ]] && IP=$(curl -fsS --max-time 10 https://api.ipify.org 2>/dev/null || true)
-    while :; do
-        read -r -p "Public IP for WebRTC media (JVB_ADVERTISE_IPS) [${IP:-required}]: " IP_IN
-        IP="${IP_IN:-$IP}"
-        [[ -n "$IP" ]] && break
-        echo "A public IP is required — without it remote participants get no audio/video."
-    done
+    # Public IP for WebRTC media (JVB_ADVERTISE_IPS); the default is the base domain's A
+    # record (it should already point at this VPS), else what an echo service sees.
+    IP="$(fh_get public_ip)"
 
     _env_set BASE_DOMAIN "$BASE_DOMAIN"
     _env_set JVB_ADVERTISE_IPS "$IP"

@@ -1197,6 +1197,36 @@ else
     info "Skipping the web UI — install it later from the API: POST /plugins/webui/add"
 fi
 
+# ── 15. CLI for your own computer (client_install.sh) ────────────────────────────
+# A ready-to-paste one-liner that installs fhcli (cli/ + skills/ only, with its own venv)
+# on a workstation, with this server's domain and a dedicated token filled in. The
+# token is its own ("client-cli"), so revoking it never logs the web UI out. The ref
+# is this checkout's commit, so the client's CLI matches the server's API.
+section "CLI for your own computer"
+CLIENT_CMD=""
+if step_is_done client_link; then
+    ok "client_link already complete — skipping (the token was shown on the first run)"
+    info "For another computer: mint a token (fhcli token-create, or the web UI's Tokens tab) and run"
+    echo -e "      ${CYAN}curl -fsSL https://raw.githubusercontent.com/aafanasev-dev/freeholdy/main/client_install.sh | bash -s -- --domain ${DOMAIN} --token <TOKEN>${NC}"
+    step_mark_skipped client_link
+else
+    step_mark_started client_link
+    CLIENT_TOKEN="$(as_user bash -c 'cd "$1" && exec ./bin/freeholdy token generate --name client-cli' _ "$APP_DIR" \
+        2>/dev/null | grep -oE '[A-Za-z0-9_-]{40,}' | head -n1 || true)"
+    CLIENT_REF="$(as_user git -C "$APP_DIR" rev-parse HEAD 2>/dev/null || true)"
+    [[ "$CLIENT_REF" =~ ^[0-9a-f]{40}$ ]] || CLIENT_REF="main"
+    if [[ -z "$CLIENT_TOKEN" ]]; then
+        warn "Could not generate a token for the client install — mint one later (fhcli token-create)"
+        warn "and run client_install.sh with --domain ${DOMAIN} --token <TOKEN>."
+    else
+        CLIENT_CMD="curl -fsSL https://raw.githubusercontent.com/aafanasev-dev/freeholdy/${CLIENT_REF}/client_install.sh | bash -s -- --domain ${DOMAIN} --token ${CLIENT_TOKEN} --ref ${CLIENT_REF}"
+        info "Run this on your own computer to install fhcli (and the Claude Code deploy skill):"
+        echo -e "      ${CYAN}${CLIENT_CMD}${NC}"
+        warn "It embeds a full-access token (\"client-cli\") — treat it like a password."
+        step_mark_done client_link
+    fi
+fi
+
 # ── Summary ───────────────────────────────────────────────────────────────────────
 SCHEME=$([[ "$SSL_OK" -eq 1 ]] && echo "https" || echo "http")
 log "INSTALL_RUN end mode=${MODE} ssl_ok=${SSL_OK} port=${APP_PORT}"
@@ -1219,6 +1249,11 @@ if [[ -n "${WEBUI_LINK:-}" ]]; then
     echo ""
     echo -e "  Web UI         : ${CYAN}${WEBUI_LINK}${NC}"
     echo -e "  ${YELLOW}One-click login link${NC} (token embedded) — live once the container finishes building."
+fi
+if [[ -n "${CLIENT_CMD:-}" ]]; then
+    echo ""
+    echo -e "  CLI on your computer (installs fhcli in ~/.freeholdy, no sudo; token embedded):"
+    echo -e "      ${CYAN}${CLIENT_CMD}${NC}"
 fi
 if [[ "$SSL_OK" -ne 1 ]]; then
     echo ""

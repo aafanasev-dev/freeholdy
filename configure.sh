@@ -59,7 +59,11 @@ resolve_python_bin() {
 }
 
 # sha256 of a file, bare hash only. Used for the requirements stamp.
-file_hash() { sha256sum "$1" | cut -d' ' -f1; }
+# (shasum on macOS, which has no sha256sum: a client install may run there.)
+file_hash() {
+    if command -v sha256sum &>/dev/null; then sha256sum "$1" | cut -d' ' -f1
+    else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
 
 # ── Argument parsing ────────────────────────────────────────────────────────────
 FORCE=0

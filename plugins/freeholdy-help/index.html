@@ -1038,9 +1038,15 @@ fhcli plugin-add postgresql pg --node box1</code></pre>
           <li><code>domain_prefix</code> sets the subdomain. <code>{project}</code> is replaced
               with the project name, which is how a plugin meant to be installed several times
               serves at <code>{project}.your_domain.com</code>.</li>
-          <li><code>"interactive": true</code> runs <code>install.sh</code> attached to your
-              terminal or browser, so it can ask questions. It requires an
-              <code>install.sh</code>.</li>
+          <li><code>"interactive": true</code> with <code>"wizard": true</code> gives the plugin
+              an <strong>install wizard</strong>. <code>install.sh</code> declares its questions,
+              and freeholdy shows them as a form in the web UI and as prompts in
+              <code>fhcli</code>. The answers are checked on the server before anything starts.
+              The questions are declared with the shared library
+              <code>plugins/_lib/install-lib.sh</code>, and <code>plugins/INSTALL_SH.md</code> in
+              the repository has the full contract and a skeleton. Every plugin that needs answers
+              should use it. <code>"interactive"</code> alone runs <code>install.sh</code> attached
+              to your terminal or browser, which still works but is the old way.</li>
         </ul>
         <p>
           <strong><code>install.sh</code></strong> runs in the project directory with
@@ -1878,6 +1884,18 @@ fhcli token-projects 4                           # scope it to nothing</code></p
         <p class="lead">
           Every <code>fhcli</code> command, and what it maps to. Any of them takes
           <code>--help</code> for its full options and examples.
+        </p>
+        <p>
+          On a server, <code>install.sh</code> already set up <code>fhcli</code>. To use it from
+          your own computer, run the line <code>install.sh</code> printed at the end. Or mint a
+          token (<code>fhcli token-create</code>, or the Tokens tab) and run:
+        </p>
+        <pre><code>curl -fsSL https://raw.githubusercontent.com/aafanasev-dev/freeholdy/main/client_install.sh \
+  | bash -s -- --domain your_domain.com --token &lt;TOKEN&gt;</code></pre>
+        <p>
+          It installs only the CLI (and the Claude Code deploy skill) into
+          <code>~/.freeholdy</code> and links <code>~/.local/bin/fhcli</code>. No sudo is needed,
+          and re-running it updates the CLI.
         </p>
         <div class="table-wrap">
           <table>

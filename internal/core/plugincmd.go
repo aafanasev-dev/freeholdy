@@ -42,6 +42,11 @@ type CmdParam struct {
 	Default  any      `json:"default,omitempty"`
 	Help     string   `json:"help,omitempty"`
 	Options  []string `json:"options,omitempty"`
+	// ShowIf hides the field unless every named field has one of the listed values
+	// (install wizard; cmd.sh may use it too).
+	ShowIf map[string][]string `json:"show_if,omitempty"`
+	// Section is an optional heading the field is grouped under (install wizard).
+	Section string `json:"section,omitempty"`
 }
 
 // CmdRowAction is a button on each row of a table result: it runs Command with the
@@ -147,36 +152,52 @@ func ParseCapabilities(out string) (*CmdCapabilities, error) {
 		if cmd.Params == nil {
 			cmd.Params = []CmdParam{}
 		}
-		pseen := map[string]bool{}
-		for j := range cmd.Params {
-			p := &cmd.Params[j]
-			if !paramNameRe.MatchString(p.Name) {
-				return nil, fmt.Errorf("command %q: invalid parameter name %q", cmd.Name, p.Name)
-			}
-			if pseen[p.Name] {
-				return nil, fmt.Errorf("command %q: parameter %q is declared twice", cmd.Name, p.Name)
-			}
-			pseen[p.Name] = true
-			if p.Type == "" {
-				p.Type = "string"
-			}
-			if !paramTypes[p.Type] {
-				return nil, fmt.Errorf("command %q: parameter %q has unknown type %q", cmd.Name, p.Name, p.Type)
-			}
-			if p.Type == "select" && len(p.Options) == 0 {
-				return nil, fmt.Errorf("command %q: select parameter %q has no options", cmd.Name, p.Name)
-			}
-			if p.Pattern != "" {
-				if _, err := regexp.Compile(p.Pattern); err != nil {
-					return nil, fmt.Errorf("command %q: parameter %q has an invalid pattern: %v", cmd.Name, p.Name, err)
-				}
-			}
+		if err := validateParamDecls(cmd.Params); err != nil {
+			return nil, fmt.Errorf("command %q: %v", cmd.Name, err)
 		}
 	}
 	if c.Commands == nil {
 		c.Commands = []CmdSpec{}
 	}
 	return &c, nil
+}
+
+// validateParamDecls checks a list of declared parameters (a command's params, or an
+// install wizard's fields) and fills in the default type.
+func validateParamDecls(params []CmdParam) error {
+	pseen := map[string]bool{}
+	for j := range params {
+		p := &params[j]
+		if !paramNameRe.MatchString(p.Name) {
+			return fmt.Errorf("invalid parameter name %q", p.Name)
+		}
+		if pseen[p.Name] {
+			return fmt.Errorf("parameter %q is declared twice", p.Name)
+		}
+		pseen[p.Name] = true
+		if p.Type == "" {
+			p.Type = "string"
+		}
+		if !paramTypes[p.Type] {
+			return fmt.Errorf("parameter %q has unknown type %q", p.Name, p.Type)
+		}
+		if p.Type == "select" && len(p.Options) == 0 {
+			return fmt.Errorf("select parameter %q has no options", p.Name)
+		}
+		if p.Pattern != "" {
+			if _, err := regexp.Compile(p.Pattern); err != nil {
+				return fmt.Errorf("parameter %q has an invalid pattern: %v", p.Name, err)
+			}
+		}
+	}
+	for _, p := range params {
+		for dep := range p.ShowIf {
+			if dep == p.Name || !pseen[dep] {
+				return fmt.Errorf("parameter %q: show_if names unknown parameter %q", p.Name, dep)
+			}
+		}
+	}
+	return nil
 }
 
 // unreachable turns a host transport failure into an error the API maps to a 503.
@@ -258,77 +279,94 @@ func CmdArgv(spec *CmdSpec, params map[string]any) ([]string, error) {
 	var argv []string
 	for _, p := range spec.Params {
 		v, given := params[p.Name]
-		if given && v == nil {
-			given = false
+		val, present, err := paramValue(p, v, given)
+		if err != nil {
+			return nil, err
 		}
 		if p.Type == "bool" {
-			b := false
-			if given {
-				switch x := v.(type) {
-				case bool:
-					b = x
-				case string:
-					switch strings.ToLower(x) {
-					case "true", "1", "yes", "on":
-						b = true
-					case "false", "0", "no", "off", "":
-					default:
-						return nil, paramErr("parameter '%s' must be true or false", p.Name)
-					}
-				default:
-					return nil, paramErr("parameter '%s' must be true or false", p.Name)
-				}
-			}
-			if b {
+			if val == "true" {
 				argv = append(argv, "--"+p.Name)
 			}
 			continue
 		}
-		s := ""
-		if given {
-			var ok bool
-			if s, ok = paramString(v); !ok {
-				return nil, paramErr("parameter '%s' must be a %s", p.Name, p.Type)
-			}
-		}
-		if s == "" {
-			if p.Required {
-				return nil, paramErr("parameter '%s' is required", p.Name)
-			}
+		if !present {
 			continue
 		}
-		if strings.ContainsRune(s, 0) {
-			return nil, paramErr("parameter '%s' contains a NUL byte", p.Name)
-		}
-		if p.Type != "text" && strings.ContainsAny(s, "\r\n") {
-			return nil, paramErr("parameter '%s' must be a single line", p.Name)
-		}
-		switch p.Type {
-		case "int":
-			if _, err := strconv.ParseInt(s, 10, 64); err != nil {
-				return nil, paramErr("parameter '%s' must be an integer", p.Name)
-			}
-		case "select":
-			okOpt := false
-			for _, o := range p.Options {
-				if o == s {
-					okOpt = true
-					break
-				}
-			}
-			if !okOpt {
-				return nil, paramErr("parameter '%s' must be one of: %s", p.Name, strings.Join(p.Options, ", "))
-			}
-		}
-		if p.Pattern != "" {
-			re, err := regexp.Compile(p.Pattern)
-			if err != nil || !re.MatchString(s) {
-				return nil, paramErr("parameter '%s' does not match %s", p.Name, p.Pattern)
-			}
-		}
-		argv = append(argv, "--"+p.Name, s)
+		argv = append(argv, "--"+p.Name, val)
 	}
 	return argv, nil
+}
+
+// paramValue validates one value against its declaration and renders it as the string
+// the script receives. A bool is "true" or "false" (always present); any other type is
+// absent when empty, which is an error only when it is required.
+func paramValue(p CmdParam, v any, given bool) (string, bool, error) {
+	if given && v == nil {
+		given = false
+	}
+	if p.Type == "bool" {
+		b := false
+		if given {
+			switch x := v.(type) {
+			case bool:
+				b = x
+			case string:
+				switch strings.ToLower(x) {
+				case "true", "1", "yes", "on":
+					b = true
+				case "false", "0", "no", "off", "":
+				default:
+					return "", false, paramErr("parameter '%s' must be true or false", p.Name)
+				}
+			default:
+				return "", false, paramErr("parameter '%s' must be true or false", p.Name)
+			}
+		}
+		return strconv.FormatBool(b), true, nil
+	}
+	s := ""
+	if given {
+		var ok bool
+		if s, ok = paramString(v); !ok {
+			return "", false, paramErr("parameter '%s' must be a %s", p.Name, p.Type)
+		}
+	}
+	if s == "" {
+		if p.Required {
+			return "", false, paramErr("parameter '%s' is required", p.Name)
+		}
+		return "", false, nil
+	}
+	if strings.ContainsRune(s, 0) {
+		return "", false, paramErr("parameter '%s' contains a NUL byte", p.Name)
+	}
+	if p.Type != "text" && strings.ContainsAny(s, "\r\n") {
+		return "", false, paramErr("parameter '%s' must be a single line", p.Name)
+	}
+	switch p.Type {
+	case "int":
+		if _, err := strconv.ParseInt(s, 10, 64); err != nil {
+			return "", false, paramErr("parameter '%s' must be an integer", p.Name)
+		}
+	case "select":
+		okOpt := false
+		for _, o := range p.Options {
+			if o == s {
+				okOpt = true
+				break
+			}
+		}
+		if !okOpt {
+			return "", false, paramErr("parameter '%s' must be one of: %s", p.Name, strings.Join(p.Options, ", "))
+		}
+	}
+	if p.Pattern != "" {
+		re, err := regexp.Compile(p.Pattern)
+		if err != nil || !re.MatchString(s) {
+			return "", false, paramErr("parameter '%s' does not match %s", p.Name, p.Pattern)
+		}
+	}
+	return s, true, nil
 }
 
 // ParseCmdResult turns a run's exit code and output into a CmdResult.

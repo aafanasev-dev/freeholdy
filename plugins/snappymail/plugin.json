@@ -4,5 +4,6 @@
   "deploy_mode": "compose",
   "type": "plugin",
   "domain_prefix": "mailui",
-  "interactive": true
+  "interactive": true,
+  "wizard": true
 }

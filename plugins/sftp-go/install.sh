@@ -3,9 +3,12 @@
 #
 # Two-phase compose contract:
 #
-#   Phase "pre"  (interactive, runs attached to a WebSocket/pty before docker compose up):
-#     Prompts for an admin username, admin password, a storage folder, and the public SFTP
-#     port, then persists them to ${PROJECT_DIR}/.env for docker compose substitution.
+#   Phase "pre"  (before docker compose up; install wizard, see plugins/INSTALL_SH.md):
+#     Takes an admin username, admin password, a storage folder, and the public SFTP
+#     port (declared in fh_fields, answered in the web UI form / fhcli prompts), then
+#     persists them to ${PROJECT_DIR}/.env for docker compose substitution. The folder
+#     lands in .env as DATA_DIR (the compose file's name for it), which is why the shell
+#     variable here is STORAGE_DIR: freeholdy's own DATA_DIR is in the environment too.
 #
 #   Phase "post" (background thread, after docker compose up — NOT interactive):
 #     Waits for the REST API, creates a matching SFTPGo file user (home /srv/data), and
@@ -23,8 +26,10 @@ set -euo pipefail
 
 PHASE="${1:-pre}"
 
+# 24 hex chars. (Not a `tr </dev/urandom | head` pipe: under pipefail that dies with
+# SIGPIPE and `set -e` kills the install.)
 _gen_pass() {
-    tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24
+    openssl rand -hex 12
 }
 
 # Idempotently set KEY=VALUE in ${PROJECT_DIR}/.env (drop any prior line first).
@@ -36,69 +41,52 @@ _set_env() {
     printf '%s=%s\n' "$key" "$value" >> "$env_file"
 }
 
-# ── Pre phase (interactive) ──────────────────────────────────────────────────────
+# shellcheck source=../_lib/install-lib.sh
+source "${FH_INSTALL_LIB:-${PLUGIN_DIR}/../_lib/install-lib.sh}"
+
+fh_fields() {
+    fh_field admin_user string "Admin username" default=admin required \
+        pattern='^[A-Za-z0-9._-]+$' help="letters, digits and . _ -"
+    fh_field admin_password password "Admin password" help="blank = auto-generate"
+    fh_field storage_dir string "Folder to store files" required pattern='^/' \
+        help="an absolute path on the server; created if missing"
+    fh_field sftp_port int "Public SFTP port" default=2022 required help="1024-65535, not in use"
+}
+fh_check() {
+    local dir port msg
+    dir="$(fh_get storage_dir)"
+    mkdir -p "$dir" 2>/dev/null || fh_err storage_dir "could not create '${dir}' — pick another path"
+    port="$(fh_get sftp_port)"
+    if ! msg="$(fh_port_number_problem "$port")"; then
+        fh_err sftp_port "$msg"
+    elif fh_tcp_listening "$port"; then
+        fh_err sftp_port "port ${port} is already in use — pick another"
+    fi
+}
+fh_wizard "$PHASE" "sftp-go" "An SFTP server with a web client at **https://sftpgo.${PROJECT_NAME}.${BASE_DOMAIN}**,
+storing files in a folder on the server. The SFTP port must be open in the firewall."
+
+# ── Pre phase ────────────────────────────────────────────────────────────────────
 if [[ "$PHASE" == "pre" ]]; then
-    # Admin username.
-    read -r -p "Admin username [admin]: " ADMIN_USER
-    ADMIN_USER="${ADMIN_USER:-admin}"
-
-    # Admin password (hidden; blank → auto-generate).
-    while true; do
-        read -r -s -p "Admin password (blank = auto-generate): " ADMIN_PASS; echo
-        if [[ -z "$ADMIN_PASS" ]]; then
-            ADMIN_PASS="$(_gen_pass)"
-            echo "Generated admin password: ${ADMIN_PASS}"
-            break
-        fi
-        read -r -s -p "Confirm password: " ADMIN_PASS2; echo
-        if [[ "$ADMIN_PASS" == "$ADMIN_PASS2" ]]; then
-            break
-        fi
-        echo "Passwords did not match — try again."
-    done
-
-    # Storage folder (required, absolute, created if missing).
-    while true; do
-        read -r -p "Folder to store files (absolute path): " DATA_DIR
-        if [[ -z "$DATA_DIR" ]]; then
-            echo "A storage folder is required."
-            continue
-        fi
-        if [[ "$DATA_DIR" != /* ]]; then
-            echo "Path must be absolute (start with /)."
-            continue
-        fi
-        if mkdir -p "$DATA_DIR" 2>/dev/null; then
-            break
-        fi
-        echo "Could not create '${DATA_DIR}' — pick another path."
-    done
-
-    # Public SFTP port (numeric 1024-65535, not already listening).
-    while true; do
-        read -r -p "Public SFTP port [2022]: " SFTP_PORT
-        SFTP_PORT="${SFTP_PORT:-2022}"
-        if ! [[ "$SFTP_PORT" =~ ^[0-9]+$ ]] || (( SFTP_PORT < 1024 || SFTP_PORT > 65535 )); then
-            echo "Enter an integer between 1024 and 65535."
-            continue
-        fi
-        if ss -ltn 2>/dev/null | grep -q ":${SFTP_PORT}\b"; then
-            echo "Port ${SFTP_PORT} is already in use — pick another."
-            continue
-        fi
-        break
-    done
+    ADMIN_USER="$(fh_get admin_user)"
+    ADMIN_PASS="$(fh_get admin_password)"
+    if [[ -z "$ADMIN_PASS" ]]; then
+        ADMIN_PASS="$(_gen_pass)"
+        echo "Generated an admin password (saved to CREDENTIALS.txt after the install)."
+    fi
+    STORAGE_DIR="$(fh_get storage_dir)"
+    SFTP_PORT="$(fh_get sftp_port)"
 
     _set_env SFTPGO_ADMIN_USER "$ADMIN_USER"
     _set_env SFTPGO_ADMIN_PASS "$ADMIN_PASS"
-    _set_env DATA_DIR "$DATA_DIR"
+    _set_env DATA_DIR "$STORAGE_DIR"
     _set_env SFTP_PORT "$SFTP_PORT"
 
     echo ""
     echo "sftp-go configured:"
     echo "  Admin user: ${ADMIN_USER}"
     echo "  Password:   ********"
-    echo "  Folder:     ${DATA_DIR}"
+    echo "  Folder:     ${STORAGE_DIR}"
     echo "  SFTP port:  ${SFTP_PORT}"
     exit 0
 fi

@@ -69,7 +69,8 @@ const mkApi = (token) => {
   const unwrap = async (r) => {
     if (!r.ok) {
       const e = await r.json().catch(() => ({}));
-      throw new Error(detailText(e.detail, r.status));
+      // `detail` and `status` ride along for callers that map a 422 onto form fields.
+      throw Object.assign(new Error(detailText(e.detail, r.status)), { detail: e.detail, status: r.status });
     }
     return r.json();
   };
@@ -751,6 +752,102 @@ const ExecTerminal = ({ token, project, service, label, onClose }) => {
 };
 
 // ── Install plugin modal ──────────────────────────────────────────────────────
+// The install wizard (plugins/INSTALL_SH.md): a plugin whose `wizard` is true declares its
+// questions; after POST /plugins/{p}/add stages the project, the modal fetches
+// `{ws_path}/questions`, renders them with the CmdField inputs CommandsModal uses (plus
+// `show_if` and `section`), and POSTs `{ws_path}/answers`. The server checks the answers
+// (the declaration, then install.sh validate on the host) and answers a 422 per field, which
+// lands under that field. Accepted answers wait server-side for the install socket, so the
+// card's InstallPane then just streams install.sh and the build, read-only. Cancelling the
+// wizard deletes the staged project: nothing has started yet, and the name is free again.
+const wizardVisible = (f, fields, values, depth = 0) => {
+  if (!f.show_if || depth > fields.length) return true;
+  return Object.entries(f.show_if).every(([dep, vals]) => {
+    const d = fields.find(x => x.name === dep);
+    if (!d || !wizardVisible(d, fields, values, depth + 1)) return false;
+    const v = values[dep];
+    return vals.includes(d.type === "bool" ? String(!!v) : String(v ?? ""));
+  });
+};
+
+const InstallWizard = ({ token, added, questions, onDone, onCancel }) => {
+  const fields = questions.fields || [];
+  const [values, setValues] = useState(() => cmdDefaults({ params: fields }));
+  const [errs, setErrs] = useState({});
+  const [general, setGeneral] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const visible = fields.filter(f => wizardVisible(f, fields, values));
+
+  const set = (name, v) => {
+    setValues(x => ({ ...x, [name]: v }));
+    setErrs(e => { const { [name]: _, ...rest } = e; return rest; });
+  };
+
+  const submit = async () => {
+    const local = {};
+    for (const f of visible) {
+      const m = cmdFormError({ params: [f] }, values);
+      if (m) local[f.name] = m;
+    }
+    setErrs(local); setGeneral("");
+    if (Object.keys(local).length) return;
+    setBusy(true);
+    try {
+      const answers = Object.fromEntries(visible.map(f => [f.name, values[f.name]]));
+      const res = await mkApi(token).post(`${added.ws_path}/answers`, { answers });
+      onDone({ ...added, ws_path: res.ws_path, job: { ...added.job, status: "running" } });
+    } catch (e) {
+      if (e.status === 422 && Array.isArray(e.detail)) {
+        const byField = {}; const rest = [];
+        for (const d of e.detail) {
+          const f = d.loc?.[2];
+          if (f && visible.some(x => x.name === f)) byField[f] = d.msg;
+          else rest.push(d.msg);
+        }
+        setErrs(byField); setGeneral(rest.join("\n"));
+      } else setGeneral(e.message);
+    } finally { setBusy(false); }
+  };
+
+  const cancel = async () => {
+    setCancelling(true);
+    await onCancel();
+  };
+
+  let lastSection = null;
+  return (
+    <>
+      <ModalHeader title={`INSTALL ${(questions.title || added.project.name).toUpperCase()}`} color={C.txt} onClose={cancel} />
+      <div style={{ color: C.muted, fontFamily: C.ff, fontSize: "12px", marginBottom: "12px" }}>
+        project {added.project.name}{added.project.node ? ` · on ${added.project.node}` : ""}
+      </div>
+      {questions.intro && <div style={{ marginBottom: "14px" }}><Markdown text={questions.intro} /></div>}
+      <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+        {visible.map(f => {
+          const heading = f.section && f.section !== lastSection ? f.section : null;
+          lastSection = f.section || lastSection;
+          return (
+            <div key={f.name}>
+              {heading && (
+                <div style={{ color: C.blue, fontFamily: C.ff, fontSize: "11px", fontWeight: 700, letterSpacing: ".08em",
+                  textTransform: "uppercase", margin: "6px 0 8px", borderBottom: `1px solid ${C.bd}`, paddingBottom: "4px" }}>{heading}</div>
+              )}
+              <CmdField param={f} value={values[f.name]} onChange={v => set(f.name, v)} />
+              {errs[f.name] && <div style={{ color: C.red, fontFamily: C.ff, fontSize: "12px", marginTop: "4px" }}>✗ {errs[f.name]}</div>}
+            </div>
+          );
+        })}
+      </div>
+      {general && <div style={{ marginTop: "12px" }}><Err msg={general} /></div>}
+      <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "16px" }}>
+        <Btn v="ghost" onClick={cancel} busy={cancelling} disabled={busy}>cancel</Btn>
+        <Btn v="primary" onClick={submit} busy={busy} disabled={cancelling}>install</Btn>
+      </div>
+    </>
+  );
+};
+
 const InstallPluginModal = ({ token, plugin, onClose, onInstalled }) => {
   const [name, setName] = useState(plugin.name);
   const [busy, setBusy] = useState(false);
@@ -758,17 +855,46 @@ const InstallPluginModal = ({ token, plugin, onClose, onInstalled }) => {
   const allNodes = useNodes(token);
   const nodes = plugin.type === "system" ? [] : allNodes;   // freeholdy's own parts stay here
   const [node, setNode] = useState("");
+  const [wizard, setWizard] = useState(null);   // { added, questions } once a wizard plugin is staged
 
   const submit = async () => {
     if (!name.trim()) return setError("Project name is required");
     setError(""); setBusy(true);
+    const api = mkApi(token);
+    let data = null;
     try {
-      const data = await mkApi(token).post(`/plugins/${plugin.name}/add`, { project_name: name.trim(), ...(node ? { node } : {}) });
+      data = await api.post(`/plugins/${plugin.name}/add`, { project_name: name.trim(), ...(node ? { node } : {}) });
+      if (data.wizard) {
+        const questions = await api.get(`${data.ws_path}/questions`);
+        setWizard({ added: data, questions });
+        return;
+      }
       onInstalled(data);
       onClose();
-    } catch (e) { setError(e.message); }
+    } catch (e) {
+      // The questions could not be read (a missing prerequisite on the host, say): drop the
+      // staged project again so the name stays free, and show why.
+      if (data?.wizard) await api.del(`/projects/${data.project.name}?delete_volumes=false`).catch(() => {});
+      setError(e.message);
+    }
     finally { setBusy(false); }
   };
+
+  const cancelWizard = async () => {
+    await mkApi(token).del(`/projects/${wizard.added.project.name}?delete_volumes=false`).catch(() => {});
+    onClose();
+  };
+
+  if (wizard) {
+    // A stray click on the backdrop must not throw the answers away: only cancel / ✕ close it.
+    return (
+      <Modal onClose={() => {}} width={560}>
+        <InstallWizard token={token} added={wizard.added} questions={wizard.questions}
+          onCancel={cancelWizard}
+          onDone={(data) => { onInstalled(data); onClose(); }} />
+      </Modal>
+    );
+  }
 
   return (
     <Modal onClose={onClose}>
@@ -784,7 +910,7 @@ const InstallPluginModal = ({ token, plugin, onClose, onInstalled }) => {
       {error && <Err msg={error} />}
       <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "12px" }}>
         <Btn v="ghost" onClick={onClose} disabled={busy}>cancel</Btn>
-        <Btn v="primary" onClick={submit} busy={busy}>install</Btn>
+        <Btn v="primary" onClick={submit} busy={busy}>{plugin.wizard ? "next" : "install"}</Btn>
       </div>
     </Modal>
   );
@@ -2055,7 +2181,10 @@ const cmdFormError = (spec, values) => {
     if (!s) { if (p.required) return `${p.label || p.name} is required`; continue; }
     if (p.type === "int" && !/^-?\d+$/.test(s)) return `${p.label || p.name} must be an integer`;
     if (p.pattern) {
-      try { if (!new RegExp(p.pattern).test(s)) return `${p.label || p.name} does not match ${p.pattern}`; }
+      try {
+        if (!new RegExp(p.pattern).test(s))
+          return p.help ? `${p.label || p.name} is not valid: ${p.help}` : `${p.label || p.name} does not match ${p.pattern}`;
+      }
       catch { /* a pattern JS cannot parse is still checked by the server */ }
     }
   }
@@ -3142,7 +3271,7 @@ const PluginPanel = ({ token, onInstalled, onCancel }) => {
                     <div style={{ display: "flex", alignItems: "center", gap: "7px", flexWrap: "wrap" }}>
                       {chip(active.deploy_mode === "compose" ? "compose" : `port ${active.container_port}`)}
                       {active.has_install && chip("install.sh", true)}
-                      {active.interactive && chip("interactive", true)}
+                      {active.wizard ? chip("install wizard", true) : active.interactive && chip("interactive", true)}
                     </div>
                   </div>
                   <Btn v="primary" onClick={() => setInstalling(active)} style={{ flexShrink: 0 }}>install</Btn>

@@ -89,11 +89,53 @@ _udp_port_free() {  # _udp_port_free PORT PRIOR
 # under pipefail a `tr | head` chain dies with SIGPIPE and `set -e` kills install).
 _rand_port() { echo $(( 20000 + RANDOM % 40001 )); }
 
+# shellcheck source=../_lib/install-lib.sh
+source "${FH_INSTALL_LIB:-${PLUGIN_DIR}/../_lib/install-lib.sh}"
+
+# Questions; a previous run's answers (from .env) are the defaults, else a detected public
+# IP and random free high ports.
+fh_fields() {
+    local host api keys
+    host="$(fh_env_get OUTLINE_HOST)"
+    [[ -z "$host" ]] && host="$(fh_public_ip)"
+    api="$(fh_env_get SB_API_PORT)"
+    keys="$(fh_env_get KEYS_PORT)"
+    [[ -n "$api" ]] && _tcp_port_free "$api" "$api" || api=$(_rand_port)
+    if [[ -z "$keys" ]] || ! { _tcp_port_free "$keys" "$keys" && _udp_port_free "$keys" "$keys"; }; then
+        keys=$(_rand_port)
+        [[ "$keys" == "$api" ]] && keys=$(( api + 1 ))
+    fi
+    fh_field host string "Public host clients connect to" default="$host" required \
+        help="IP or hostname; it goes into the management API URL"
+    fh_field api_port int "Management API port (TCP)" default="$api" required help="1024-65535"
+    fh_field keys_port int "Access-key port (TCP + UDP)" default="$keys" required \
+        help="clients connect here; 1024-65535, different from the API port"
+}
+fh_check() {
+    local api keys prior_api prior_keys msg
+    api="$(fh_get api_port)"
+    keys="$(fh_get keys_port)"
+    prior_api="$(fh_env_get SB_API_PORT)"
+    prior_keys="$(fh_env_get KEYS_PORT)"
+    if ! msg="$(fh_port_number_problem "$api")"; then
+        fh_err api_port "$msg"
+    elif ! _tcp_port_free "$api" "$prior_api"; then
+        fh_err api_port "TCP ${api} is already in use on this host — pick another"
+    fi
+    if ! msg="$(fh_port_number_problem "$keys")"; then
+        fh_err keys_port "$msg"
+    elif [[ "$keys" == "$api" ]]; then
+        fh_err keys_port "must differ from the management API port (${api})"
+    elif ! _tcp_port_free "$keys" "$prior_keys" || ! _udp_port_free "$keys" "$prior_keys"; then
+        fh_err keys_port "port ${keys} is already in use (TCP or UDP) on this host — pick another"
+    fi
+}
+fh_wizard "$PHASE" "Outline Server" "Self-hosted Shadowsocks VPN (Shadowbox) on host networking. No subdomain and no
+SSL vhost: nginx is not involved. Both ports must be open in the cloud firewall. The install
+log prints the **Outline Manager** connection string at the end."
+
 # ── Pre phase ──────────────────────────────────────────────────────────────────
 if [[ "$PHASE" == "pre" ]]; then
-    echo "Outline Server (Shadowbox) setup — self-hosted Shadowsocks VPN on host networking."
-    echo "No subdomain, no SSL vhost — nginx is not involved at all."
-    echo ""
 
     if _running; then
         echo "NOTE: ${CONTAINER} is already running — this re-run keeps the existing"
@@ -111,56 +153,11 @@ if [[ "$PHASE" == "pre" ]]; then
     mkdir -p "$STATE_DIR"
     chmod 700 "$STATE_DIR"
 
-    # Public host the Outline Manager and clients connect to. Try DNS on the base
-    # domain first (it should already point at this VPS), then an external echo.
-    HOST="${PRIOR_HOST:-}"
-    [[ -z "$HOST" ]] && HOST=$(dig +short A "$BASE_DOMAIN" 2>/dev/null | head -n1 || true)
-    [[ -z "$HOST" ]] && HOST=$(getent ahostsv4 "$BASE_DOMAIN" 2>/dev/null | awk 'NR==1{print $1}' || true)
-    [[ -z "$HOST" ]] && HOST=$(curl -fsS --max-time 10 https://api.ipify.org 2>/dev/null || true)
-    while :; do
-        read -r -p "Public host (IP or hostname) clients connect to [${HOST:-required}]: " HOST_IN
-        HOST="${HOST_IN:-$HOST}"
-        [[ -n "$HOST" ]] && break
-        echo "A public host is required — it goes into the management API URL."
-    done
-
-    # Management-API port (TCP).
-    DEF_API="${PRIOR_API:-$(_rand_port)}"
-    _tcp_port_free "$DEF_API" "$PRIOR_API" || DEF_API=$(_rand_port)
-    while :; do
-        read -r -p "Management API port (tcp) [${DEF_API}]: " API_IN
-        SB_API_PORT="${API_IN:-$DEF_API}"
-        if ! [[ "$SB_API_PORT" =~ ^[0-9]+$ ]] || (( SB_API_PORT < 1024 || SB_API_PORT > 65535 )); then
-            echo "'${SB_API_PORT}' is not a valid port — use a number between 1024 and 65535."
-            continue
-        fi
-        if ! _tcp_port_free "$SB_API_PORT" "$PRIOR_API"; then
-            echo "TCP ${SB_API_PORT} is already in use on this host — pick another."
-            continue
-        fi
-        break
-    done
-
-    # Shadowsocks access-key port (TCP + UDP). Clients connect here.
-    DEF_KEYS="${PRIOR_KEYS:-$(_rand_port)}"
-    { _tcp_port_free "$DEF_KEYS" "$PRIOR_KEYS" && _udp_port_free "$DEF_KEYS" "$PRIOR_KEYS"; } || DEF_KEYS=$(_rand_port)
-    while :; do
-        read -r -p "Access-key port (tcp+udp, clients connect here) [${DEF_KEYS}]: " KEYS_IN
-        KEYS_PORT="${KEYS_IN:-$DEF_KEYS}"
-        if ! [[ "$KEYS_PORT" =~ ^[0-9]+$ ]] || (( KEYS_PORT < 1024 || KEYS_PORT > 65535 )); then
-            echo "'${KEYS_PORT}' is not a valid port — use a number between 1024 and 65535."
-            continue
-        fi
-        if [[ "$KEYS_PORT" == "$SB_API_PORT" ]]; then
-            echo "The access-key port must differ from the management API port (${SB_API_PORT})."
-            continue
-        fi
-        if ! _tcp_port_free "$KEYS_PORT" "$PRIOR_KEYS" || ! _udp_port_free "$KEYS_PORT" "$PRIOR_KEYS"; then
-            echo "Port ${KEYS_PORT} is already in use (tcp or udp) on this host — pick another."
-            continue
-        fi
-        break
-    done
+    # Public host the Outline Manager and clients connect to, the management-API port
+    # (TCP) and the Shadowsocks access-key port (TCP + UDP).
+    HOST="$(fh_get host)"
+    SB_API_PORT="$(fh_get api_port)"
+    KEYS_PORT="$(fh_get keys_port)"
 
     # Secret management-API URL prefix (128-bit, URL-safe base64). openssl rand
     # avoids a urandom-into-head pipe (SIGPIPE-safe under pipefail). Keep-if-present.

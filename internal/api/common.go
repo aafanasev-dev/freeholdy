@@ -135,6 +135,9 @@ type PluginAddResponse struct {
 	Project ProjectResponse `json:"project"`
 	Job     JobStatus       `json:"job"`
 	WSPath  *string         `json:"ws_path"`
+	// Wizard: answer GET …/install/{project}/questions through POST …/answers before
+	// connecting ws_path (the pty prompts stay available to clients that do not).
+	Wizard bool `json:"wizard,omitempty"`
 }
 
 // ── converters ──────────────────────────────────────────────────────────────────

@@ -2959,6 +2959,34 @@
     ]
    }
   },
+  "/plugins/{plugin_name}/install/{project_name}/answers": {
+   "post": {
+    "operationId": "install_answers_plugins__plugin_name__install__project_name__answers_post",
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Install Answers",
+    "tags": [
+     "plugins"
+    ]
+   }
+  },
+  "/plugins/{plugin_name}/install/{project_name}/questions": {
+   "get": {
+    "operationId": "install_questions_plugins__plugin_name__install__project_name__questions_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Install Questions",
+    "tags": [
+     "plugins"
+    ]
+   }
+  },
   "/plugins/{plugin_name}/add": {
    "post": {
     "operationId": "add_plugin_plugins__plugin_name__add_post",

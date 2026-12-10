@@ -244,6 +244,22 @@ Things that require reading the whole file to understand:
   - A command's `confirm` uses `ConfirmModal`, never `window.confirm`.
   - Runs are `POST /projects/{n}/commands/{command}` with `{service, params}`. A script failure
     comes back as 200 `ok: false` and renders as `<Err>`.
+- **Plugin install wizard** (`InstallWizard`, inside `InstallPluginModal`; contract in
+  `../plugins/INSTALL_SH.md`). When `POST /plugins/{p}/add` answers `wizard: true`, the modal
+  fetches `{ws_path}/questions` and turns into a form:
+  - it is built from the declared `fields` by the same `CmdField` that `CommandsModal` uses;
+  - `wizardVisible` applies `show_if`, and a `section` change draws a small heading;
+  - `cmdFormError` runs per field before submit.
+
+  **install** POSTs `{ws_path}/answers` with the visible fields only.
+  - A 422 maps each `detail[].loc[2]` onto its field. That works because `mkApi`'s `unwrap`
+    now attaches `detail` and `status` to the thrown `Error`.
+  - On success the modal calls `onInstalled` with `job.status: "running"`, so the card's
+    `InstallPane` streams install.sh and the build read-only.
+
+  **cancel** (or ✕) DELETEs the staged project (`?delete_volumes=false`). A backdrop click does
+  nothing here, so a stray click cannot throw the answers away. `PluginPanel` shows an
+  "install wizard" chip for these plugins.
 - **Container/job status is a fixed vocabulary** rendered by the `SC` (color) and `SI` (glyph)
   maps and the `<Tag>` component: `running | done | exited | aborted | error | no_image |
   not_found | no_job`. These mirror the server's synthesized states — keep the maps in sync if the

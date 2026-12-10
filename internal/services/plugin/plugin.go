@@ -28,7 +28,10 @@ type Plugin struct {
 	ContainerPort *int   // dockerfile only
 	HasInstall    bool
 	Interactive   bool
-	Type          string // user | plugin | system
+	// Wizard: install.sh declares its questions (`install.sh questions`) and runs its pre
+	// phase from answers instead of prompting. Compose + interactive only.
+	Wizard bool
+	Type   string // user | plugin | system
 	// DomainPrefix nil = not set (caller's default); "" pins to the base domain; may
 	// contain {project}.
 	DomainPrefix *string
@@ -146,6 +149,13 @@ func load(dir, name string) *Plugin {
 		p.Install = install
 	}
 	p.Interactive = pyfmt.Truthy(m["interactive"]) && p.HasInstall
+	if pyfmt.Truthy(m["wizard"]) {
+		if p.Interactive && p.DeployMode == "compose" {
+			p.Wizard = true
+		} else {
+			log.Printf("Plugin %q sets \"wizard\" but is not an interactive compose plugin with an install.sh — ignored", name)
+		}
+	}
 	if about, err := os.ReadFile(filepath.Join(dir, "ABOUT.md")); err == nil {
 		p.About = string(about)
 	}

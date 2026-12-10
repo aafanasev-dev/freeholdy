@@ -2,6 +2,39 @@
 
 Command-line wrapper for the freeholdy API.
 
+## Client-only install (your own computer)
+
+You don't need the whole repository to use `fhcli` from a laptop. `client_install.sh`
+downloads only `cli/` and `skills/` (plus `requirements.txt` and `configure.sh`, which build
+the venv), with no git and no sudo:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/aafanasev-dev/freeholdy/main/client_install.sh \
+  | bash -s -- --domain your_domain.com --token <TOKEN>
+```
+
+The server's `install.sh` prints this line at the end, with the domain, a dedicated
+`client-cli` token and the server's own commit (`--ref`) filled in.
+
+What it installs:
+
+| Where | What |
+|---|---|
+| `~/.freeholdy/` | `cli/`, `skills/` and `venv/` |
+| `~/.freeholdy/cli/.env` | `TOKEN` and `BASE_DOMAIN`, mode 600 |
+| `~/.local/bin/fhcli` | a link to the CLI (add `~/.local/bin` to `PATH` if it isn't) |
+| `~/.claude/skills/<name>/SKILL.md` | each skill, so Claude Code offers `/fhdeploy` |
+
+Options:
+- `--ref TAG|SHA|BRANCH` picks the version.
+- `--dir DIR` installs somewhere else.
+- `--no-skills` leaves `~/.claude` alone.
+- `FREEHOLDY_DOMAIN` / `FREEHOLDY_TOKEN` are alternatives to the two flags.
+
+It finishes by running `fhcli whoami` to check the token. Re-running updates the files and
+keeps the existing `.env` unless you pass new values. To uninstall:
+`rm -rf ~/.freeholdy ~/.local/bin/fhcli ~/.claude/skills/fhdeploy`.
+
 ## Setup
 
 The CLI shares the project's single venv — there is no separate one under `cli/`.
@@ -332,6 +365,20 @@ fhcli plugin-add freeholdy-help mysite
 # Don't wait for build/run to finish
 fhcli plugin-add freeholdy-help mysite --no-follow
 fhcli status mysite          # check progress later
+```
+
+Plugins with an **install wizard** (postgresql, kafka, nextcloud, mailserver and the other
+plugins that need answers) ask their questions before anything starts:
+- Each prompt shows its default and help.
+- Passwords are hidden; a blank one is generated for you.
+- A question that only matters for an earlier answer (the public port for a `port`
+  connection mode, say) is asked only then.
+
+The server then checks the answers on the host, for example that a port is free. If it refuses
+one, only that question is asked again. The install output streams afterwards:
+
+```bash
+fhcli plugin-add postgresql pg
 ```
 
 ## Manage a plugin (`/cmd.sh`)

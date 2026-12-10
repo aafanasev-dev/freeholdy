@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -31,6 +32,12 @@ func (s *Server) registerPlugins() {
 	reg(s, http.MethodPost, "/plugins/{plugin_name}/add", "add_plugin_plugins__plugin_name__add_post",
 		"Create a project from a plugin, then build + run its container (async)", pluginsTag, s.addPlugin)
 	s.ws("/plugins/{plugin_name}/install/{project_name}", s.installSession)
+	reg(s, http.MethodGet, "/plugins/{plugin_name}/install/{project_name}/questions",
+		"install_questions_plugins__plugin_name__install__project_name__questions_get",
+		"Install wizard: the questions install.sh asks", pluginsTag, s.installQuestions)
+	reg(s, http.MethodPost, "/plugins/{plugin_name}/install/{project_name}/answers",
+		"install_answers_plugins__plugin_name__install__project_name__answers_post",
+		"Install wizard: check and store the answers for the install run", pluginsTag, s.installAnswers)
 }
 
 type pluginOut struct {
@@ -41,6 +48,7 @@ type pluginOut struct {
 	ContainerPort *int   `json:"container_port"`
 	HasInstall    bool   `json:"has_install"`
 	Interactive   bool   `json:"interactive"`
+	Wizard        bool   `json:"wizard"`
 	Type          string `json:"type"`
 }
 
@@ -50,7 +58,7 @@ func (s *Server) listPlugins(ctx context.Context, _ *struct{}) (*body[[]pluginOu
 	}
 	out := []pluginOut{}
 	for _, p := range plugin.List() {
-		out = append(out, pluginOut{p.Name, p.Description, p.About, p.DeployMode, p.ContainerPort, p.HasInstall, p.Interactive, p.Type})
+		out = append(out, pluginOut{p.Name, p.Description, p.About, p.DeployMode, p.ContainerPort, p.HasInstall, p.Interactive, p.Wizard, p.Type})
 	}
 	return ok(out)
 }
@@ -107,7 +115,7 @@ func (s *Server) waitingInteractive(pl *plugin.Plugin, p *models.Project) Plugin
 		Project: s.projectResponse(p),
 		Job: JobStatus{Status: "waiting_interactive", Operation: &op,
 			Message: fmt.Sprintf("install.sh is interactive — connect WebSocket %s to run it", wsPath)},
-		WSPath: &wsPath}
+		WSPath: &wsPath, Wizard: pl.Wizard}
 }
 
 func (s *Server) assertNewProject(name string) error {
@@ -194,7 +202,13 @@ func installEnv(pl *plugin.Plugin, project, projectDir string) []string {
 		"PORT_RANGE_END="+strconv.Itoa(config.S.PortRangeEnd),
 		"NGINX_STREAMS_DIR="+config.S.NginxStreamsDir,
 		"STREAM_SNI_PORT="+strconv.Itoa(config.S.StreamSNIPort),
+		"FH_INSTALL_LIB="+InstallLibPath(),
 	)
+}
+
+// InstallLibPath is the shared helper library plugin install.sh scripts source.
+func InstallLibPath() string {
+	return filepath.Join(absPath(config.S.PluginsDir), "_lib", "install-lib.sh")
 }
 
 func (s *Server) stageComposePlugin(pl *plugin.Plugin, name string, nodeID *int64) (*models.Project, string, error) {
@@ -332,6 +346,7 @@ func (s *Server) installSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var argv, env []string
+	wizard := false
 	if isCompose {
 		script := filepath.Join(dir, "install.sh")
 		if !fileExistsAPI(script) {
@@ -344,6 +359,10 @@ func (s *Server) installSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		argv, env = []string{"bash", script, "pre"}, installEnv(pl, name, dir)
+		if answers, ok := core.PendingAnswers(name); ok && pl.Wizard {
+			env = append(append(env, answers...), "FH_WIZARD=1")
+			wizard = true
+		}
 	} else {
 		argv = []string{"bash", pl.Install}
 		env = append(os.Environ(), "PLUGIN_DIR="+pl.Dir, "PROJECT_DIR="+dir)
@@ -367,6 +386,9 @@ func (s *Server) installSession(w http.ResponseWriter, r *http.Request) {
 		c.Send("exit", "code", *code)
 		c.Close(1000, "")
 		return
+	}
+	if wizard {
+		core.DropPendingAnswers(name)
 	}
 	if isCompose {
 		c.Send("stdout", "data", "\n── install.sh done — provisioning nginx/SSL and starting compose ──\n")
@@ -399,4 +421,122 @@ func fileExistsAPI(p string) bool {
 func isDirAPI(p string) bool {
 	st, err := os.Stat(p)
 	return err == nil && st.IsDir()
+}
+
+// ── install wizard ───────────────────────────────────────────────────────────────
+
+type installPath struct {
+	PluginName  string `path:"plugin_name"`
+	ProjectName string `path:"project_name"`
+}
+
+// wizardTarget resolves a wizard plugin and its staged, not yet provisioned project.
+func (s *Server) wizardTarget(ctx context.Context, pluginName, name string) (*plugin.Plugin, *models.Project, string, error) {
+	if _, err := s.requireAdmin(ctx); err != nil {
+		return nil, nil, "", err
+	}
+	pl := plugin.Get(pluginName)
+	if pl == nil {
+		return nil, nil, "", Err(http.StatusNotFound, fmt.Sprintf("Plugin '%s' not found", pluginName))
+	}
+	if !pl.Wizard {
+		return nil, nil, "", Err(http.StatusBadRequest, fmt.Sprintf("Plugin '%s' has no install wizard", pluginName))
+	}
+	p, err := models.GetProject(s.DB, name)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	if p == nil {
+		return nil, nil, "", Err(http.StatusNotFound, fmt.Sprintf("Project '%s' not found — POST /plugins/%s/add first", name, pluginName))
+	}
+	services, err := models.ListServices(s.DB, p.ID)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	if len(services) > 0 || p.DeployMode != "compose" {
+		return nil, nil, "", Err(http.StatusConflict, fmt.Sprintf("Project '%s' is already installed", name))
+	}
+	if k := core.ComposeJobKey(name); jobs.Get(k) != nil && jobs.Get(k).Status() == jobs.Running {
+		return nil, nil, "", Err(http.StatusConflict, fmt.Sprintf("The install of '%s' is already running", name))
+	}
+	script := filepath.Join(core.AbsProjectDir(name), "install.sh")
+	if !fileExistsAPI(script) {
+		return nil, nil, "", Err(http.StatusNotFound, fmt.Sprintf("no staged install.sh — POST /plugins/%s/add first", pluginName))
+	}
+	return pl, p, script, nil
+}
+
+// wizardErr maps a script refusal to a 400 and an unreachable node to a 503.
+func wizardErr(err error) error {
+	var pe *core.CmdParamError
+	if errors.As(err, &pe) {
+		return Err(http.StatusBadRequest, pe.Msg)
+	}
+	return cmdErr(err)
+}
+
+func (s *Server) installQuestions(ctx context.Context, in *installPath) (*body[core.InstallQuestions], error) {
+	pl, p, script, err := s.wizardTarget(ctx, in.PluginName, in.ProjectName)
+	if err != nil {
+		return nil, err
+	}
+	dir := core.AbsProjectDir(p.Name)
+	q, err := core.RunInstallQuestions(core.SyncedHost(p.Name), script, dir, installEnv(pl, p.Name, dir))
+	if err != nil {
+		return nil, wizardErr(err)
+	}
+	return ok(*q)
+}
+
+type installAnswersIn struct {
+	PluginName  string `path:"plugin_name"`
+	ProjectName string `path:"project_name"`
+	Body        struct {
+		Answers map[string]any `json:"answers" required:"true" doc:"Field name → value."`
+	}
+}
+
+// InstallAnswersResponse: the answers are stored; connect ws_path to run the install.
+type InstallAnswersResponse struct {
+	Status  string `json:"status"`
+	Message string `json:"message"`
+	WSPath  string `json:"ws_path"`
+}
+
+// installAnswers checks the answers (declaration first, then install.sh validate on the
+// host) and keeps them for the install WebSocket. Errors are one 422 item per field, loc
+// ["body", "answers", field]; a message for no field has loc ["body", "answers"].
+func (s *Server) installAnswers(ctx context.Context, in *installAnswersIn) (*body[InstallAnswersResponse], error) {
+	pl, p, script, err := s.wizardTarget(ctx, in.PluginName, in.ProjectName)
+	if err != nil {
+		return nil, err
+	}
+	dir := core.AbsProjectDir(p.Name)
+	env := installEnv(pl, p.Name, dir)
+	h := core.SyncedHost(p.Name)
+	q, err := core.RunInstallQuestions(h, script, dir, env)
+	if err != nil {
+		return nil, wizardErr(err)
+	}
+	answerEnv, errs := core.CheckInstallAnswers(q.Fields, in.Body.Answers)
+	if len(errs) == 0 {
+		if errs, err = core.RunInstallValidate(h, script, dir, env, answerEnv); err != nil {
+			return nil, wizardErr(err)
+		}
+	}
+	if len(errs) > 0 {
+		v := &ValidationError{}
+		for _, f := range core.SortedErrorFields(errs) {
+			loc := []any{"body", "answers"}
+			if f != "" {
+				loc = append(loc, f)
+			}
+			v.Detail = append(v.Detail, ValidationItem{Loc: loc, Msg: errs[f], Type: "value_error"})
+		}
+		return nil, v
+	}
+	core.SetPendingAnswers(p.Name, answerEnv)
+	return ok(InstallAnswersResponse{Status: "ok",
+		Message: "Answers accepted — connect ws_path to run the install",
+		WSPath:  installWSPath(pl, p.Name)})
 }

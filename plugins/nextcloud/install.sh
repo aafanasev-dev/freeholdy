@@ -1,11 +1,12 @@
 #!/bin/bash
 # install.sh — Nextcloud plugin setup.
 #
-# Interactive compose plugin (plugin.json "interactive": true): the pre phase runs
-# attached to a WebSocket session (pty) so it can prompt the user.
+# Install wizard plugin (plugin.json "wizard": true, contract in plugins/INSTALL_SH.md):
+# the questions are declared in fh_fields, freeholdy shows them as a form (web UI) or
+# prompts (fhcli) and runs the pre phase with the answers.
 #
-#   Phase "pre"  (interactive, before docker compose up):
-#     Asks for the Nextcloud admin account (the image runs an unattended
+#   Phase "pre"  (before docker compose up):
+#     Takes the Nextcloud admin account (the image runs an unattended
 #     maintenance:install on first boot when NEXTCLOUD_ADMIN_USER/PASSWORD are
 #     set) and writes everything to ${PROJECT_DIR}/.env. POSTGRES_PASSWORD and
 #     REDIS_PASSWORD are generated keep-if-present — postgres bakes its password
@@ -33,6 +34,18 @@ set -euo pipefail
 
 PHASE="${1:-post}"
 
+# shellcheck source=../_lib/install-lib.sh
+source "${FH_INSTALL_LIB:-${PLUGIN_DIR}/../_lib/install-lib.sh}"
+
+fh_fields() {
+    fh_field admin_user string "Admin username" default=admin required \
+        pattern='^[a-zA-Z0-9._-]+$' help="letters, digits and . _ -"
+    fh_field admin_password password "Admin password" help="blank = auto-generate"
+}
+fh_wizard "$PHASE" "Nextcloud" "File sync & share at **https://nextcloud.${BASE_DOMAIN}**.
+
+The first boot installs Nextcloud into its data volume, which takes several minutes."
+
 # 32 hex chars. (openssl, not a `tr </dev/urandom | head` pipe — under pipefail
 # that dies with SIGPIPE and `set -e` silently kills the whole install.)
 _gen_pass() {
@@ -58,18 +71,9 @@ _env_keep() {
 
 # ── Pre phase ──────────────────────────────────────────────────────────────────
 if [[ "$PHASE" == "pre" ]]; then
-    echo "Nextcloud setup — file sync & share at https://nextcloud.${BASE_DOMAIN}"
-    echo ""
 
-    while :; do
-        read -r -p "Admin username [admin]: " NC_USER
-        NC_USER="${NC_USER:-admin}"
-        if [[ "$NC_USER" =~ ^[a-zA-Z0-9._-]+$ ]]; then
-            break
-        fi
-        echo "'${NC_USER}' is not a valid username — use letters, digits, and . _ -"
-    done
-    read -r -p "Admin password [blank = auto-generate]: " NC_PASS
+    NC_USER="$(fh_get admin_user)"
+    NC_PASS="$(fh_get admin_password)"
     NC_PASS="${NC_PASS:-$(_gen_pass)}"
 
     _env_set BASE_DOMAIN "$BASE_DOMAIN"

@@ -1,11 +1,12 @@
 #!/bin/bash
 # install.sh — Kafka plugin setup.
 #
-# Interactive compose plugin (plugin.json "interactive": true): the pre phase runs on a
-# pty attached to the install WebSocket, so it can prompt.
+# Install wizard plugin (plugin.json "wizard": true, contract in plugins/INSTALL_SH.md):
+# the questions are declared in fh_fields, freeholdy shows them as a form (web UI) or
+# prompts (fhcli) and runs the pre phase with the answers.
 #
-#   Phase "pre"  (interactive, before docker compose up):
-#     Asks for the admin user, its password and the JVM heap. Creates the data folder
+#   Phase "pre"  (before docker compose up):
+#     Takes the admin user, its password and the JVM heap. Creates the data folder
 #     {DATA_DIR}/kafka/{project} (or keeps/wipes one left by an earlier install), renders
 #     ${PROJECT_DIR}/server.properties, writes ${PROJECT_DIR}/.env (compose interpolation)
 #     and ${PROJECT_DIR}/nginx-stream.json (SNI only; read by freeholdy for nginx).
@@ -70,66 +71,81 @@ _in_dir() {
     docker run --rm -v "${dir}:/d" "$HELPER_IMAGE" sh -c "$*"
 }
 
-# ── Pre phase ──────────────────────────────────────────────────────────────────
-if [[ "$PHASE" == "pre" ]]; then
-    echo "Kafka setup — broker at ${HOST}:${SNI_PORT}"
-    echo ""
+# shellcheck source=../_lib/install-lib.sh
+source "${FH_INSTALL_LIB:-${PLUGIN_DIR}/../_lib/install-lib.sh}"
 
+KAFKA_DATA_DIR="${DATA_DIR}/kafka/${PROJECT_NAME}"
+# cmd.sh's credential JSONs (/home/projects in the container). A sibling tree rather
+# than kafka/{project}-projects, which a project named "{project}-projects" owns.
+KAFKA_PROJECTS_DIR="${DATA_DIR}/kafka-projects/${PROJECT_NAME}"
+
+# A cluster left by an earlier install with this name (deleting a project keeps it)?
+_has_cluster() { [[ -d "$KAFKA_DATA_DIR" ]] && _in_dir "$KAFKA_DATA_DIR" 'test -f /d/meta.properties'; }
+_cluster_id() {
+    _in_dir "$KAFKA_DATA_DIR" "sed -n 's/^cluster\.id=//p' /d/meta.properties" | tr -d '[:space:]'
+}
+
+fh_fields() {
     if [[ ! -d "$STREAMS_DIR" ]]; then
-        echo "nginx stream support is not installed on this server, so a broker cannot"
-        echo "be exposed through nginx yet. As root, run:"
-        echo "    sudo bash <freeholdy dir>/scripts/setup_nginx_stream.sh"
-        echo "then add the plugin again."
-        exit 1
+        fh_fail "nginx stream support is not installed on this server, so a broker cannot be
+exposed through nginx yet. As root, run:
+    sudo bash <freeholdy dir>/scripts/setup_nginx_stream.sh
+then add the plugin again."
     fi
     # Clients reach the broker only through the shared SNI listener, so a foreign program
     # on that port (no freeholdy map exists, yet something listens) is fatal.
     if _port_listening "$SNI_PORT" && ! compgen -G "${STREAMS_DIR}/sni/*.map" >/dev/null; then
-        echo "Port ${SNI_PORT} (freeholdy's shared TLS port) is already used by another program"
-        echo "on this host. Free it, then add the plugin again."
-        exit 1
+        fh_fail "Port ${SNI_PORT} (freeholdy's shared TLS port) is already used by another program
+on this host. Free it, then add the plugin again."
     fi
-    touch "$ENV_FILE"
+    if _has_cluster; then
+        fh_field existing_data select "Existing Kafka data folder" options="keep|wipe" default=keep \
+            section="Existing data" \
+            help="${KAFKA_DATA_DIR} was left by an earlier '${PROJECT_NAME}' install: keep it and its topics, or wipe it"
+        fh_field confirm_wipe string "Type the project name to confirm wiping it" required \
+            show_if="existing_data=wipe" section="Existing data"
+    fi
+    local cur_user cur_pass cur_heap
+    cur_user="$(fh_env_get KAFKA_ADMIN_USER)"
+    cur_pass="$(fh_env_get KAFKA_ADMIN_PASSWORD)"
+    cur_heap="$(fh_env_get KAFKA_HEAP)"
+    fh_field admin_user string "Admin user" default="${cur_user:-admin}" required \
+        pattern='^[a-z][a-z0-9_-]{0,48}$' help="lowercase letters, digits, '-' and '_', starting with a letter"
+    # Restricted so it is safe in SCRAM's `[password=…]` syntax, the JAAS line, .env
+    # interpolation and shell quoting alike.
+    local blank="blank = auto-generate"
+    [[ -n "$cur_pass" ]] && blank="blank = keep the current one"
+    fh_field admin_password password "Admin password" pattern='^[A-Za-z0-9._-]{12,}$' \
+        help="at least 12 characters: letters, digits, '.', '_' and '-' (${blank})"
+    fh_field heap string "JVM heap size" default="${cur_heap:-512m}" required \
+        pattern='^[1-9][0-9]*[mMgG]$' help="a size like 512m or 2g"
+}
+fh_check() {
+    [[ "$(fh_get admin_user)" != anonymous ]] || fh_err admin_user "'anonymous' is reserved"
+    case "$(fh_get existing_data)" in
+        keep) [[ -n "$(_cluster_id)" ]] || fh_err existing_data "could not read cluster.id from meta.properties — wipe it instead" ;;
+        wipe) [[ "$(fh_get confirm_wipe)" == "$PROJECT_NAME" ]] || fh_err confirm_wipe "type '${PROJECT_NAME}' to confirm" ;;
+    esac
+}
+fh_wizard "$PHASE" "Kafka" "A single Kafka broker at **${HOST}:${SNI_PORT}** (SASL/SCRAM over TLS, through nginx).
+Further users and their topics are managed afterwards from the project's **⚙ manage** window."
 
-    # ── Data folder: detect a cluster left by an earlier install with this name ──
-    KAFKA_DATA_DIR="${DATA_DIR}/kafka/${PROJECT_NAME}"
-    # cmd.sh's credential JSONs (/home/projects in the container). A sibling tree rather
-    # than kafka/{project}-projects, which a project named "{project}-projects" owns.
-    KAFKA_PROJECTS_DIR="${DATA_DIR}/kafka-projects/${PROJECT_NAME}"
+# ── Pre phase ──────────────────────────────────────────────────────────────────
+if [[ "$PHASE" == "pre" ]]; then
+    touch "$ENV_FILE"
     mkdir -p "$KAFKA_DATA_DIR" "$KAFKA_PROJECTS_DIR"
 
     CLUSTER_ID=""
-    if _in_dir "$KAFKA_DATA_DIR" 'test -f /d/meta.properties'; then
-        echo "An existing Kafka data folder was found at:"
-        echo "    ${KAFKA_DATA_DIR}"
-        echo "(left by an earlier '${PROJECT_NAME}' install — deleting a project keeps it)."
-        while :; do
-            read -r -p "[k]eep it and its topics, [w]ipe it, or [a]bort? [k]: " CHOICE
-            case "${CHOICE:-k}" in
-                k|K)
-                    CLUSTER_ID="$(_in_dir "$KAFKA_DATA_DIR" \
-                        "sed -n 's/^cluster\.id=//p' /d/meta.properties" | tr -d '[:space:]')"
-                    if [[ -z "$CLUSTER_ID" ]]; then
-                        echo "Could not read cluster.id from meta.properties — wipe it or abort."
-                        continue
-                    fi
-                    break ;;
-                w|W)
-                    read -r -p "Type the project name '${PROJECT_NAME}' to confirm wiping it: " CONFIRM
-                    if [[ "$CONFIRM" == "$PROJECT_NAME" ]]; then
-                        _in_dir "$KAFKA_DATA_DIR" 'find /d -mindepth 1 -delete'
-                        # cmd.sh's credential files belong to the wiped cluster too.
-                        _in_dir "$KAFKA_PROJECTS_DIR" 'find /d -mindepth 1 -delete'
-                        echo "Wiped."
-                        break
-                    fi
-                    echo "Not confirmed." ;;
-                a|A) echo "Aborted."; exit 1 ;;
-                *) echo "Please answer k, w or a." ;;
-            esac
-        done
-        echo ""
-    fi
+    case "$(fh_get existing_data)" in
+        keep)
+            CLUSTER_ID="$(_cluster_id)"
+            echo "Keeping the existing Kafka data folder ${KAFKA_DATA_DIR} (cluster ${CLUSTER_ID})." ;;
+        wipe)
+            _in_dir "$KAFKA_DATA_DIR" 'find /d -mindepth 1 -delete'
+            # cmd.sh's credential files belong to the wiped cluster too.
+            _in_dir "$KAFKA_PROJECTS_DIR" 'find /d -mindepth 1 -delete'
+            echo "Wiped the existing Kafka data folder ${KAFKA_DATA_DIR}." ;;
+    esac
     if [[ -z "$CLUSTER_ID" ]]; then
         # 16 random bytes, base64url without padding — the format kafka-storage expects.
         CLUSTER_ID="$(openssl rand 16 | base64 | tr '+/' '-_' | tr -d '=\n')"
@@ -139,37 +155,13 @@ if [[ "$PHASE" == "pre" ]]; then
     _in_dir "$KAFKA_PROJECTS_DIR" "chown ${KAFKA_UID}:${KAFKA_UID} /d && chmod 700 /d"
 
     # ── Admin user / password / heap ──
-    while :; do
-        CUR="$(_env_get KAFKA_ADMIN_USER)"; CUR="${CUR:-admin}"
-        read -r -p "Admin user [${CUR}]: " ADMIN_USER
-        ADMIN_USER="${ADMIN_USER:-$CUR}"
-        [[ "$ADMIN_USER" =~ ^[a-z][a-z0-9_-]{0,48}$ && "$ADMIN_USER" != anonymous ]] && break
-        echo "'${ADMIN_USER}' is not valid — lowercase letters, digits, '-' and '_', starting with a letter."
-    done
-    while :; do
-        CUR="$(_env_get KAFKA_ADMIN_PASSWORD)"
-        if [[ -n "$CUR" ]]; then
-            read -r -p "Admin password [blank = keep the current one]: " ADMIN_PASSWORD
-            ADMIN_PASSWORD="${ADMIN_PASSWORD:-$CUR}"
-        else
-            read -r -p "Admin password [blank = auto-generate]: " ADMIN_PASSWORD
-            ADMIN_PASSWORD="${ADMIN_PASSWORD:-$(_gen_pass)}"
-        fi
-        # Restricted so it is safe in SCRAM's `[password=…]` syntax, the JAAS line, .env
-        # interpolation and shell quoting alike.
-        if [[ ${#ADMIN_PASSWORD} -ge 12 && "$ADMIN_PASSWORD" =~ ^[A-Za-z0-9._-]+$ ]]; then
-            break
-        fi
-        echo "Use at least 12 characters: letters, digits, '.', '_' and '-' only."
-    done
-    while :; do
-        CUR="$(_env_get KAFKA_HEAP)"; CUR="${CUR:-512m}"
-        read -r -p "JVM heap size [${CUR}]: " HEAP
-        HEAP="${HEAP:-$CUR}"
-        [[ "$HEAP" =~ ^[1-9][0-9]*[mMgG]$ ]] && break
-        echo "Give a size like 512m or 2g."
-    done
-    echo ""
+    ADMIN_USER="$(fh_get admin_user)"
+    ADMIN_PASSWORD="$(fh_get admin_password)"
+    if [[ -z "$ADMIN_PASSWORD" ]]; then
+        ADMIN_PASSWORD="$(_env_get KAFKA_ADMIN_PASSWORD)"
+        ADMIN_PASSWORD="${ADMIN_PASSWORD:-$(_gen_pass)}"
+    fi
+    HEAP="$(fh_get heap)"
 
     # ── server.properties ──
     cat > "$PROPS_FILE" <<EOF

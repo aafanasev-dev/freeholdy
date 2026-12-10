@@ -52,6 +52,7 @@ if _VENV_PY.is_file() and Path(sys.prefix).resolve() != _VENV_DIR.resolve():
 import asyncio
 import json
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -294,6 +295,143 @@ def _post_or_409(path: str, json: dict | None = None) -> dict | None:
     except requests.exceptions.HTTPError as e:
         _print_http_error(e.response)
         sys.exit(1)
+
+
+# ── install wizard ─────────────────────────────────────────────────────────────────
+# A plugin with "wizard": true declares its install questions (plugins/INSTALL_SH.md). The
+# CLI asks them here, the server checks the answers (the declaration, then the plugin's
+# install.sh on the host) and keeps them for the install socket, which then only streams.
+
+def _wizard_visible(f: dict, fields: list, values: dict, depth: int = 0) -> bool:
+    show_if = f.get("show_if") or {}
+    if not show_if or depth > len(fields):
+        return True
+    for dep, allowed in show_if.items():
+        d = next((x for x in fields if x["name"] == dep), None)
+        if d is None or not _wizard_visible(d, fields, values, depth + 1):
+            return False
+        v = values.get(dep)
+        cur = ("true" if v else "false") if d.get("type") == "bool" else ("" if v is None else str(v))
+        if cur not in allowed:
+            return False
+    return True
+
+
+def _wizard_value_problem(f: dict, v) -> str | None:
+    """The declaration's own checks, so a typo is caught before the round trip."""
+    if f.get("type") == "bool":
+        return None
+    s = "" if v is None else str(v)
+    if not s:
+        return "is required" if f.get("required") else None
+    if f.get("type") == "int" and not re.fullmatch(r"-?\d+", s):
+        return "must be an integer"
+    if f.get("type") == "select" and s not in (f.get("options") or []):
+        return "must be one of: " + ", ".join(f.get("options") or [])
+    pattern = f.get("pattern")
+    if pattern:
+        try:
+            if not re.search(pattern, s):
+                return f"is not valid: {f['help']}" if f.get("help") else f"does not match {pattern}"
+        except re.error:
+            pass   # a pattern Python cannot parse is still checked by the server
+    return None
+
+
+def _wizard_ask(f: dict):
+    label = f.get("label") or f["name"]
+    if f.get("help"):
+        console.print(f"  [dim]{rich_escape(f['help'])}[/]")
+    default = f.get("default")
+    while True:
+        t = f.get("type") or "string"
+        if t == "bool":
+            return click.confirm(label, default=bool(default))
+        if t == "select":
+            v = click.prompt(label, type=click.Choice(f.get("options") or []),
+                             default=default if default is not None else None)
+        elif t == "password":
+            v = click.prompt(label, hide_input=True, default="" if default is None else str(default),
+                             show_default=False)
+        else:
+            v = click.prompt(label, default="" if default is None else str(default),
+                             show_default=default not in (None, ""))
+        problem = _wizard_value_problem(f, v)
+        if problem is None:
+            return v
+        console.print(f"  [red]✗ {rich_escape(label)} {rich_escape(problem)}[/]")
+
+
+def _run_install_wizard(ws_path: str) -> None:
+    """Ask the questions, submit them until the server accepts them (re-asking only what
+    it refused), then return: the caller connects ws_path to run the install."""
+    try:
+        r = requests.get(_url(f"{ws_path}/questions"), headers=_headers(), timeout=180)
+        r.raise_for_status()
+    except requests.exceptions.ConnectionError:
+        console.print(f"[bold red]Connection error:[/] cannot reach {BASE_URL}")
+        sys.exit(1)
+    except requests.exceptions.HTTPError as e:
+        _print_http_error(e.response)
+        sys.exit(1)
+    q = r.json()
+    fields = q.get("fields") or []
+    console.print(f"\n[bold]{rich_escape(q.get('title') or 'Install')}[/]")
+    if q.get("intro"):
+        # Markdown: a single newline is a space, a blank line a paragraph break.
+        paras = [" ".join(p.split()) for p in q["intro"].replace("**", "").split("\n\n")]
+        console.print(rich_escape("\n\n".join(paras)))
+    console.print()
+
+    values: dict = {}
+    pending = [f["name"] for f in fields]
+    section = None
+    while True:
+        for f in fields:
+            if f["name"] not in pending:
+                continue
+            if not _wizard_visible(f, fields, values):
+                values.pop(f["name"], None)
+                continue
+            if f.get("section") and f["section"] != section:
+                section = f["section"]
+                console.print(f"[bold blue]{rich_escape(section)}[/]")
+            values[f["name"]] = _wizard_ask(f)
+        visible = [f for f in fields if _wizard_visible(f, fields, values)]
+        # A field an answer just revealed has not been asked yet.
+        pending = [f["name"] for f in visible if f["name"] not in values]
+        if pending:
+            continue
+        answers = {f["name"]: values[f["name"]] for f in visible}
+        with console.status("Checking the answers on the server…"):
+            try:
+                r = requests.post(_url(f"{ws_path}/answers"), headers=_headers(),
+                                  json={"answers": answers}, timeout=180)
+            except requests.exceptions.ConnectionError:
+                console.print(f"[bold red]Connection error:[/] cannot reach {BASE_URL}")
+                sys.exit(1)
+        if r.ok:
+            return
+        if r.status_code != 422:
+            _print_http_error(r)
+            sys.exit(1)
+        detail = r.json().get("detail")
+        if not isinstance(detail, list):
+            _print_http_error(r)
+            sys.exit(1)
+        names = {f["name"]: f for f in visible}
+        for d in detail:
+            loc = d.get("loc") or []
+            field = loc[2] if len(loc) > 2 else None
+            msg = str(d.get("msg", "")).removeprefix("Value error, ")
+            if field in names:
+                label = names[field].get("label") or field
+                console.print(f"[red]✗ {rich_escape(label)}: {rich_escape(msg)}[/]")
+                pending.append(field)
+            else:
+                console.print(f"[bold red]✗ {rich_escape(msg)}[/]")
+                sys.exit(1)
+        section = None
 
 
 def _print_http_error(response: requests.Response):
@@ -745,6 +883,7 @@ def plugin_add(plugin: str, project: str, follow: bool, node: str | None):
         data = {
             "job": {"status": "waiting_interactive"},
             "ws_path": f"/plugins/{plugin}/install/{project}",
+            "wizard": bool(info.get("wizard")),
         }
     else:
         proj = data["project"]
@@ -772,6 +911,12 @@ def plugin_add(plugin: str, project: str, follow: bool, node: str | None):
 
     ws_path = data.get("ws_path") or f"/plugins/{plugin}/install/{project}"
     interactive = data.get("job", {}).get("status") == "waiting_interactive"
+    if interactive and data.get("wizard"):
+        # The questions are answered here; the install socket then runs install.sh with
+        # the stored answers and only streams, like a non-interactive install.
+        _run_install_wizard(ws_path)
+        interactive = False
+        follow = True
 
     # Interactive plugins must run install.sh over the WebSocket now (it needs a user on
     # stdin); the build streams over the same socket afterwards. Non-interactive plugins

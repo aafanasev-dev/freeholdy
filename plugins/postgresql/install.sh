@@ -1,11 +1,12 @@
 #!/bin/bash
 # install.sh — PostgreSQL plugin setup.
 #
-# Interactive compose plugin (plugin.json "interactive": true): the pre phase runs on a
-# pty attached to the install WebSocket, so it can prompt.
+# Install wizard plugin (plugin.json "wizard": true, contract in plugins/INSTALL_SH.md):
+# the questions are declared in fh_fields, freeholdy shows them as a form (web UI) or
+# prompts (fhcli) and runs the pre phase with the answers.
 #
-#   Phase "pre"  (interactive, before docker compose up):
-#     Asks for the database, user and password, and HOW clients connect:
+#   Phase "pre"  (before docker compose up):
+#     Takes the database, user and password, and HOW clients connect:
 #       sni  — {project}.{BASE_DOMAIN}:5432, TLS ended by nginx with the Let's Encrypt
 #              cert, routed by hostname (needs libpq/psql 17+ with sslnegotiation=direct)
 #       port — {project}.{BASE_DOMAIN}:{public port}, a plain TCP passthrough; postgres
@@ -93,137 +94,123 @@ _port_problem() {
     echo ""
 }
 
+# shellcheck source=../_lib/install-lib.sh
+source "${FH_INSTALL_LIB:-${PLUGIN_DIR}/../_lib/install-lib.sh}"
+
+PG_DATA_DIR="${DATA_DIR}/postgresql/${PROJECT_NAME}"
+# cmd.sh's credential JSONs (/home/projects in the container). A sibling tree rather
+# than postgresql/{project}-projects, which a project named "{project}-projects" owns.
+PG_PROJECTS_DIR="${DATA_DIR}/postgresql-projects/${PROJECT_NAME}"
+
+# A cluster left by an earlier install with this name (deleting a project keeps it)? The
+# postgres entrypoint chowns the folder to its own uid on first start, so a folder not
+# owned by us is an initialised cluster.
+_has_cluster() { [[ -d "$PG_DATA_DIR" && "$(stat -c %u "$PG_DATA_DIR")" != "$(id -u)" ]]; }
+
+# Why SNI can't be used ("" = it can): 5432 held by something that is not freeholdy's
+# SNI listener rules it out.
+_sni_blocked() {
+    if _port_listening "$SNI_PORT" && ! compgen -G "${STREAMS_DIR}/sni/*.map" >/dev/null; then
+        echo "port ${SNI_PORT} is already used by another program on this host"
+    fi
+}
+
+# Kept out of the password: quotes, backslash, $ and whitespace would need escaping in
+# compose's .env interpolation and in connection URLs.
+BAD_PASS_CHARS='[[:space:]'"'"'"\$`]'
+
+fh_fields() {
+    if [[ ! -d "$STREAMS_DIR" ]]; then
+        fh_fail "nginx stream support is not installed on this server, so a database cannot be
+exposed through nginx yet. As root, run:
+    sudo bash <freeholdy dir>/scripts/setup_nginx_stream.sh
+then add the plugin again."
+    fi
+    if _has_cluster; then
+        fh_field existing_data select "Existing PostgreSQL data folder" options="keep|wipe" default=keep \
+            section="Existing data" \
+            help="${PG_DATA_DIR} was left by an earlier '${PROJECT_NAME}' install. A kept cluster still has the user and password it was created with: enter those below (nothing is changed in it)"
+        fh_field confirm_wipe string "Type the project name to confirm wiping it" required \
+            show_if="existing_data=wipe" section="Existing data"
+    fi
+    local ident="${PROJECT_NAME//-/_}" cur_db cur_user cur_pass
+    cur_db="$(_env_get PG_DB)"
+    cur_user="$(_env_get PG_USER)"
+    cur_pass="$(_env_get PG_PASSWORD)"
+    fh_field database string "Database name" default="${cur_db:-$ident}" required \
+        pattern='^[a-z_][a-z0-9_]{0,62}$' help="lowercase letters, digits and _, not starting with a digit" \
+        section="Database"
+    fh_field user string "Database user" default="${cur_user:-$ident}" required \
+        pattern='^[a-z_][a-z0-9_]{0,62}$' help="lowercase letters, digits and _, not starting with a digit" \
+        section="Database"
+    local blank="blank = auto-generate"
+    [[ -n "$cur_pass" ]] && blank="blank = keep the current one"
+    fh_field password password "Password" section="Database" \
+        help="at least 8 characters, without spaces, quotes, backslashes, \$ or backticks (${blank})"
+
+    local blocked modes="sni|port|both" def=sni mode_help
+    blocked="$(_sni_blocked)"
+    mode_help="sni: ${HOST}:${SNI_PORT}, routed by hostname with Let's Encrypt TLS (needs libpq/psql 17+ and sslnegotiation=direct). port: ${HOST}:<a port of its own>, any PostgreSQL client (sslmode=require). both: both of them"
+    if [[ -n "$blocked" ]]; then
+        modes="port"
+        def=port
+        mode_help="${mode_help}. sni is unavailable: ${blocked}"
+    fi
+    fh_field mode select "How clients connect" options="$modes" default="$def" help="$mode_help" \
+        section="Connection"
+    local suggest=15432
+    while [[ -n "$(_port_problem "$suggest" port)" && "$suggest" -lt 15532 ]]; do
+        suggest=$((suggest + 1))
+    done
+    fh_field public_port int "Public TCP port" default="$suggest" required show_if="mode=port|both" \
+        help="outside freeholdy's port range and not used by anything else" section="Connection"
+}
+fh_check() {
+    local pw problem
+    pw="$(fh_get password)"
+    if [[ -n "$pw" ]] && [[ ${#pw} -lt 8 || "$pw" =~ $BAD_PASS_CHARS ]]; then
+        fh_err password "use at least 8 characters, without spaces, quotes, backslashes, \$ or backticks"
+    fi
+    if [[ "$(fh_get existing_data)" == wipe && "$(fh_get confirm_wipe)" != "$PROJECT_NAME" ]]; then
+        fh_err confirm_wipe "type '${PROJECT_NAME}' to confirm"
+    fi
+    if [[ -n "$(fh_get public_port)" ]]; then
+        problem="$(_port_problem "$(fh_get public_port)" "$(fh_get mode)")"
+        [[ -z "$problem" ]] || fh_err public_port "$problem"
+    fi
+}
+fh_wizard "$PHASE" "PostgreSQL" "A PostgreSQL server at **${HOST}**. Its data lives in a folder on the server that
+deleting the project keeps. More databases and users are managed afterwards from the
+project's **⚙ manage** window."
+
 # ── Pre phase ──────────────────────────────────────────────────────────────────
 if [[ "$PHASE" == "pre" ]]; then
-    echo "PostgreSQL setup — database server at ${HOST}"
-    echo ""
-
-    if [[ ! -d "$STREAMS_DIR" ]]; then
-        echo "nginx stream support is not installed on this server, so a database cannot"
-        echo "be exposed through nginx yet. As root, run:"
-        echo "    sudo bash <freeholdy dir>/scripts/setup_nginx_stream.sh"
-        echo "then add the plugin again."
-        exit 1
-    fi
     touch "$ENV_FILE"
-
-    # ── Data folder: detect a cluster left by an earlier install with this name ──
-    PG_DATA_DIR="${DATA_DIR}/postgresql/${PROJECT_NAME}"
-    # cmd.sh's credential JSONs (/home/projects in the container). A sibling tree rather
-    # than postgresql/{project}-projects, which a project named "{project}-projects" owns.
-    PG_PROJECTS_DIR="${DATA_DIR}/postgresql-projects/${PROJECT_NAME}"
-    KEEP_CLUSTER=0
-    # The postgres entrypoint chowns the folder to its own uid on first start, so a
-    # folder not owned by us is an initialised cluster.
-    if [[ -d "$PG_DATA_DIR" && "$(stat -c %u "$PG_DATA_DIR")" != "$(id -u)" ]]; then
-        echo "An existing PostgreSQL data folder was found at:"
-        echo "    ${PG_DATA_DIR}"
-        echo "(left by an earlier '${PROJECT_NAME}' install — deleting a project keeps it)."
-        while :; do
-            read -r -p "[k]eep it and its databases, [w]ipe it, or [a]bort? [k]: " CHOICE
-            case "${CHOICE:-k}" in
-                k|K) KEEP_CLUSTER=1; break ;;
-                w|W)
-                    read -r -p "Type the project name '${PROJECT_NAME}' to confirm wiping it: " CONFIRM
-                    if [[ "$CONFIRM" == "$PROJECT_NAME" ]]; then
-                        docker run --rm -v "${PG_DATA_DIR}:/d" alpine \
-                            sh -c 'find /d -mindepth 1 -delete && chown '"$(id -u):$(id -g)"' /d'
-                        # cmd.sh's credential files belong to the wiped cluster too.
-                        if [[ -d "$PG_PROJECTS_DIR" ]]; then
-                            docker run --rm -v "${PG_PROJECTS_DIR}:/d" alpine \
-                                sh -c 'find /d -mindepth 1 -delete'
-                        fi
-                        echo "Wiped."
-                        break
-                    fi
-                    echo "Not confirmed." ;;
-                a|A) echo "Aborted."; exit 1 ;;
-                *) echo "Please answer k, w or a." ;;
-            esac
-        done
-        echo ""
-    fi
+    case "$(fh_get existing_data)" in
+        keep)
+            echo "Keeping the existing PostgreSQL data folder ${PG_DATA_DIR}." ;;
+        wipe)
+            docker run --rm -v "${PG_DATA_DIR}:/d" alpine \
+                sh -c 'find /d -mindepth 1 -delete && chown '"$(id -u):$(id -g)"' /d'
+            # cmd.sh's credential files belong to the wiped cluster too.
+            if [[ -d "$PG_PROJECTS_DIR" ]]; then
+                docker run --rm -v "${PG_PROJECTS_DIR}:/d" alpine \
+                    sh -c 'find /d -mindepth 1 -delete'
+            fi
+            echo "Wiped the existing PostgreSQL data folder ${PG_DATA_DIR}." ;;
+    esac
     mkdir -p "$PG_DATA_DIR" "$PG_PROJECTS_DIR"
 
-    # ── Database / user / password ──
-    DEFAULT_IDENT="${PROJECT_NAME//-/_}"
-    if [[ "$KEEP_CLUSTER" -eq 1 ]]; then
-        echo "The kept cluster still has the user and password it was created with — enter"
-        echo "them so the saved connection strings are right (nothing is changed in it)."
+    # ── Database / user / password / connection mode ──
+    PG_DB="$(fh_get database)"
+    PG_USER="$(fh_get user)"
+    PG_PASSWORD="$(fh_get password)"
+    if [[ -z "$PG_PASSWORD" ]]; then
+        PG_PASSWORD="$(_env_get PG_PASSWORD)"
+        PG_PASSWORD="${PG_PASSWORD:-$(_gen_pass)}"
     fi
-    while :; do
-        CUR="$(_env_get PG_DB)"; CUR="${CUR:-$DEFAULT_IDENT}"
-        read -r -p "Database name [${CUR}]: " PG_DB
-        PG_DB="${PG_DB:-$CUR}"
-        [[ "$PG_DB" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] && break
-        echo "'${PG_DB}' is not valid — lowercase letters, digits and _, not starting with a digit."
-    done
-    while :; do
-        CUR="$(_env_get PG_USER)"; CUR="${CUR:-$DEFAULT_IDENT}"
-        read -r -p "Database user [${CUR}]: " PG_USER
-        PG_USER="${PG_USER:-$CUR}"
-        [[ "$PG_USER" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] && break
-        echo "'${PG_USER}' is not valid — lowercase letters, digits and _, not starting with a digit."
-    done
-    BAD_PASS_CHARS='[[:space:]'"'"'"\$`]'
-    while :; do
-        CUR="$(_env_get PG_PASSWORD)"
-        if [[ -n "$CUR" ]]; then
-            read -r -p "Password [blank = keep the current one]: " PG_PASSWORD
-            PG_PASSWORD="${PG_PASSWORD:-$CUR}"
-        else
-            read -r -p "Password [blank = auto-generate]: " PG_PASSWORD
-            PG_PASSWORD="${PG_PASSWORD:-$(_gen_pass)}"
-        fi
-        # Kept out of the value: quotes, backslash, $ and whitespace would need escaping in
-        # compose's .env interpolation and in connection URLs.
-        if [[ ${#PG_PASSWORD} -ge 8 && ! "$PG_PASSWORD" =~ $BAD_PASS_CHARS ]]; then
-            break
-        fi
-        echo "Use at least 8 characters, without spaces, quotes, backslashes, \$ or backticks."
-    done
-    echo ""
-
-    # ── Connection mode ──
-    # 5432 held by something that is not freeholdy's SNI listener rules SNI out.
-    SNI_BLOCKED=""
-    if _port_listening "$SNI_PORT" && ! compgen -G "${STREAMS_DIR}/sni/*.map" >/dev/null; then
-        SNI_BLOCKED="port ${SNI_PORT} is already used by another program on this host"
-    fi
-    echo "How should clients connect?"
-    echo "  sni  — ${HOST}:${SNI_PORT}, routed by hostname, Let's Encrypt TLS."
-    echo "         Needs libpq/psql 17+ and sslnegotiation=direct in the connection string."
-    echo "  port — ${HOST}:<a port of its own>, any PostgreSQL client (sslmode=require)."
-    echo "  both — both of the above."
-    [[ -n "$SNI_BLOCKED" ]] && echo "  (sni is unavailable: ${SNI_BLOCKED})"
-    DEFAULT_MODE="sni"; [[ -n "$SNI_BLOCKED" ]] && DEFAULT_MODE="port"
-    while :; do
-        read -r -p "Connection mode [sni/port/both] [${DEFAULT_MODE}]: " MODE
-        MODE="${MODE:-$DEFAULT_MODE}"
-        case "$MODE" in
-            sni|both)
-                if [[ -n "$SNI_BLOCKED" ]]; then echo "sni is unavailable: ${SNI_BLOCKED}"; continue; fi
-                break ;;
-            port) break ;;
-            *) echo "Please answer sni, port or both." ;;
-        esac
-    done
-
-    PUBLIC_PORT=""
-    if [[ "$MODE" == "port" || "$MODE" == "both" ]]; then
-        SUGGEST=15432
-        while [[ -n "$(_port_problem "$SUGGEST" "$MODE")" && "$SUGGEST" -lt 15532 ]]; do
-            SUGGEST=$((SUGGEST + 1))
-        done
-        while :; do
-            read -r -p "Public TCP port [${SUGGEST}]: " PUBLIC_PORT
-            PUBLIC_PORT="${PUBLIC_PORT:-$SUGGEST}"
-            PROBLEM="$(_port_problem "$PUBLIC_PORT" "$MODE")"
-            [[ -z "$PROBLEM" ]] && break
-            echo "Port ${PUBLIC_PORT}: ${PROBLEM}."
-        done
-    fi
-    echo ""
+    MODE="$(fh_get mode)"
+    PUBLIC_PORT="$(fh_get public_port)"
 
     # ── Self-signed cert for postgres's own TLS (port mode; harmless otherwise) ──
     mkdir -p "${PROJECT_DIR}/tls"

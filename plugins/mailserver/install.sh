@@ -1,8 +1,9 @@
 #!/bin/bash
 # install.sh — docker-mailserver plugin setup.
 #
-# Interactive compose plugin (plugin.json "interactive": true): the pre phase runs
-# attached to a WebSocket session (pty) so it can prompt the user.
+# Install wizard plugin (plugin.json "wizard": true, contract in plugins/INSTALL_SH.md):
+# the questions are declared in fh_fields, freeholdy shows them as a form (web UI) or
+# prompts (fhcli) and runs the pre phase with the answers.
 #
 #   Phase "pre"  (interactive, before docker compose up):
 #     Asks which addons to enable (all default to no) and for the first mailbox,
@@ -49,18 +50,32 @@ _env_set() {
     printf "%s='%s'\n" "$key" "${value//\'/\'\\\'\'}" >> "${PROJECT_DIR}/.env"
 }
 
-_ask_yn() {
-    local answer
-    read -r -p "$1 [y/N]: " answer
-    [[ "${answer,,}" == y* ]] && echo 1 || echo 0
+# shellcheck source=../_lib/install-lib.sh
+source "${FH_INSTALL_LIB:-${PLUGIN_DIR}/../_lib/install-lib.sh}"
+
+_b01() { fh_true "$1" && echo 1 || echo 0; }
+
+fh_fields() {
+    fh_field rspamd bool "Enable Rspamd spam filtering" default=false \
+        help="about 0.5 GB extra RAM; replaces OpenDKIM/OpenDMARC/SPF/Amavis" section="Add-ons"
+    fh_field clamav bool "Enable ClamAV antivirus" default=false help="about 1.5 GB extra RAM" section="Add-ons"
+    fh_field fail2ban bool "Enable Fail2ban brute-force protection" default=false section="Add-ons"
+    if [[ ! -s "$ACCOUNTS_FILE" ]]; then
+        fh_field mailbox string "First mailbox name" default=postmaster required \
+            pattern='^[A-Za-z0-9._%+-]+(@.*)?$' \
+            help="@${BASE_DOMAIN} is added automatically; letters, digits and . _ % + -" section="First mailbox"
+        fh_field mailbox_password password "Mailbox password" help="blank = auto-generate" section="First mailbox"
+    fi
 }
+fh_wizard "$PHASE" "Mail server" "docker-mailserver for **@${BASE_DOMAIN}**: SMTP and IMAP with DKIM.
+
+After the install the log lists the DNS records (MX, SPF, DMARC, DKIM) to create."
 
 # ── Pre phase ──────────────────────────────────────────────────────────────────
 if [[ "$PHASE" == "pre" ]]; then
-    echo "docker-mailserver setup — addons (all default to no):"
-    RSPAMD=$(_ask_yn "Enable Rspamd spam filtering? (~0.5 GB extra RAM)")
-    CLAMAV=$(_ask_yn "Enable ClamAV antivirus? (~1.5 GB extra RAM)")
-    FAIL2BAN=$(_ask_yn "Enable Fail2ban brute-force protection?")
+    RSPAMD=$(_b01 rspamd)
+    CLAMAV=$(_b01 clamav)
+    FAIL2BAN=$(_b01 fail2ban)
 
     _env_set BASE_DOMAIN "$BASE_DOMAIN"
     _env_set ENABLE_RSPAMD "$RSPAMD"
@@ -84,18 +99,11 @@ if [[ "$PHASE" == "pre" ]]; then
         _env_set MAIL_ACCOUNT ""
         _env_set MAIL_PASS ""
     else
-        while :; do
-            read -r -p "First mailbox name [postmaster] (@${BASE_DOMAIN} is added automatically): " MAIL_NAME
-            MAIL_NAME="${MAIL_NAME:-postmaster}"
-            MAIL_NAME="${MAIL_NAME%%@*}"   # tolerate a full address — keep the local part
-            if [[ "$MAIL_NAME" =~ ^[A-Za-z0-9._%+-]+$ ]]; then
-                break
-            fi
-            echo "'${MAIL_NAME}' is not a valid mailbox name — use letters, digits, and . _ % + -"
-        done
+        MAIL_NAME="$(fh_get mailbox)"
+        MAIL_NAME="${MAIL_NAME%%@*}"   # tolerate a full address — keep the local part
         MAIL_ACCOUNT="${MAIL_NAME}@${BASE_DOMAIN}"
         echo "Mailbox address: ${MAIL_ACCOUNT}"
-        read -r -p "Password [blank = auto-generate]: " MAIL_PASS
+        MAIL_PASS="$(fh_get mailbox_password)"
         MAIL_PASS="${MAIL_PASS:-$(_gen_pass)}"
 
         mkdir -p "$CONFIG_DIR"

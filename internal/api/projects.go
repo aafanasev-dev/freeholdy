@@ -179,6 +179,7 @@ func (s *Server) deleteProject(ctx context.Context, in *deleteIn) (*body[deleteO
 	if err != nil {
 		return nil, err
 	}
+	core.DropPendingAnswers(p.Name)
 	if res.Details == nil {
 		res.Details = []string{}
 	}
