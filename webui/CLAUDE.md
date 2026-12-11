@@ -56,12 +56,41 @@ Things that require reading the whole file to understand:
   the returned `ws_path` to `onStream` (`Dashboard.handleDeployStream` → `InstallPane`), exactly
   like a rollback. The upload/`deploy` button is admin-only, because choosing a source is. A
   card also shows its git origin next to the created date when there is one.
-- **The card header's buttons are one ordered list, `actions`, in `ProjectCard`**, left to
-  right: manage, redeploy, deploy, versions, backup, env, restart, logs, down, remove. Each is
-  `{key, label, icon, v, busy, disabled, badge, title, onClick}`, and a `false` entry is gated out
-  (same role rules as before). **Both modes get the full set**: on a dockerfile card, env shows
-  `container.env_count`, and down is `POST …/stop` (disabled while the container isn't running).
-  These also stay in `ContainerRow`'s ⋮ menu.
+- **Project actions sit on the card header, container actions on the rows.** Each set is one
+  ordered list of `{key, label, icon, v, busy, disabled, badge, title, onClick}`; gated-out
+  entries are filtered out with the same role rules as before. Left to right:
+
+  | | header (`ProjectCard.actions`) | row (`ContainerRow` / `ServiceRow`) |
+  |---|---|---|
+  | dockerfile | manage, redeploy, deploy, versions, backup, remove | exec, env, restart, logs, stop |
+  | compose | manage, redeploy, deploy, versions, backup, env (shared), restart all, down all, remove | exec, env (that service's), logs |
+
+  Some actions depend on the project or the token:
+  - manage needs a running container labelled `freeholdy.cmd`;
+  - redeploy needs `git_url`;
+  - deploy, remove, down all, exec and stop are admin-only.
+
+  There is no stack-wide logs button: each service row has its own. There is no per-service
+  restart/stop either: the server only restarts or downs a whole stack.
+
+  Two things moved out of the ACTIONS column:
+  - **ssl and domain** are small outlined buttons (`CellBtn`) right after the domain name in
+    the SUBDOMAIN cell (`Cells`' `subdomainExtra`). A dockerfile row gets ssl + domain; a
+    compose row gets domain only (`/ssl` is dockerfile-only); unexposed rows get neither.
+  - **The STATUS cell of a dockerfile row is a button** (`Cells`' `onStatus`) that opens
+    `StatusModal` with the last job's status and log.
+
+  A **plugin's versions button** reads `versions · v{freeholdy_version}`: the freeholdy release
+  the plugin was installed with (`ProjectResponse.freeholdy_version`, stamped by the server at
+  plugin add; null for older installs, which show plain "versions").
+- **Row buttons collapse like the header's** (`FitActions`, next to `fitButtons`,
+  `renderAction`, `tintColor` and `overflowItems`). The ACTIONS `<td>` (`ACTIONS_TD`) is
+  `width: 100%`, so it gets whatever the other columns leave. `FitActions`' box is
+  `width: 0; min-width: 100%`, which adds nothing to the cell's intrinsic width, so its measured
+  `clientWidth` really is the space left. A hidden max-content copy gives each button's width,
+  and `fitButtons` picks how many fit beside a ⋮. The rest go into an `outlined` `ActionMenu`,
+  rightmost first. The cell is `position: sticky; right: 0`: when the data columns alone are
+  wider than the card and the table scrolls sideways, the ⋮ stays on screen.
 - **The header collapses on resize, meta text first.** A hidden, `width: max-content` measuring
   copy of the meta text and of every button sits inside the header. A `useLayoutEffect` with a
   `ResizeObserver` on the header and the measuring copy (web fonts change widths) computes
@@ -329,8 +358,7 @@ The UI assumes these endpoints and is the place this contract is exercised from 
   list + counts + backup limit; compose versions are active/archived only and carry null
   `image_name`/`container_name`/`local_port`), `PUT /projects/{name}/backup-limit` (`{limit}`), and
   `POST /projects/{name}/rollback` (`{version}`, returns `{job, ws_path}`). The **versions** button
-  lives on the `ProjectCard` header for both modes (and in `ContainerRow`'s menu for dockerfile);
-  all open the shared `VersionsModal` (backup-limit control + versions table). A **rollback** streams
+  lives on the `ProjectCard` header for both modes and opens the shared `VersionsModal` (backup-limit control + versions table). A **rollback** streams
   over `WS /projects/{name}/deploy` — the modal hands the returned `ws_path` up via `onStream`
   (`Dashboard.handleDeployStream`) to the shared `InstallPane`, exactly like a deploy. `mkApi` now also
   has a `put`. `VersionInfo.backup_count` drives a 💾 marker per row, and the modal's
@@ -389,8 +417,8 @@ The UI assumes these endpoints and is the place this contract is exercised from 
   **container** printed (compose: the whole stack, interleaved), and
   `GET /projects/{name}/services/{service}/logs?tail=N` does one service. `LogsResponse` carries
   `{ project, service, container, tail, lines, content, status, message }`. Distinct from
-  `/status`, which is the last build/run **job**'s log. A **logs** button sits on `ContainerRow`,
-  on `ServiceRow`, and on the `ProjectCard` header (stack-wide for compose); all three open the
+  `/status`, which is the last build/run **job**'s log. A **logs** button sits on `ContainerRow`
+  and on every `ServiceRow` (there is no stack-wide logs button); both open the
   shared `LogsModal`, which has a line-count input + **fetch** button and pins its mono pane to the
   bottom after each fetch. It is a snapshot, not a follow — no socket, re-fetch to refresh. `tail`
   is bounded server-side (1…10000 → 422 outside), and a container that no longer exists is a 404.
@@ -478,16 +506,17 @@ call sites in `UploadModal`/`DeployForm` (the source isn't in the deploy respons
 
 Two row components render the project table; a `pending` project (created, not yet uploaded) renders
 neither — `ProjectCard` shows an "awaiting upload" placeholder and a `pending` chip in the header:
-- `ContainerRow` — dockerfile mode, one row, drives the remaining project-level control endpoints
-  (`exec`, `restart`, `env`, `versions`, `logs`, `status`, `ssl`, `domain`, `stop`). Build + run
-  happen via the deploy/upload flow, not a button.
+- `ContainerRow` — dockerfile mode, one row, drives the container's control endpoints: **exec**,
+  **env**, **restart**, **logs**, **stop** as buttons; **ssl** and **domain** in the SUBDOMAIN
+  cell; the last job's **status** by clicking the STATUS cell. Build + run happen via the
+  deploy/upload flow, and **versions** is on the header.
 - `ServiceRow` — compose mode (name/subdomain/port/ssl/status) plus a per-service **exec**, **env**
-  and **logs** action (and the custom-domain one, exposed services only); the stack's **env**,
-  **restart**, **logs** and **down** live on the `ProjectCard` header (build + up happen via the
+  and **logs** (and **domain** in the SUBDOMAIN cell, exposed services only); the stack's **env**,
+  **restart all** and **down all** live on the `ProjectCard` header (build + up happen via the
   deploy/upload flow). The exec action opens an `ExecTerminal` for that service's container.
 
-**A row's actions live behind one `⋮` button, not a strip of buttons** (`ActionMenu`, defined next
-to `Btn`). It takes `items` — `{ key, label, icon, color, badge, disabled, busy, title, onClick }`,
+**Row and header buttons collapse into a `⋮` when they don't fit** (`FitActions`; see above), and
+volume rows keep a plain `⋮`. The menu is `ActionMenu`, defined next to `Btn`. It takes `items` — `{ key, label, icon, color, badge, disabled, busy, title, onClick }`,
 where a `null` entry is a divider and a `false` one is gated out — and renders them in a dropdown.
 The panel is **`position: fixed`**, measured from the trigger's `getBoundingClientRect()` and
 flipped above the button when it would overrun the viewport: the rows sit inside the card's
@@ -496,9 +525,7 @@ absolutely positioned popover. `zIndex: 200` puts it over the sticky top bar (50
 but under `Modal` (9999), so a modal opened *from* the menu still covers it. It closes on outside
 mousedown, Escape and scroll, and **re-measures** (rather than closing) on resize. A gated-out
 action is omitted entirely — same role rules as before — while a merely unavailable one (`exec` /
-`stop` on a stopped container) stays visible and greyed, so the list doesn't reshuffle. The
-`ProjectCard` **header** buttons are project-level and stay plain buttons until the header is too
-narrow; they then collapse into the header's own ⋮ (see `actions` above).
+`stop` on a stopped container) stays visible and greyed, so the list doesn't reshuffle.
 
 Note both rows render their modals as `<div>`s directly under `<tbody>` (`ContainerRow`) — React
 logs a `validateDOMNesting` warning for that. It predates the env work (`DomainModal`,

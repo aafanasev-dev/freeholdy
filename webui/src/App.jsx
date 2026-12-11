@@ -2422,11 +2422,91 @@ const CommandsModal = ({ token, project, onClose }) => {
   );
 };
 
+// ── Fitting action buttons ────────────────────────────────────────────────────
+// Card headers and container rows show their actions as a row of outlined buttons, in a
+// fixed order; when the row is too narrow, the rightmost ones go into a ⋮ menu. An action
+// is { key, label, icon, v, busy, disabled, badge, title, onClick }; `v` is a Btn variant.
+
+// How many buttons (from the left) fit in `avail` px, leaving room for the ⋮ when some
+// don't. `widths` are the buttons' measured widths.
+const fitButtons = (widths, avail, gap = 6, kebab = 30) => {
+  const row = n => (n ? widths.slice(0, n).reduce((s, w) => s + w, 0) + gap * (n - 1) : 0);
+  if (row(widths.length) <= avail) return widths.length;
+  let k = widths.length - 1;
+  while (k > 0 && row(k) + gap + kebab > avail) k--;
+  return Math.max(0, k);
+};
+
+// The text color of a Btn variant, for the same action's row in the ⋮ menu.
+const tintColor = (v) => (BTN_TINTS[v] || { blue: { color: C.blue }, danger: { color: C.red }, amber: { color: C.amber } }[v])?.color;
+
+const renderAction = (a, measuring) => (
+  <Btn key={a.key} sm v={a.v} onClick={a.onClick} title={a.title}
+       busy={measuring ? false : a.busy} disabled={a.disabled}>
+    {a.key === "manage" ? `${a.icon} ${a.label}` : a.label}
+    {a.badge != null && <span style={{ marginLeft: "6px", opacity: 0.8 }}>{a.badge}</span>}
+  </Btn>
+);
+
+const overflowItems = (actions) => actions.map(a => ({
+  key: a.key, label: a.label, icon: a.icon, color: tintColor(a.v), badge: a.badge,
+  busy: a.busy, disabled: a.disabled, title: a.title, onClick: a.onClick,
+}));
+
+// Buttons that fill their container and collapse into ⋮ from the right. The box is
+// `width: 0; min-width: 100%` so it adds nothing to a table cell's intrinsic width — the
+// ACTIONS cell (width: 100%) then gets exactly what the card has left, and that is what is
+// measured. A hidden max-content copy gives each button's natural width.
+const FitActions = ({ actions, label }) => {
+  const boxRef = useRef(null);
+  const measureRef = useRef(null);
+  const [visible, setVisible] = useState(99);
+  const sig = actions.map(a => `${a.key}:${a.label}:${a.badge ?? ""}`).join(",");
+  useLayoutEffect(() => {
+    const compute = () => {
+      const b = boxRef.current, m = measureRef.current;
+      if (!b || !m) return;
+      const ws = [...m.children].map(n => n.offsetWidth);
+      const k = fitButtons(ws, b.clientWidth - 2);
+      setVisible(v => (v === k ? v : k));
+    };
+    compute();
+    const ro = new ResizeObserver(compute);
+    if (boxRef.current) ro.observe(boxRef.current);
+    if (measureRef.current) ro.observe(measureRef.current);
+    return () => ro.disconnect();
+  }, [sig]);
+  const shown = actions.slice(0, visible);
+  const rest = actions.slice(visible);
+  return (
+    <div ref={boxRef} style={{ position: "relative", width: 0, minWidth: "100%", display: "flex", justifyContent: "flex-end", alignItems: "center", gap: "6px", overflow: "hidden" }}>
+      <div ref={measureRef} aria-hidden="true" style={{ position: "absolute", left: 0, top: 0, width: "max-content", visibility: "hidden", pointerEvents: "none", display: "flex", gap: "6px" }}>
+        {actions.map(a => <span key={a.key} style={{ display: "inline-flex", flexShrink: 0 }}>{renderAction(a, true)}</span>)}
+      </div>
+      {shown.map(a => <span key={a.key} style={{ display: "inline-flex", flexShrink: 0 }}>{renderAction(a, false)}</span>)}
+      {rest.length > 0 && <ActionMenu label={label} outlined items={overflowItems(rest)} />}
+    </div>
+  );
+};
+
+// A container row's ACTIONS cell: it takes whatever width the other columns leave
+// (FitActions measures it) and sticks to the right edge, so when the table is wider than
+// the card and scrolls sideways the ⋮ stays on screen.
+const ACTIONS_TD = { padding: "8px 10px", width: "100%", position: "sticky", right: 0, background: C.s1 };
+
+// A small outlined button inside a table cell (ssl / domain after the domain name).
+const CellBtn = ({ v, onClick, busy, title, children }) => (
+  <Btn sm v={v} onClick={onClick} busy={busy} title={title}
+       style={{ padding: "1px 8px", fontSize: "11px", borderRadius: "7px", marginLeft: "7px", verticalAlign: "middle" }}>{children}</Btn>
+);
+
 // ── Row cells (shared layout) ───────────────────────────────────────────────────
-const Cells = ({ label, info }) => (
+// `subdomainExtra` renders after the domain name (the row's ssl / domain buttons);
+// `onStatus` makes the status a button (the last job's status & log).
+const Cells = ({ label, info, subdomainExtra, onStatus, statusBusy }) => (
   <>
-    <td style={{ padding: "9px 12px", fontFamily: C.ff, fontSize: "13px", color: C.blue, minWidth: "90px" }}>{label}</td>
-    <td style={{ padding: "9px 12px", fontFamily: C.ff, fontSize: "12px" }}>
+    <td style={{ padding: "9px 12px", fontFamily: C.ff, fontSize: "13px", color: C.blue, minWidth: "90px", whiteSpace: "nowrap" }}>{label}</td>
+    <td style={{ padding: "9px 12px", fontFamily: C.ff, fontSize: "12px", whiteSpace: "nowrap" }}>
       {info.subdomain
         ? (info.proxy === "tcp"
             // A raw TCP endpoint (nginx stream, e.g. postgresql): no website to link to —
@@ -2445,6 +2525,7 @@ const Cells = ({ label, info }) => (
       {info.exposed === false && (
         <span style={{ color: C.dim, background: C.s3, border: `1px solid ${C.bd}`, fontSize: "10px", letterSpacing: "0.08em", padding: "1px 5px", borderRadius: "7px", marginLeft: "7px" }} title="No published TCP port — not behind nginx (background worker, host networking, UDP-only, or internal-only)">unproxied</span>
       )}
+      {subdomainExtra}
     </td>
     <td style={{ padding: "9px 12px", fontFamily: C.ff, fontSize: "13px", color: C.txt, textAlign: "right", minWidth: "55px" }}>{info.local_port ?? "—"}</td>
     <td style={{ padding: "9px 12px", textAlign: "center", minWidth: "38px" }}>
@@ -2452,12 +2533,21 @@ const Cells = ({ label, info }) => (
         ? <span style={{ color: C.dim, fontFamily: C.ff, fontSize: "13px" }}>—</span>
         : <span style={{ color: info.ssl_enabled ? C.green : C.dim, fontFamily: C.ff, fontSize: "13px" }}>{info.ssl_enabled ? "✓" : "✗"}</span>}
     </td>
-    <td style={{ padding: "9px 12px", minWidth: "130px" }}><Tag status={info.container_status} /></td>
+    <td style={{ padding: "9px 12px", minWidth: "130px", whiteSpace: "nowrap" }}>
+      {onStatus ? (
+        <button onClick={onStatus} disabled={statusBusy} title="Show the last job's status & log"
+                style={{ background: "transparent", border: `1px solid transparent`, borderRadius: "7px", padding: "1px 6px", margin: "-2px -7px", cursor: statusBusy ? "wait" : "pointer" }}
+                onMouseEnter={e => { e.currentTarget.style.borderColor = C.bdB; }}
+                onMouseLeave={e => { e.currentTarget.style.borderColor = "transparent"; }}>
+          <Tag status={info.container_status} />
+        </button>
+      ) : <Tag status={info.container_status} />}
+    </td>
   </>
 );
 
 // ── Container row (dockerfile mode: one container per project, project-level ops) ──
-const ContainerRow = ({ project, info, token, role, onOperation, onRefresh, onStream }) => {
+const ContainerRow = ({ project, info, token, role, onOperation, onRefresh }) => {
   const [busy, setBusy] = useState({});
   const [modal, setModal] = useState(null); // null | {type, data?}
 
@@ -2485,20 +2575,21 @@ const ContainerRow = ({ project, info, token, role, onOperation, onRefresh, onSt
   return (
     <>
       <tr style={{ borderBottom: `1px solid ${C.bd}` }}>
-        <Cells label={project} info={info} />
-        <td style={{ padding: "8px 10px", width: "1px", textAlign: "center", whiteSpace: "nowrap" }}>
-          <ActionMenu label={project} items={[
-            isAdmin && { key: "exec", icon: "⌨", label: "exec", color: C.amber, disabled: !isRunning, title: "Exec command in container", onClick: () => setModal({ type: "exec" }) },
-            { key: "restart", icon: "↻", label: "restart", color: C.amber, busy: busy.restart, title: "Recreate the container so env changes take effect (no rebuild)", onClick: () => act("restart") },
-            { key: "env", icon: "✎", label: "env", color: C.blue, badge: info.env_count > 0 ? info.env_count : null, title: "Edit environment variables", onClick: () => setModal({ type: "env" }) },
-            { key: "versions", icon: "⧉", label: "versions", color: C.purple, title: "View versions, roll back, set backup limit", onClick: () => setModal({ type: "versions" }) },
-            { key: "logs", icon: "▤", label: "logs", color: C.muted, title: "Read the container's own output", onClick: () => setModal({ type: "logs" }) },
-            { key: "status", icon: "ⓘ", label: "status", color: C.muted, busy: busy.status, title: "View job status & logs", onClick: () => act("status") },
-            isAdmin && info.exposed !== false && { key: "ssl", icon: "🔒", label: "ssl", color: C.txt, busy: busy.ssl, title: "Issue/renew SSL cert", onClick: () => act("ssl") },
-            isAdmin && info.exposed !== false && { key: "domain", icon: "⌂", label: "domain", color: C.blue, title: "Set or clear a custom domain", onClick: () => setModal({ type: "domain" }) },
-            isAdmin && null,
-            isAdmin && { key: "stop", icon: "■", label: "stop", color: C.red, busy: busy.stop, disabled: !isRunning, title: "Stop container", onClick: () => act("stop") },
-          ]} />
+        <Cells label={project} info={info} onStatus={() => act("status")} statusBusy={busy.status}
+          subdomainExtra={isAdmin && info.exposed !== false && (
+            <>
+              <CellBtn v="grey" onClick={() => act("ssl")} busy={busy.ssl} title="Issue/renew the SSL certificate">ssl</CellBtn>
+              <CellBtn v="blue" onClick={() => setModal({ type: "domain" })} title="Set or clear a custom domain">domain</CellBtn>
+            </>
+          )} />
+        <td style={ACTIONS_TD}>
+          <FitActions label={project} actions={[
+            isAdmin && { key: "exec", label: "exec", icon: "⌨", v: "amber", disabled: !isRunning, title: "Open a shell in the container", onClick: () => setModal({ type: "exec" }) },
+            { key: "env", label: "env", icon: "✎", v: "orange", badge: info.env_count > 0 ? info.env_count : null, title: "Edit environment variables", onClick: () => setModal({ type: "env" }) },
+            { key: "restart", label: "restart", icon: "↻", v: "dkorange", busy: busy.restart, title: "Recreate the container so env changes take effect (no rebuild)", onClick: () => act("restart") },
+            { key: "logs", label: "logs", icon: "▤", v: "grey", title: "Read the container's own output", onClick: () => setModal({ type: "logs" }) },
+            isAdmin && { key: "stop", label: "stop", icon: "■", v: "danger", busy: busy.stop, disabled: !isRunning, title: "Stop the container", onClick: () => act("stop") },
+          ].filter(Boolean)} />
         </td>
       </tr>
 
@@ -2508,7 +2599,6 @@ const ContainerRow = ({ project, info, token, role, onOperation, onRefresh, onSt
       {modal?.type === "ssl"        && <SslModal data={modal.data} project={project} onClose={() => setModal(null)} />}
       {modal?.type === "domain"     && <DomainModal token={token} project={project} info={info} onClose={() => setModal(null)} onDone={onRefresh} />}
       {modal?.type === "env"        && <EnvModal token={token} project={project} onClose={() => setModal(null)} onRefresh={onRefresh} onRestart={() => act("restart")} />}
-      {modal?.type === "versions"   && <VersionsModal token={token} project={project} role={role} onClose={() => setModal(null)} onStream={onStream} onRefresh={onRefresh} />}
     </>
   );
 };
@@ -2521,14 +2611,16 @@ const ServiceRow = ({ project, info, token, role, onOperation, onRefresh, onRest
 
   return (
     <tr style={{ borderBottom: `1px solid ${C.bd}` }}>
-      <Cells label={info.name} info={info} />
-      <td style={{ padding: "8px 10px", width: "1px", textAlign: "center", whiteSpace: "nowrap" }}>
-        <ActionMenu label={info.name} items={[
-          isAdmin && { key: "exec", icon: "⌨", label: "exec", color: C.amber, disabled: !isRunning, title: "Exec command in this service's container", onClick: () => setModal("exec") },
-          { key: "env", icon: "✎", label: "env", color: C.blue, badge: info.env_count > 0 ? info.env_count : null, title: "Edit this service's environment variables", onClick: () => setModal("env") },
-          { key: "logs", icon: "▤", label: "logs", color: C.muted, title: "Read this service's container output", onClick: () => setModal("logs") },
-          isAdmin && info.exposed !== false && { key: "domain", icon: "⌂", label: "domain", color: C.blue, title: "Set or clear a custom domain", onClick: () => setModal("domain") },
-        ]} />
+      <Cells label={info.name} info={info}
+        subdomainExtra={isAdmin && info.exposed !== false && (
+          <CellBtn v="blue" onClick={() => setModal("domain")} title="Set or clear a custom domain">domain</CellBtn>
+        )} />
+      <td style={ACTIONS_TD}>
+        <FitActions label={info.name} actions={[
+          isAdmin && { key: "exec", label: "exec", icon: "⌨", v: "amber", disabled: !isRunning, title: "Open a shell in this service's container", onClick: () => setModal("exec") },
+          { key: "env", label: "env", icon: "✎", v: "orange", badge: info.env_count > 0 ? info.env_count : null, title: "Edit this service's own environment variables (they override the shared ones)", onClick: () => setModal("env") },
+          { key: "logs", label: "logs", icon: "▤", v: "grey", title: "Read this service's container output", onClick: () => setModal("logs") },
+        ].filter(Boolean)} />
         {modal === "exec"   && <ExecTerminal token={token} project={project} service={info.name} label={`${project} → ${info.name}`} onClose={() => setModal(null)} />}
         {modal === "logs"   && <LogsModal token={token} project={project} service={info.name} onClose={() => setModal(null)} />}
         {modal === "domain" && <DomainModal token={token} project={project} service={info.name} info={info} onClose={() => setModal(null)} onDone={onRefresh} />}
@@ -2583,7 +2675,6 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
   const [uploadModal, setUploadModal] = useState(false);
   const [versionsModal, setVersionsModal] = useState(false);
   const [envModal, setEnvModal] = useState(false);
-  const [logsModal, setLogsModal] = useState(false);
   const [backupModal, setBackupModal] = useState(false);
   const [cmdModal, setCmdModal] = useState(false);
   const [volModal, setVolModal] = useState(null);      // null | {kind: "download"|"upload", volume}
@@ -2651,20 +2742,6 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
     }
   };
 
-  // The header's **down** on a dockerfile project: stop its one container (compose uses
-  // composeAct("down")). Reports through the card's LogPane like ContainerRow's stop.
-  const stop = async () => {
-    setBusy(b => ({ ...b, down: true }));
-    try {
-      const data = await mkApi(token).post(`/projects/${project.name}/stop`);
-      onOperation({ project: project.name, operation: data.operation || "stop", status: data.status, logs: data.logs || data.message || "" });
-    } catch (e) {
-      onOperation({ project: project.name, operation: "stop", status: "error", logs: e.message });
-    } finally {
-      setBusy(b => ({ ...b, down: false }));
-    }
-  };
-
   const restart = async () => {
     setBusy(b => ({ ...b, restart: true }));
     try {
@@ -2681,10 +2758,11 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
     }
   };
 
-  // ── Header actions: one ordered list, drawn as buttons and, when they don't fit,
-  // collapsed from the right into a ⋮ menu (see the fit effect below).
-  const containerRunning = project.container?.container_status === "running";
-  const envCount = !isCompose ? project.container?.env_count : null;
+  // ── Header actions: project-level only (container actions live on the rows), one
+  // ordered list drawn as buttons and, when they don't fit, collapsed from the right into
+  // a ⋮ menu (see the fit effect below). A plugin's versions button names the freeholdy
+  // release it was installed with.
+  const installedWith = project.source === "plugin" && project.freeholdy_version;
   const actions = [
     hasCommands && { key: "manage", label: "manage", icon: "⚙", v: "blue",
       title: "Manage what lives inside this plugin — users, databases, tokens, credentials (its /cmd.sh)",
@@ -2695,37 +2773,22 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
     isAdmin && { key: "deploy", label: isPending ? "upload" : "deploy", icon: "⇪", v: "dkgreen",
       title: "Upload files, a folder or a docker image archive — auto-detects Dockerfile / docker-compose.yml, provisions, and deploys",
       onClick: () => setUploadModal(true) },
-    !isPending && { key: "versions", label: "versions", icon: "⧉", v: "magenta",
-      title: "View versions, roll back, set backup limit", onClick: () => setVersionsModal(true) },
+    !isPending && { key: "versions", label: installedWith ? `versions · v${installedWith}` : "versions", icon: "⧉", v: "magenta",
+      title: `View versions, roll back, set backup limit${installedWith ? ` — installed with freeholdy v${installedWith}` : ""}`,
+      onClick: () => setVersionsModal(true) },
     !isPending && { key: "backup", label: "backup", icon: "▣", v: "yellow",
       title: isAdmin ? "Back up this project, restore from an archive, schedule automatic backups"
                      : "Back up this project, download or restore an archive",
       onClick: () => setBackupModal(true) },
-    !isPending && { key: "env", label: "env", icon: "✎", v: "orange", badge: envCount > 0 ? envCount : null,
-      title: isCompose ? "Edit the environment variables shared by every service" : "Edit environment variables",
-      onClick: () => setEnvModal(true) },
-    !isPending && { key: "restart", label: "restart", icon: "↻", v: "dkorange", busy: busy.restart,
-      title: isCompose ? "Recreate the stack's containers so env changes take effect (no rebuild)"
-                       : "Recreate the container so env changes take effect (no rebuild)",
-      onClick: restart },
-    !isPending && { key: "logs", label: "logs", icon: "▤", v: "grey",
-      title: isCompose ? "Read the whole stack's output (every service, interleaved)" : "Read the container's own output",
-      onClick: () => setLogsModal(true) },
-    isAdmin && !isPending && { key: "down", label: "down", icon: "■", v: "danger", busy: busy.down,
-      disabled: !isCompose && !containerRunning,
-      title: isCompose ? "docker compose down" : "Stop the container",
-      onClick: isCompose ? () => composeAct("down") : stop },
+    isCompose && { key: "env", label: "env", icon: "✎", v: "orange",
+      title: "Edit the environment variables shared by every service", onClick: () => setEnvModal(true) },
+    isCompose && { key: "restart", label: "restart all", icon: "↻", v: "dkorange", busy: busy.restart,
+      title: "Recreate the stack's containers so env changes take effect (no rebuild)", onClick: restart },
+    isCompose && isAdmin && { key: "down", label: "down all", icon: "■", v: "danger", busy: busy.down,
+      title: "docker compose down — stop and remove every container of the stack", onClick: () => composeAct("down") },
     isAdmin && { key: "remove", label: "remove", icon: "✕", v: "dkred", busy: removing,
       title: "Delete this project", onClick: () => setConfirm(true) },
   ].filter(Boolean);
-  const tintColor = (v) => (BTN_TINTS[v] || { blue: { color: C.blue }, danger: { color: C.red } }[v])?.color;
-  const renderAction = (a, measuring) => (
-    <Btn key={a.key} sm v={a.v} onClick={a.onClick} title={a.title}
-         busy={measuring ? false : a.busy} disabled={a.disabled}>
-      {a.key === "manage" ? `${a.icon} ${a.label}` : a.label}
-      {a.badge != null && <span style={{ marginLeft: "6px", opacity: 0.8 }}>{a.badge}</span>}
-    </Btn>
-  );
 
   // The meta text after the name. It is the first thing to go when the header is too
   // narrow; it then shows in a popover on hover over the project name.
@@ -2767,16 +2830,11 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
       const ess = e.offsetWidth;
       const meta = m.querySelector("[data-meta]")?.offsetWidth || 0;
       const ws = [...m.querySelectorAll("[data-btn]")].map(n => n.offsetWidth);
-      const row = n => (n ? ws.slice(0, n).reduce((s, w) => s + w, 0) + 6 * (n - 1) : 0);
-      const LR = 10, KEBAB = 30;
-      let next;
-      if (ess + (meta ? 10 + meta : 0) + LR + row(ws.length) <= avail) next = { metaHidden: false, visible: ws.length };
-      else if (ess + LR + row(ws.length) <= avail) next = { metaHidden: true, visible: ws.length };
-      else {
-        let k = ws.length - 1;
-        while (k > 0 && ess + LR + row(k) + 6 + KEBAB > avail) k--;
-        next = { metaHidden: true, visible: Math.max(0, k) };
-      }
+      const all = ws.length ? ws.reduce((s, w) => s + w, 0) + 6 * (ws.length - 1) : 0;
+      const LR = 10;
+      const next = ess + (meta ? 10 + meta : 0) + LR + all <= avail
+        ? { metaHidden: false, visible: ws.length }
+        : { metaHidden: true, visible: fitButtons(ws, avail - ess - LR) };
       setFit(f => (f.metaHidden === next.metaHidden && f.visible === next.visible ? f : next));
     };
     compute();
@@ -2797,8 +2855,9 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
     return () => window.removeEventListener("scroll", close, true);
   }, [nameRect]);
 
-  const TH = ({ children, right, center }) => (
-    <th style={{ padding: "6px 12px", textAlign: right ? "right" : center ? "center" : "left", color: C.dim, fontFamily: C.ff, fontSize: "11px", letterSpacing: "0.1em", fontWeight: 400, whiteSpace: "nowrap" }}>
+  const TH = ({ children, right, center, sticky }) => (
+    <th style={{ padding: "6px 12px", textAlign: right ? "right" : center ? "center" : "left", color: C.dim, fontFamily: C.ff, fontSize: "11px", letterSpacing: "0.1em", fontWeight: 400, whiteSpace: "nowrap",
+                 ...(sticky ? { position: "sticky", right: 0, background: C.s1 } : {}) }}>
       {children}
     </th>
   );
@@ -2839,10 +2898,7 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
           <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
             {shown.map(a => renderAction(a, false))}
             {overflow.length > 0 && (
-              <ActionMenu label={project.name} outlined items={overflow.map(a => ({
-                key: a.key, label: a.label, icon: a.icon, color: tintColor(a.v), badge: a.badge,
-                busy: a.busy, disabled: a.disabled, title: a.title, onClick: a.onClick,
-              }))} />
+              <ActionMenu label={project.name} outlined items={overflowItems(overflow)} />
             )}
           </div>
         </div>
@@ -2873,14 +2929,14 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
             <thead>
               <tr style={{ borderBottom: `1px solid ${C.bd}` }}>
-                <TH>{isCompose ? "SERVICE" : "CONTAINER"}</TH><TH>SUBDOMAIN</TH><TH right>PORT</TH><TH center>SSL</TH><TH>STATUS</TH><TH center>ACTIONS</TH>
+                <TH>{isCompose ? "SERVICE" : "CONTAINER"}</TH><TH>SUBDOMAIN</TH><TH right>PORT</TH><TH center>SSL</TH><TH>STATUS</TH><TH right sticky>ACTIONS</TH>
               </tr>
             </thead>
             <tbody>
               {isCompose
                 ? (project.services || []).map(s => <ServiceRow key={s.name} project={project.name} info={s} token={token} role={role} onOperation={onOperation} onRefresh={onRefresh} onRestart={restart} />)
                 : (project.container
-                    ? <ContainerRow project={project.name} info={project.container} token={token} role={role} onOperation={onOperation} onRefresh={onRefresh} onStream={onStream} />
+                    ? <ContainerRow project={project.name} info={project.container} token={token} role={role} onOperation={onOperation} onRefresh={onRefresh} />
                     : null)}
             </tbody>
           </table>
@@ -2945,8 +3001,7 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
 
       {uploadModal && <UploadModal token={token} project={project.name} onClose={() => setUploadModal(false)} onUploaded={() => onRefresh && onRefresh()} onDeploy={onDeploy} />}
       {versionsModal && <VersionsModal token={token} project={project.name} role={role} onClose={() => setVersionsModal(false)} onStream={onStream} onRefresh={onRefresh} />}
-      {envModal && <EnvModal token={token} project={project.name} compose={isCompose} onClose={() => setEnvModal(false)} onRefresh={onRefresh} onRestart={restart} />}
-      {logsModal && <LogsModal token={token} project={project.name} onClose={() => setLogsModal(false)} />}
+      {envModal && <EnvModal token={token} project={project.name} compose onClose={() => setEnvModal(false)} onRefresh={onRefresh} onRestart={restart} />}
       {cmdModal && <CommandsModal token={token} project={project.name} onClose={() => setCmdModal(false)} />}
       {backupModal && (
         <BackupModal token={token} scope={project.name} role={role} onStream={onStream}

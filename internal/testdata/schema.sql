@@ -127,8 +127,9 @@ CREATE TABLE projects (
 	backup_limit INTEGER NOT NULL, 
 	version_counter INTEGER NOT NULL, 
 	display_order INTEGER NOT NULL, 
-	node_id INTEGER, 
-	PRIMARY KEY (id), 
+	node_id INTEGER,
+	freeholdy_version VARCHAR,
+	PRIMARY KEY (id),
 	UNIQUE (local_port)
 );
 

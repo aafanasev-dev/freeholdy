@@ -125,7 +125,8 @@ func sha256File(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func freeholdyVersion() string {
+// FreeholdyVersion is version.json's "version" in the working directory ("" when unreadable).
+func FreeholdyVersion() string {
 	data, err := os.ReadFile("version.json")
 	if err != nil {
 		return ""
@@ -285,7 +286,7 @@ func buildProjectArchive(workDir string, p *models.Project, v *models.ProjectVer
 	manifest := map[string]any{
 		"format_version": backupFormatVersion, "scope": "project", "project": p.Name,
 		"deploy_mode": p.DeployMode, "version": version, "created_at": db.Now().ISO(),
-		"freeholdy_version": freeholdyVersion(), "container_port": nullableInt(p.ContainerPort),
+		"freeholdy_version": FreeholdyVersion(), "container_port": nullableInt(p.ContainerPort),
 		"subdomain": nullableStr(p.Subdomain), "custom_domain": nullableStr(p.CustomDomain),
 		"websocket": p.Websocket, "git_url": nullableStr(p.GitURL), "git_branch": nullableStr(p.GitBranch),
 		"services": svcList,
@@ -408,7 +409,7 @@ func buildDatabaseArchive(workDir string, log func(string)) (map[string]any, err
 	logf(log, "── database captured via %s ──", used)
 	return map[string]any{
 		"format_version": backupFormatVersion, "scope": "database", "created_at": db.Now().ISO(),
-		"freeholdy_version": freeholdyVersion(), "database": dbMember, "method": used,
+		"freeholdy_version": FreeholdyVersion(), "database": dbMember, "method": used,
 	}, nil
 }
 

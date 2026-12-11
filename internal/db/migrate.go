@@ -76,6 +76,8 @@ func Migrate(conn *sql.DB, log io.Writer) (bool, error) {
 	hasDisplayOrder := c("projects", "display_order")
 	hasSource := c("projects", "source")
 	hasNodeID := c("projects", "node_id")
+	// projects.freeholdy_version: the freeholdy release a plugin was installed with.
+	hasFreeholdyVersion := c("projects", "freeholdy_version")
 	// nodes is created whole by EnsureSchema; a table from 3.2.x lacks the agent
 	// self-update columns.
 	nodesDone := !t("nodes") || c("nodes", "self_update")
@@ -100,7 +102,7 @@ func Migrate(conn *sql.DB, log io.Writer) (bool, error) {
 
 	if bluegreenDone && composeDone && !versionsNotNull && hasEnvFiles && rolesDone &&
 		hasGitURL && hasGitBranch && hasBackups && hasBackupConfigs && hasDisplayOrder &&
-		proxyDone && hasSource && hasNodeID && nodesDone && backupsLocalDone {
+		proxyDone && hasSource && hasNodeID && nodesDone && backupsLocalDone && hasFreeholdyVersion {
 		say("Database is already up to date — nothing to migrate.")
 		return false, nil
 	}
@@ -255,6 +257,12 @@ func Migrate(conn *sql.DB, log io.Writer) (bool, error) {
         WHEN deploy_mode = 'dockerfile' AND dockerfile_path IS NULL THEN 'image'
         WHEN deploy_mode IN ('dockerfile', 'compose') THEN 'folder'
         ELSE NULL END`)
+	}
+	if !hasFreeholdyVersion {
+		// After node_id (fresh schemas list it last). Left NULL for existing rows: the
+		// version an existing plugin was installed with is not known.
+		say("  + projects.freeholdy_version")
+		add(`ALTER TABLE projects ADD COLUMN freeholdy_version VARCHAR`)
 	}
 	if !hasBackups {
 		say("  + backups table")

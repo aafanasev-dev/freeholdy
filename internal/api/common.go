@@ -62,20 +62,21 @@ type ServiceInfo struct {
 
 // ProjectResponse is the API view of a project.
 type ProjectResponse struct {
-	Name           string            `json:"name"`
-	Type           string            `json:"type"`
-	DeployMode     string            `json:"deploy_mode"`
-	CreatedAt      db.Time           `json:"created_at"`
-	GitURL         *string           `json:"git_url"`
-	GitBranch      *string           `json:"git_branch"`
-	DisplayOrder   int               `json:"display_order"`
-	Source         *string           `json:"source"`
-	Node           *string           `json:"node" doc:"The node the project runs on; null = the main machine."`
-	LastDeployedAt *db.Time          `json:"last_deployed_at"`
-	Container      *ContainerInfo    `json:"container"`
-	Services       []ServiceInfo     `json:"services"`
-	Volumes        []core.VolumeInfo `json:"volumes"`
-	Backup         *BackupSummary    `json:"backup" doc:"The project's backups at a glance; config is null for a guest token."`
+	Name             string            `json:"name"`
+	Type             string            `json:"type"`
+	DeployMode       string            `json:"deploy_mode"`
+	CreatedAt        db.Time           `json:"created_at"`
+	GitURL           *string           `json:"git_url"`
+	GitBranch        *string           `json:"git_branch"`
+	DisplayOrder     int               `json:"display_order"`
+	Source           *string           `json:"source"`
+	Node             *string           `json:"node" doc:"The node the project runs on; null = the main machine."`
+	FreeholdyVersion *string           `json:"freeholdy_version" doc:"The freeholdy version a plugin was installed with; null for other projects and for plugins installed before it was recorded."`
+	LastDeployedAt   *db.Time          `json:"last_deployed_at"`
+	Container        *ContainerInfo    `json:"container"`
+	Services         []ServiceInfo     `json:"services"`
+	Volumes          []core.VolumeInfo `json:"volumes"`
+	Backup           *BackupSummary    `json:"backup" doc:"The project's backups at a glance; config is null for a guest token."`
 }
 
 // BackupSummary is what the web UI's project card and volume table show about backups,
@@ -182,7 +183,8 @@ func (s *Server) projectResponseFor(p *models.Project, withConfig bool) ProjectR
 	out := ProjectResponse{
 		Name: p.Name, Type: p.Type, DeployMode: p.DeployMode, CreatedAt: p.CreatedAt,
 		GitURL: core.PublicGitURL(p.GitURL), GitBranch: p.GitBranch, DisplayOrder: p.DisplayOrder,
-		Source: p.Source, Node: optStr(core.NodeName(p)), Services: []ServiceInfo{},
+		Source: p.Source, Node: optStr(core.NodeName(p)), FreeholdyVersion: p.FreeholdyVersion,
+		Services: []ServiceInfo{},
 	}
 	if t, err := models.LastDeployedAt(s.DB, p.ID); err == nil && t.Valid() {
 		out.LastDeployedAt = &t

@@ -140,6 +140,7 @@ func (s *Server) createDockerfileProject(pl *plugin.Plugin, name string, nodeID 
 	p.Type = pl.Type
 	p.DisplayOrder = core.NextDisplayOrder()
 	p.Source = ptr("plugin")
+	p.FreeholdyVersion = optStr(core.FreeholdyVersion()) // stamped once, at install
 	if err := p.Insert(s.DB); err != nil {
 		return nil, err
 	}
@@ -221,6 +222,7 @@ func (s *Server) stageComposePlugin(pl *plugin.Plugin, name string, nodeID *int6
 	p.DeployMode = "compose"
 	p.DisplayOrder = core.NextDisplayOrder()
 	p.Source = ptr("plugin")
+	p.FreeholdyVersion = optStr(core.FreeholdyVersion()) // stamped once, at install
 	if err := p.Insert(s.DB); err != nil {
 		return nil, "", err
 	}

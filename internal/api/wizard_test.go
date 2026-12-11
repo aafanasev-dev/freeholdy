@@ -15,6 +15,8 @@ import (
 
 func TestInstallWizard(t *testing.T) {
 	dir := t.TempDir()
+	t.Chdir(dir) // core.FreeholdyVersion reads version.json from the working directory
+	os.WriteFile(filepath.Join(dir, "version.json"), []byte(`{"version":"9.8.7"}`), 0o644)
 	config.Load(filepath.Join(dir, "absent.env"))
 	config.S.DataDir = filepath.Join(dir, "data")
 	config.S.ProjectsDir = filepath.Join(dir, "projects")
@@ -84,6 +86,10 @@ func TestInstallWizard(t *testing.T) {
 
 	guest := "tok-guest"
 	p, _ := models.GetProject(s.DB, "dm")
+	// The plugin's row records the freeholdy version it was installed with.
+	if p.FreeholdyVersion == nil || *p.FreeholdyVersion != "9.8.7" {
+		t.Fatalf("freeholdy_version = %v, want 9.8.7", p.FreeholdyVersion)
+	}
 	models.CreateToken(s.DB, "g", models.HashToken(guest), models.RoleGuest, []int64{p.ID})
 	if rec, _ := do(t, s, http.MethodGet, "/plugins/demo/install/dm/questions", guest); rec.Code != 403 {
 		t.Fatalf("guest: %d", rec.Code)
