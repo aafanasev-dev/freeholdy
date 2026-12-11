@@ -82,10 +82,10 @@ func TestParseServicesMatchesPython(t *testing.T) {
 
 func TestOverrideMatchesPython(t *testing.T) {
 	g := load(t)
-	if got := RenderOverride("demo", "127.0.0.1", g.Override.Services, g.Override.Env); got != g.Override.Text {
+	if got := RenderOverride("demo", "127.0.0.1", g.Override.Services, g.Override.Env, nil); got != g.Override.Text {
 		t.Errorf("override:\n%s\nwant:\n%s", got, g.Override.Text)
 	}
-	if got := RenderOverride("demo", "127.0.0.1", g.Override.Services[:1], nil); got != g.OverrideNoEnv {
+	if got := RenderOverride("demo", "127.0.0.1", g.Override.Services[:1], nil, nil); got != g.OverrideNoEnv {
 		t.Errorf("override (no env):\n%s\nwant:\n%s", got, g.OverrideNoEnv)
 	}
 }

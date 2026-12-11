@@ -358,6 +358,15 @@ func (s *Server) completeVolumeUpload(ctx context.Context, in *volumeCompleteIn)
 				p.Name, strings.Join(missing, ", "))))
 		}
 	}
+	// The volume is wiped first, so only what the archive adds over its current size counts.
+	h := core.HostFor(p)
+	need := st.Size()
+	if cur, _ := core.VolumeSize(h, in.Volume, true, false); cur != nil {
+		need -= *cur
+	}
+	if err := core.EnsureFree(h, core.DockerRoot(h), need); err != nil {
+		return fail(err)
+	}
 	if _, err := core.VolumeRestore(p.ID, in.Volume, path); err != nil {
 		return fail(err)
 	}

@@ -796,6 +796,10 @@ def list_projects():
                 f"  [magenta]▤[/] [bold]{vol['label']}[/]  [dim]{vol['name']}[/]  "
                 f"{size}  [dim]· {used_by}[/]{flags}"
             )
+        # Where the project's data is at risk: no volume (lost on redeploy, not backed up),
+        # external volumes and host paths (not backed up).
+        for w in project.get("warnings") or []:
+            console.print(f"  [yellow]⚠ {rich_escape(w.get('message', ''))}[/]")
 
 
 # ── plugins ──────────────────────────────────────────────────────────────────────
@@ -1402,6 +1406,105 @@ def _deploy_git(name: str, git_url: str, branch: str | None, follow: bool,
     console.print("\n[green]✓[/] Project deployed and running")
 
 
+def _send_backup_archive(project: str, src: str) -> str:
+    """Upload an archive in CHUNK_SIZE pieces to the project's backup staging; returns the upload id."""
+    upload_id = uuid.uuid4().hex
+    total = os.path.getsize(src)
+    with Progress(TextColumn("[cyan]{task.description}[/]"), BarColumn(), DownloadColumn(),
+                  TransferSpeedColumn(), TimeRemainingColumn(), console=console) as progress:
+        task = progress.add_task("sending", total=total)
+        with open(src, "rb") as fh:
+            offset = 0
+            while chunk := fh.read(CHUNK_SIZE):
+                _post_raw(_backup_path(project, "upload", "chunk"), data=chunk,
+                          params={"upload_id": upload_id, "offset": offset})
+                offset += len(chunk)
+                progress.update(task, advance=len(chunk))
+    return upload_id
+
+
+def _edit_text(text: str, suffix: str) -> str:
+    """Open text in $EDITOR (vi by default) and return what was saved."""
+    with tempfile.NamedTemporaryFile("w", suffix=suffix, delete=False) as fh:
+        fh.write(text)
+        path = fh.name
+    try:
+        os.chmod(path, 0o600)  # env files carry secrets
+        editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"
+        subprocess.call([*editor.split(), path])
+        with open(path) as fh:
+            return fh.read()
+    finally:
+        os.unlink(path)
+
+
+def _deploy_from_backup(name: str, src: str, node: str | None, follow: bool, edit_env: bool,
+                        delete_dead: bool, yes: bool) -> None:
+    """POST …/deploy-from-backup/prepare, review, then POST …/deploy-from-backup and stream."""
+    body: dict = {"node": node} if node else {}
+    if src.isdigit():
+        body["backup_id"] = int(src)
+    elif os.path.isfile(src):
+        body["upload_id"] = _send_backup_archive(name, src)
+    else:
+        console.print(f"[bold red]Error:[/] '{src}' is neither a backup id nor an archive file.")
+        sys.exit(1)
+    with console.status("Reading the archive…"):
+        plan = _post(f"/projects/{name}/deploy-from-backup/prepare", json=body)
+
+    ver = f"v{plan['source_version']}" if plan.get("source_version") else "?"
+    console.print(f"[bold]{rich_escape(plan['source_project'])}[/] {ver} ({plan['deploy_mode']}, "
+                  f"{(plan.get('source_created_at') or '')[:19]}) → new project [bold cyan]{name}[/]"
+                  + (f" on node [magenta]{node}[/]" if node else ""))
+    for v in plan.get("volumes", []):
+        to = v.get("to") or f"(matched by mount path {v.get('label')})"
+        console.print(f"  volume {rich_escape(v['from'])} → [cyan]{rich_escape(to)}[/] [dim]{_fmt_size(v.get('bytes'))}[/]")
+    for sk in plan.get("skipped", []):
+        console.print(f"  [yellow]⚠ not in the archive:[/] {rich_escape(sk.get('message', ''))}")
+    for note in plan.get("notes", []):
+        console.print(f"  [dim]· {rich_escape(note)}[/]")
+    reviews = list(plan.get("env", [])) + ([plan["plugin_env"]] if plan.get("plugin_env") else [])
+    for r in reviews:
+        label = ".env (interpolation)" if r["scope"] == ".env" else (f"service {r['scope']}" if r["scope"] else "project env")
+        if r["changes"]:
+            console.print(f"  [bold]{label}[/]: {len(r['changes'])} line(s) rewritten")
+            for c in r["changes"]:
+                console.print(f"    [red]- {rich_escape(c['before'])}[/]\n    [green]+ {rich_escape(c['after'])}[/]")
+        else:
+            console.print(f"  [bold]{label}[/]: unchanged")
+
+    contents = {r["scope"]: r["content"] for r in reviews}
+    if reviews and (edit_env or (not yes and sys.stdin.isatty() and click.confirm("Edit the env files first?", default=False))):
+        for r in reviews:
+            contents[r["scope"]] = _edit_text(contents[r["scope"]], ".env")
+
+    dead = plan.get("dead_node_project")
+    if dead:
+        console.print(f"[yellow]Project '{dead['name']}' is still registered on node '{dead['node']}', "
+                      f"which is {dead['status']}.[/]")
+        if not delete_dead and not yes and sys.stdin.isatty():
+            delete_dead = click.confirm(f"Delete '{dead['name']}' (its backups are kept)?", default=False)
+    if not yes and sys.stdin.isatty():
+        click.confirm(f"Deploy '{name}' from this backup?", default=True, abort=True)
+
+    req = {"restore_id": plan["restore_id"],
+           "env": {k: v for k, v in contents.items() if k != ".env"},
+           "delete_dead_project": bool(delete_dead)}
+    if ".env" in contents:
+        req["plugin_env"] = contents[".env"]
+    data = _post(f"/projects/{name}/deploy-from-backup", json=req)
+    if not follow:
+        console.print(f"[green]✓[/] Deploy started. Check progress with: [bold]fhcli status {name}[/]")
+        return
+    console.print("\n[dim]─── deploy from backup (load → volumes → start) ───[/]")
+    code = asyncio.run(_install_ws(data.get("ws_path") or f"/projects/{name}/deploy"))
+    if code != 0:
+        console.print(f"\n[red]✗ deploy from backup failed (exit {code})[/] — "
+                      f"[bold]fhcli remove {name}[/] and try again")
+        sys.exit(1)
+    console.print(f"\n[green]✓[/] '{name}' restored and running")
+
+
 def _deploy_path(project: str, path: str, dest: str, follow: bool,
                  env: str | None = None, node: str | None = None) -> None:
     """Deploy from a local file/folder: chunk-upload (provision + build/run), then stream."""
@@ -1569,9 +1672,20 @@ def _deploy_image(project: str, archive: str, port: int | None, headless: bool,
 @click.option("--node", "node", default=None, metavar="NODE",
               help="Run it on this FreeholdyNode (see `fhcli nodes`) instead of the main server. "
                    "Fixed at creation: a project stays on the host it was first deployed to.")
+@click.option("--from-backup", "from_backup", default=None, metavar="ID|FILE",
+              help="Create NAME from a backup: an archive id (see `fhcli backups` / `fhcli backup-sets`) "
+                   "or a .fhbak.tar file. NAME must not exist yet.")
+@click.option("--edit-env", is_flag=True, default=False,
+              help="From backup: open the proposed env files in $EDITOR before deploying.")
+@click.option("--delete-dead-project", is_flag=True, default=False,
+              help="From backup: delete the archive's own project when it sits on a node that is "
+                   "not connected (its backups are kept). Asked otherwise.")
+@click.option("--yes", "-y", is_flag=True, default=False,
+              help="From backup: deploy the proposal without asking.")
 def deploy(name: str, source: str | None, branch: str | None, dest: str, follow: bool,
            env_file: str | None, image_ref: str | None, port: int | None, headless: bool,
-           websocket: bool | None, node: str | None):
+           websocket: bool | None, node: str | None, from_backup: str | None, edit_env: bool,
+           delete_dead_project: bool, yes: bool):
     """Deploy a project from a local file/folder or a git repo. Creates it if new, redeploys
     if it already exists (a fresh blue/green version).
 
@@ -1607,8 +1721,20 @@ def deploy(name: str, source: str | None, branch: str | None, dest: str, follow:
       fhcli deploy myapp --image myapp:latest --port 8000     # a local image
       fhcli deploy mybot --image mybot:latest --headless      # an image with no URL
       fhcli deploy myapp ./myapp --node box1                  # run it on a node
+      fhcli deploy shop2 --from-backup 17                     # a new project from archive 17
+      fhcli deploy shop2 --from-backup ./shop.fhbak.tar --edit-env
+
+    --from-backup creates a new project from a backup archive: images, volumes (renamed for
+    NAME) and env. The env files are shown with the old project name and domain replaced;
+    review them (--edit-env) before the first start.
     """
     _validate_project_name(name)
+    if from_backup:
+        if source or image_ref:
+            console.print("[bold red]Error:[/] --from-backup takes no SOURCE or --image.")
+            sys.exit(1)
+        _deploy_from_backup(name, from_backup, node, follow, edit_env, delete_dead_project, yes)
+        return
     env = _read_env_file(env_file) if env_file else None
 
     if image_ref:
@@ -1925,8 +2051,18 @@ def _backup_table(data: dict, title: str) -> Table:
 
 
 def _backup_where(b: dict) -> Text:
-    """Where the archive's copies are: this server, its destination, or both."""
+    """Where the archive's copies are: one entry per copy, colored by its status."""
     out = Text()
+    if b.get("copies") is not None:
+        for c in b["copies"]:
+            if out:
+                out.append(" + ")
+            loc = "local" if c["location"] == "main" else c["location"]
+            out.append(loc if c["status"] == "ok" else f"{loc} ({c['status']})",
+                       style=_REMOTE_STATUS_STYLE.get(c["status"], "dim"))
+        if not out:
+            out.append("—", style="dim")
+        return out
     if b.get("local_present", True):
         out.append("local", style="green")
     target, remote = b.get("target_name"), b.get("remote_status", "none")
@@ -1953,14 +2089,23 @@ def _print_backup_list(data: dict, title: str, empty_hint: str) -> None:
             console.print(f"[red]![/] backup {b['id']}: {b.get('message', '')[:200]}")
 
 
+def _home_label(cfg: dict) -> str:
+    home = cfg.get("home") or "main"
+    label = "this server" if home == "main" else f"{home} (images and volumes stay there)"
+    if cfg.get("node") and cfg.get("home_setting") == "main":
+        label += f" [dim](pinned; the project runs on node:{cfg['node']})[/]"
+    return label
+
+
 def _print_backup_config(cfg: dict, scope: str) -> None:
     lines = [
         f"  enabled        : {'[green]yes[/]' if cfg.get('enabled') else '[dim]no[/]'}",
         f"  schedule       : {cfg.get('schedule_cron') or '[dim]none[/]'}",
         f"  on deploy      : {'yes' if cfg.get('on_deploy') else '[dim]no[/]'}",
-        f"  keep locally   : {cfg.get('keep_local')}",
-        f"  keep remotely  : {cfg.get('keep_remote') or '[dim]all[/]'}",
-        f"  destination    : {cfg.get('target_name') or '[dim]none (local only)[/]'}",
+        f"  built and kept : {_home_label(cfg)}",
+        f"  keep there     : {cfg.get('keep_local')}",
+        f"  copies to      : {', '.join(cfg.get('targets') or ([cfg['target_name']] if cfg.get('target_name') else [])) or '[dim]nowhere else[/]'}",
+        f"  keep per copy  : {cfg.get('keep_remote') or '[dim]all[/]'}",
         f"  include volumes: {'yes' if cfg.get('include_volumes') else '[dim]no[/]'}",
     ]
     if cfg.get("last_run_at"):
@@ -2020,7 +2165,9 @@ def backup(project: str, version: int | None, include_volumes: bool | None,
     named in `fhcli backup-config` when there is one. Fetch it with `fhcli backup-download`.
 
     Volumes are captured as they are RIGHT NOW: docker keeps no per-version volume state, so
-    backing up an older version pairs that version's image with today's data.
+    backing up an older version pairs that version's image with today's data. The project's
+    containers are stopped while its volumes are archived (a consistent copy), then started
+    again.
 
     Every FreeholdyNode is a destination too, named node:<name> — the archive is copied to
     the node over its agent link and can be restored from there later
@@ -2180,7 +2327,62 @@ def backup_delete(project: str, backup_id: int, remote: bool, yes: bool):
     console.print(f"[green]✓[/] Backup {backup_id} deleted")
 
 
-def _config_body(enabled, disable, cron, on_deploy, target, keep, keep_remote, volumes) -> dict:
+@cli.command("backup-sets")
+@click.option("--orphaned", is_flag=True, default=False, help="Only the sets of deleted projects.")
+def backup_sets(orphaned: bool):
+    """List backup sets: every project's archives, the deleted projects' included.
+
+    A deleted project's backups stay as an orphaned set until you remove it with
+    `fhcli backup-set-remove`.
+
+    \b
+    Example:
+      fhcli backup-sets --orphaned
+    """
+    sets = _get("/backup-sets").get("sets", [])
+    if orphaned:
+        sets = [x for x in sets if x.get("orphaned")]
+    if not sets:
+        console.print("[dim]No backup sets.[/]")
+        return
+    table = Table(box=box.SIMPLE_HEAD)
+    for col in ("SET", "NAME", "STATE", "MODE", "ARCHIVES", "SIZE HERE", "LAST", "WHERE"):
+        table.add_column(col)
+    for x in sets:
+        if x.get("kind") == "database":
+            state = "[blue]database[/]"
+        elif x.get("orphaned"):
+            state = "[yellow]project deleted[/]"
+        else:
+            state = f"[green]{rich_escape(x.get('project') or '')}[/]"
+        table.add_row(str(x["id"]), rich_escape(x["name"]), state, x.get("deploy_mode") or "—",
+                      str(x.get("count", 0)), _fmt_size(x.get("total_bytes")),
+                      (x.get("last_at") or "—")[:19], ", ".join(x.get("locations") or []) or "—")
+    console.print(table)
+
+
+@cli.command("backup-set-remove")
+@click.argument("set_id", type=int)
+@click.option("--yes", "-y", is_flag=True, default=False, help="Skip the confirmation prompt.")
+def backup_set_remove(set_id: int, yes: bool):
+    """Delete a backup set: its archives on the server and every remote copy.
+
+    \b
+    Example:
+      fhcli backup-set-remove 3
+    """
+    if not yes:
+        data = _get(f"/backup-sets/{set_id}")["set"]
+        click.confirm(f"Delete backup set {set_id} ('{data['name']}', {data.get('count', 0)} archive(s), "
+                      f"{_fmt_size(data.get('total_bytes'))}) everywhere?", abort=True)
+    data = _delete(f"/backup-sets/{set_id}")
+    for line in data.get("details", []):
+        console.print(f"  [dim]{line}[/]")
+    console.print(f"[green]✓[/] Backup set {set_id} deleted")
+
+
+def _config_body(enabled, disable, cron, on_deploy, target, keep, keep_remote, volumes,
+                 home=None) -> dict:
     body = {}
     if enabled or disable:
         body["enabled"] = bool(enabled)
@@ -2188,8 +2390,10 @@ def _config_body(enabled, disable, cron, on_deploy, target, keep, keep_remote, v
         body["schedule_cron"] = cron
     if on_deploy is not None:
         body["on_deploy"] = on_deploy
-    if target is not None:
-        body["target_name"] = target
+    if target:  # repeatable; a single '' clears the list
+        body["targets"] = [t for t in target if t.strip()]
+    if home is not None:
+        body["home"] = "" if home == "auto" else home
     if keep is not None:
         body["keep_local"] = keep
     if keep_remote is not None:
@@ -2207,13 +2411,15 @@ _CONFIG_OPTIONS = [
                       "Pass '' to remove the timer."),
     click.option("--on-deploy/--no-on-deploy", default=None,
                  help="Back up after every successful deploy."),
-    click.option("--target", default=None, metavar="NAME",
-                 help="Destination from the server's .env, or a node as node:<name> (see "
-                      "`fhcli backup-targets`). Pass '' for local-only."),
+    click.option("--target", multiple=True, metavar="NAME",
+                 help="Where to copy each archive besides its home: a destination from the "
+                      "server's .env, a node as node:<name>, or main (this server, when the "
+                      "home is a node). Repeat for several; the list replaces the current "
+                      "one. Pass '' alone for none (see `fhcli backup-targets`)."),
     click.option("--keep", type=int, default=None, metavar="N",
-                 help="How many archives to keep on the server."),
+                 help="How many archives to keep at home (the server, or the project's node)."),
     click.option("--keep-remote", type=int, default=None, metavar="N",
-                 help="How many to keep at the destination (0 = all)."),
+                 help="How many to keep at each copy location (0 = all)."),
     click.option("--volumes/--no-volumes", "volumes", default=None,
                  help="Include volumes in automatic backups."),
 ]
@@ -2228,8 +2434,12 @@ def _with_config_options(fn):
 @cli.command("backup-config")
 @click.argument("project")
 @_with_config_options
+@click.option("--home", type=click.Choice(["auto", "main", "node"]), default=None,
+              help="Where archives are built and kept: node = the project's own node (the "
+                   "default for a node project: images and volumes never cross the tunnel), "
+                   "main = this server, auto = the default.")
 def backup_config(project: str, enabled: bool, disable: bool, cron, on_deploy, target,
-                  keep, keep_remote, volumes):
+                  keep, keep_remote, volumes, home):
     """Show or change PROJECT's automatic-backup settings.
 
     With no options it prints the current settings. Two independent triggers: a cron
@@ -2240,9 +2450,11 @@ def backup_config(project: str, enabled: bool, disable: bool, cron, on_deploy, t
       fhcli backup-config myapp
       fhcli backup-config myapp --enable --cron '0 3 * * *' --target offsite --keep 7
       fhcli backup-config myapp --enable --cron '0 3 * * *' --target node:box1 --keep-remote 14
+      fhcli backup-config myapp --target main --target node:box2   # a node project: 2 more copies
+      fhcli backup-config myapp --home main                        # build it on this server instead
       fhcli backup-config myapp --enable --on-deploy
     """
-    body = _config_body(enabled, disable, cron, on_deploy, target, keep, keep_remote, volumes)
+    body = _config_body(enabled, disable, cron, on_deploy, target, keep, keep_remote, volumes, home)
     cfg = (_put(f"/projects/{project}/backup-config", json=body) if body
            else _get(f"/projects/{project}/backup-config"))
     _print_backup_config(cfg, project)
@@ -2762,18 +2974,35 @@ def volume_upload(project: str, volume: str, archive: str, follow: bool, yes: bo
     help="Also delete the project's docker volumes (default: delete). "
          "--keep-volumes leaves the data on disk for a later project of the same name.",
 )
-def remove_project(name: str, yes: bool, delete_volumes: bool):
+@click.option(
+    "--delete-backups/--keep-backups",
+    default=None,
+    help="Also delete the project's backup archives, here and at their destinations. "
+         "Without either flag you are asked; --yes alone keeps them.",
+)
+def remove_project(name: str, yes: bool, delete_volumes: bool, delete_backups):
     """Remove a project: stop containers, remove images, delete nginx config and DB record.
 
     By default the project's docker volumes go too — that is the only part of a project
     nothing can rebuild, so `--keep-volumes` leaves them on disk.
 
+    Backups are kept unless you say otherwise: they stay as a backup set
+    (`fhcli backup-sets`) that a new project can be deployed from.
+
     \b
     Example:
       fhcli remove myapp
       fhcli remove myapp --keep-volumes
-      fhcli remove myapp --yes
+      fhcli remove myapp --delete-backups --yes
     """
+    if delete_backups is None:
+        delete_backups = False
+        backups = [b for b in _get(_backup_path(name)).get("backups", []) if b.get("status") == "ok"]
+        if backups and not yes:
+            size = sum(b.get("size_bytes") or 0 for b in backups)
+            delete_backups = click.confirm(
+                f"Also delete its {len(backups)} backup(s) ({_fmt_size(size)})? "
+                "Kept backups can be deployed again later", default=False)
     if not yes:
         console.print(
             f"[bold yellow]Warning:[/] This will permanently delete project "
@@ -2790,7 +3019,8 @@ def remove_project(name: str, yes: bool, delete_volumes: bool):
         click.confirm("Are you sure?", abort=True)
 
     console.print(f"Removing project [bold cyan]{name}[/]…")
-    data = _delete(f"/projects/{name}?delete_volumes={'true' if delete_volumes else 'false'}")
+    data = _delete(f"/projects/{name}?delete_volumes={'true' if delete_volumes else 'false'}"
+                   f"&delete_backups={'true' if delete_backups else 'false'}")
 
     icon = "[green]✓[/]" if data["status"] == "ok" else "[yellow]⚠[/]"
     console.print(f"{icon} {data['message']}")

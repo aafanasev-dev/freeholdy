@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -229,13 +230,25 @@ func TestMigrateAddsNodeUpdateColumns(t *testing.T) {
 }
 
 // A backups table from before node targets gains local_present, true for every row.
-func TestMigrateAddsBackupLocalPresent(t *testing.T) {
+// An old-layout backups table (target/remote columns on the row, local_present) becomes
+// backup sets + copies, and a second run is a no-op.
+func TestMigrateBackupSetsAndCopies(t *testing.T) {
 	conn := openTemp(t)
 	if err := Prepare(conn, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, stmt := range []string{
 		`DROP TABLE backups`,
+		`DROP TABLE backup_sets`,
+		`DROP TABLE backup_copies`,
+		`DROP TABLE backup_configs`,
+		`CREATE TABLE backup_configs (id INTEGER PRIMARY KEY, project_id INTEGER, enabled BOOLEAN NOT NULL DEFAULT 0,
+			schedule_cron VARCHAR, on_deploy BOOLEAN NOT NULL DEFAULT 0, keep_local INTEGER NOT NULL DEFAULT 5,
+			keep_remote INTEGER NOT NULL DEFAULT 0, target_name VARCHAR, include_volumes BOOLEAN NOT NULL DEFAULT 1,
+			last_run_at DATETIME, last_status VARCHAR, last_message TEXT NOT NULL DEFAULT '',
+			created_at DATETIME, updated_at DATETIME)`,
+		`INSERT INTO backup_configs (project_id, target_name) VALUES (7, 'node:n1')`,
+		`INSERT INTO backup_configs (project_id, target_name) VALUES (NULL, NULL)`,
 		`CREATE TABLE backups (id INTEGER PRIMARY KEY, project_id INTEGER, version INTEGER,
 			kind VARCHAR NOT NULL DEFAULT 'manual', imported BOOLEAN NOT NULL DEFAULT 0, filename VARCHAR NOT NULL,
 			size_bytes INTEGER, sha256 VARCHAR, has_images BOOLEAN NOT NULL DEFAULT 0,
@@ -243,18 +256,84 @@ func TestMigrateAddsBackupLocalPresent(t *testing.T) {
 			has_project BOOLEAN NOT NULL DEFAULT 0, status VARCHAR NOT NULL DEFAULT 'creating',
 			message TEXT NOT NULL DEFAULT '', target_name VARCHAR, remote_status VARCHAR NOT NULL DEFAULT 'none',
 			remote_path VARCHAR, created_at DATETIME)`,
-		`INSERT INTO backups (id, filename) VALUES (1, 'a.tar')`,
+		`INSERT INTO projects (id, name, type, deploy_mode, backup_limit, version_counter, display_order)
+			VALUES (7, 'web', 'user', 'dockerfile', 5, 1, 0)`,
+		// local only; local + node; node only (pruned here, so local_present = 0 after the
+		// step below); a failed backup; a database backup.
+		`INSERT INTO backups (id, project_id, filename, status, sha256) VALUES (1, 7, 'a.tar', 'ok', 's1')`,
+		`INSERT INTO backups (id, project_id, filename, status, target_name, remote_status, remote_path)
+			VALUES (2, 7, 'b.tar', 'ok', 'node:n1', 'ok', '/nb/b.tar')`,
+		`INSERT INTO backups (id, project_id, filename, status, target_name, remote_status)
+			VALUES (3, 7, 'c.tar', 'ok', 'node:n1', 'ok')`,
+		`INSERT INTO backups (id, project_id, filename, status, message, target_name, remote_status)
+			VALUES (4, 7, 'd.tar', 'ok', 'upload refused', 'ftp1', 'error')`,
+		`INSERT INTO backups (id, project_id, filename, status) VALUES (5, 7, 'e.tar', 'error')`,
+		`INSERT INTO backups (id, project_id, filename, status) VALUES (6, NULL, 'db.tar', 'ok')`,
 	} {
 		if _, err := conn.Exec(stmt); err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s: %v", stmt, err)
 		}
 	}
+	// The local_present step of the old layout runs first, in the same transaction.
+	if _, err := conn.Exec(`ALTER TABLE backups ADD COLUMN local_present BOOLEAN NOT NULL DEFAULT 1`); err != nil {
+		t.Fatal(err)
+	}
+	conn.Exec(`UPDATE backups SET local_present = 0 WHERE id = 3`)
 	if changed, err := Migrate(conn, nil); err != nil || !changed {
 		t.Fatalf("migrate: changed=%v err=%v", changed, err)
 	}
-	var local int
-	if err := conn.QueryRow(`SELECT local_present FROM backups WHERE id = 1`).Scan(&local); err != nil || local != 1 {
-		t.Fatalf("existing row: local_present=%d err=%v", local, err)
+	fresh := openTemp(t)
+	Prepare(fresh, nil)
+	for _, table := range []string{"backups", "backup_sets", "backup_copies"} {
+		if got, want := columns(t, conn, table), columns(t, fresh, table); strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Errorf("%s columns = %v, want %v", table, got, want)
+		}
+	}
+	sets := map[string]int64{}
+	rows, _ := conn.Query(`SELECT id, kind, COALESCE(project_id, 0) FROM backup_sets`)
+	for rows.Next() {
+		var id, pid int64
+		var kind string
+		rows.Scan(&id, &kind, &pid)
+		sets[fmt.Sprintf("%s/%d", kind, pid)] = id
+	}
+	rows.Close()
+	if len(sets) != 2 || sets["project/7"] == 0 || sets["database/0"] == 0 {
+		t.Fatalf("sets = %v", sets)
+	}
+	var wrong int
+	conn.QueryRow(`SELECT count(*) FROM backups WHERE (id < 6 AND set_id != ?) OR (id = 6 AND set_id != ?)`,
+		sets["project/7"], sets["database/0"]).Scan(&wrong)
+	if wrong != 0 {
+		t.Fatalf("%d backups in the wrong set", wrong)
+	}
+	copies := map[string]string{}
+	rows, _ = conn.Query(`SELECT backup_id, location, status, COALESCE(path, ''), message FROM backup_copies`)
+	for rows.Next() {
+		var id int64
+		var loc, st, path, msg string
+		rows.Scan(&id, &loc, &st, &path, &msg)
+		copies[fmt.Sprintf("%d@%s", id, loc)] = st + "|" + path + "|" + msg
+	}
+	rows.Close()
+	want := map[string]string{
+		"1@main": "ok||", "2@main": "ok||", "2@node:n1": "ok|/nb/b.tar|", "3@node:n1": "ok||",
+		"4@main": "ok||", "4@ftp1": "error||upload refused", "6@main": "ok||",
+	}
+	if fmt.Sprint(copies) != fmt.Sprint(want) {
+		t.Fatalf("copies = %v\nwant     %v", copies, want)
+	}
+	cfgTargets := map[int64]string{}
+	rows, _ = conn.Query(`SELECT COALESCE(project_id, 0), targets FROM backup_configs`)
+	for rows.Next() {
+		var id int64
+		var tj string
+		rows.Scan(&id, &tj)
+		cfgTargets[id] = tj
+	}
+	rows.Close()
+	if cfgTargets[7] != `["node:n1"]` || cfgTargets[0] != `[]` {
+		t.Fatalf("config targets = %v", cfgTargets)
 	}
 	if changed, err := Migrate(conn, nil); err != nil || changed {
 		t.Fatalf("second migrate: changed=%v err=%v", changed, err)

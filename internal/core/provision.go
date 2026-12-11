@@ -471,7 +471,12 @@ func ProvisionCompose(p *models.Project, composeText string, domainPrefix *strin
 		rollback()
 		return nil, err
 	}
-	composePath, _, err := compose.WriteFiles(name, composeText, HostOf(name).BindIP(), services, envFiles)
+	plan, err := composeVolumePlan(name, absProjectDir(name), composeText)
+	if err != nil {
+		rollback()
+		return nil, err
+	}
+	composePath, _, err := compose.WriteFiles(name, composeText, HostOf(name).BindIP(), services, envFiles, plan)
 	if err != nil {
 		rollback()
 		return nil, err

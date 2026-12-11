@@ -151,20 +151,6 @@ func basicDockerfileParse(path string) (bool, string) {
 	return true, "Dockerfile syntax is valid"
 }
 
-// VolumesFromLines are bash lines setting $VOLS to `--volumes-from <source>` when that
-// container exists, so a new container inherits the old one's volumes (anonymous ones
-// included). Use $VOLS unquoted in the run line.
-func VolumesFromLines(source string) []string {
-	if source == "" {
-		return []string{`VOLS=""`}
-	}
-	return []string{
-		fmt.Sprintf(`if docker container inspect %s >/dev/null 2>&1; then `+
-			`VOLS="--volumes-from %s"; echo "── carrying volumes over from %s ──"; `+
-			`else VOLS=""; fi`, q(source), source, source),
-	}
-}
-
 func envFlag(envFile string) string {
 	if envFile != "" && fileExists(envFile) {
 		return "--env-file " + q(envFile) + " "
@@ -178,10 +164,11 @@ func fileExists(p string) bool {
 }
 
 // StartContainer recreates a container from its image in the background (a restart that
-// picks up the current env file). The old container is renamed aside so the new one can
-// take its volumes; it is removed once the new one runs, or put back if `docker run`
-// fails. localPort/containerPort nil = headless (nothing published).
-func StartContainer(h host.Host, container, image string, localPort, containerPort *int, jobKey, envFile string) (*jobs.Job, error) {
+// picks up the current env file). The old container is renamed aside, the new one mounts
+// the project's named volumes (NamedVolumeLines, migrating the old one's anonymous
+// volumes the first time); the old one is removed once the new one runs, or put back if
+// `docker run` fails. localPort/containerPort nil = headless (nothing published).
+func StartContainer(h host.Host, project, container, image string, localPort, containerPort *int, jobKey, envFile, helperImage string) (*jobs.Job, error) {
 	old := container + "__old"
 	ports := ""
 	if localPort != nil && containerPort != nil {
@@ -196,9 +183,9 @@ func StartContainer(h host.Host, container, image string, localPort, containerPo
 		"  HAD_OLD=1",
 		"fi",
 	}
-	lines = append(lines, VolumesFromLines(old)...)
+	lines = append(lines, NamedVolumeLines(project, image, old, helperImage)...)
 	lines = append(lines,
-		fmt.Sprintf("if docker run --detach --name %s --restart unless-stopped $VOLS %s%s%s; then",
+		fmt.Sprintf(`if docker run --detach --name %s --restart unless-stopped "${VOLS[@]}" %s%s%s; then`,
 			q(container), envFlag(envFile), ports, q(image)),
 		fmt.Sprintf("  docker rm -f %s >/dev/null 2>&1 || true", q(old)),
 		"else",

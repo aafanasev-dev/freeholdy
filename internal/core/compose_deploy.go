@@ -384,10 +384,18 @@ func composeDeployJob(projectID int64, name string, n int, prev *int, projectDir
 		fail(1, fmt.Sprintf("── deploy error: %v ──", err), true)
 		return
 	}
+	if p, err := models.GetProjectByID(DB, projectID); err == nil && p != nil {
+		// The new images may declare VOLUMEs of their own: re-plan the named volumes.
+		if _, err := rewriteComposeOverride(p); err != nil {
+			fail(1, fmt.Sprintf("── deploy error: %v ──", err), true)
+			return
+		}
+	}
 	if aborted(jobKey) {
 		fail(1, "── aborted — current version kept ──", true)
 		return
 	}
+	captured := captureComposeMounts(name)
 
 	log("── switching: docker compose down ──")
 	code = runPhase(SyncedHost(name), jobKey, logPath, composeFilesCmd(name, projectDir, false, envFile, "down"), "")
@@ -396,7 +404,7 @@ func composeDeployJob(projectID int64, name string, n int, prev *int, projectDir
 		return
 	}
 	logf(log, "── switching: docker compose up (v%d) ──", n)
-	code = runPhase(SyncedHost(name), jobKey, logPath, composeFilesCmd(name, projectDir, true, envFile, "up", "-d", "--no-build"), "")
+	code = composeUp(name, projectDir, envFile, jobKey, logPath, captured)
 	if aborted(jobKey) || code != 0 {
 		logf(log, "── up failed (exit %d) ──", code)
 		if prev != nil {
@@ -426,6 +434,7 @@ func composeDeployJob(projectID int64, name string, n int, prev *int, projectDir
 		return
 	}
 	logf(log, "── v%d is now active ──", n)
+	logWarnings(p, log)
 	backupAfterDeploy(projectID, n, log)
 	finishCode(jobKey, 0, false)
 }
@@ -433,10 +442,19 @@ func composeDeployJob(projectID int64, name string, n int, prev *int, projectDir
 // ComposeRestart recreates a stack's containers on the images it already runs (`up -d
 // --no-build` on the pin file when there is one) so an edited env is picked up.
 func ComposeRestart(name, projectDir, envFile string) (string, error) {
-	pins := fileExists(filepath.Join(projectDir, compose.PinFile))
-	_, err := jobs.Spawn(SyncedHost(name), ComposeJobKey(name), "compose_up",
-		composeFilesCmd(name, projectDir, pins, envFile, "up", "-d", "--no-build"))
-	return ComposeJobKey(name), err
+	jobKey := ComposeJobKey(name)
+	logPath := registerMulti(jobKey, "compose_up", []string{"compose-restart", name})
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				appendLog(logPath, fmt.Sprintf("── restart error: %v ──", r))
+				finishCode(jobKey, 1, false)
+			}
+		}()
+		code := composeUp(name, projectDir, envFile, jobKey, logPath, nil)
+		finishCode(jobKey, code, aborted(jobKey))
+	}()
+	return jobKey, nil
 }
 
 // ComposeMissingImages lists services whose image is absent — what an `up --no-build`
@@ -531,8 +549,7 @@ func volumeRestoreJob(name, mode, container, volume, tarPath, projectDir, jobKey
 	code = 0
 	switch {
 	case mode == "compose":
-		pins := fileExists(filepath.Join(projectDir, compose.PinFile))
-		code = runPhase(SyncedHost(name), jobKey, logPath, composeFilesCmd(name, projectDir, pins, envFile, "up", "-d", "--no-build"), "")
+		code = composeUp(name, projectDir, envFile, jobKey, logPath, nil)
 	case container != "":
 		code = runPhase(SyncedHost(name), jobKey, logPath, []string{"docker", "start", container}, "")
 	}
@@ -593,6 +610,7 @@ func composeRollbackJob(projectID int64, name string, version int, projectDir, j
 
 	snap := ComposeSnapshotDir(name, version)
 	envFile := currentEnvFile()
+	captured := captureComposeMounts(name)
 	if fileExists(compose.OverrideFilePath(name)) {
 		log("── docker compose down (current version) ──")
 		code := runPhase(SyncedHost(name), jobKey, logPath, composeFilesCmd(name, projectDir, false, envFile, "down"), "")
@@ -631,7 +649,7 @@ func composeRollbackJob(projectID int64, name string, version int, projectDir, j
 
 	envFile = currentEnvFile()
 	logf(log, "── docker compose up (v%d) ──", version)
-	code := runPhase(SyncedHost(name), jobKey, logPath, composeFilesCmd(name, projectDir, true, envFile, "up", "-d", "--no-build"), "")
+	code := composeUp(name, projectDir, envFile, jobKey, logPath, captured)
 	if aborted(jobKey) || code != 0 {
 		fail(or1(code), fmt.Sprintf("── up failed (exit %d) ──", code))
 		return

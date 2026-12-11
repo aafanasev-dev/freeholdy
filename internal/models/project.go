@@ -26,7 +26,7 @@ type Project struct {
 	ComposePath    *string
 	GitURL         *string
 	GitBranch      *string
-	Source         *string // folder | git | image | plugin
+	Source         *string // folder | git | image | plugin | backup
 	BackupLimit    int
 	VersionCounter int
 	DisplayOrder   int
@@ -185,13 +185,16 @@ func (p *Project) Reload(q Querier) error {
 }
 
 // DeleteProject removes a project and everything that cascaded from it in the ORM
-// (services, versions, env files, backups, the backup config, token bindings).
+// (services, versions, env files, the backup config, token bindings). Its backups stay
+// as an orphaned set; the caller deletes the set first when they should go too.
 func DeleteProject(q Querier, id int64) error {
+	if err := detachProjectSets(q, id); err != nil {
+		return err
+	}
 	for _, stmt := range []string{
 		`DELETE FROM compose_services WHERE project_id = ?`,
 		`DELETE FROM project_versions WHERE project_id = ?`,
 		`DELETE FROM project_env_files WHERE project_id = ?`,
-		`DELETE FROM backups WHERE project_id = ?`,
 		`DELETE FROM backup_configs WHERE project_id = ?`,
 		`DELETE FROM token_projects WHERE project_id = ?`,
 		`DELETE FROM projects WHERE id = ?`,

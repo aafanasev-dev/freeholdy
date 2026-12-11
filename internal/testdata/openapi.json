@@ -5875,6 +5875,67 @@
      "commands"
     ]
    }
+  },
+  "/backup-sets": {
+   "get": {
+    "operationId": "list_backup_sets_backup_sets_get",
+    "summary": "Every backup set, the orphaned sets of deleted projects included",
+    "tags": [
+     "backups"
+    ]
+   }
+  },
+  "/backup-sets/{set_id}": {
+   "get": {
+    "operationId": "get_backup_set_backup_sets__set_id__get",
+    "summary": "One backup set with its archives",
+    "tags": [
+     "backups"
+    ]
+   },
+   "delete": {
+    "operationId": "delete_backup_set_backup_sets__set_id__delete",
+    "summary": "Delete a backup set: its archives here and every remote copy",
+    "tags": [
+     "backups"
+    ]
+   }
+  },
+  "/backup-sets/{set_id}/backups/{backup_id}/download": {
+   "get": {
+    "operationId": "download_set_backup_backup_sets__set_id__backups__backup_id__download_get",
+    "summary": "Fetch one piece of an archive of a backup set",
+    "tags": [
+     "backups"
+    ]
+   }
+  },
+  "/backup-sets/{set_id}/backups/{backup_id}": {
+   "delete": {
+    "operationId": "delete_set_backup_backup_sets__set_id__backups__backup_id__delete",
+    "summary": "Delete one archive of a backup set (and optionally its remote copies)",
+    "tags": [
+     "backups"
+    ]
+   }
+  },
+  "/projects/{project_name}/deploy-from-backup/prepare": {
+   "post": {
+    "operationId": "prepare_deploy_from_backup_projects__project_name__deploy_from_backup_prepare_post",
+    "summary": "Stage a backup archive to become a new project — review the env it proposes",
+    "tags": [
+     "backups"
+    ]
+   }
+  },
+  "/projects/{project_name}/deploy-from-backup": {
+   "post": {
+    "operationId": "deploy_from_backup_projects__project_name__deploy_from_backup_post",
+    "summary": "Create the prepared project from its backup — stream WS /projects/{name}/deploy",
+    "tags": [
+     "backups"
+    ]
+   }
   }
  }
 }

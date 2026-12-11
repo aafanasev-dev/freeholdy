@@ -204,6 +204,7 @@ func (s *Server) reorderProjects(ctx context.Context, in *reorderIn) (*body[Stat
 type deleteIn struct {
 	ProjectName   string `path:"project_name"`
 	DeleteVolumes bool   `query:"delete_volumes" default:"true"`
+	DeleteBackups bool   `query:"delete_backups" default:"false" doc:"Also delete the project's backup archives (local and remote copies). By default they are kept as a backup set, deployable later."`
 }
 
 type deleteOut struct {
@@ -220,7 +221,7 @@ func (s *Server) deleteProject(ctx context.Context, in *deleteIn) (*body[deleteO
 	if err != nil {
 		return nil, err
 	}
-	res, err := core.DeleteProject(p, in.DeleteVolumes)
+	res, err := core.DeleteProject(p, in.DeleteVolumes, in.DeleteBackups)
 	if err != nil {
 		return nil, err
 	}
@@ -715,6 +716,13 @@ func (s *Server) completeImageUpload(name, staged string, in *uploadCompleteIn) 
 	}
 	if err := core.PlaceProject(p, b.Node); err != nil {
 		return UploadResponse{}, err
+	}
+	if st, err := os.Stat(staged); err == nil {
+		// docker load unpacks the archive into docker's data directory on the target host.
+		h := core.HostFor(p)
+		if err := core.EnsureFree(h, core.DockerRoot(h), 2*st.Size()); err != nil {
+			return UploadResponse{}, err
+		}
 	}
 	if p.DeployMode == "compose" {
 		return UploadResponse{}, Err(http.StatusBadRequest, fmt.Sprintf(

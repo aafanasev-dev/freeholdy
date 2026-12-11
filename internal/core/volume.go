@@ -18,6 +18,7 @@ import (
 	"github.com/aafanasev-dev/freeholdy/internal/models"
 	"github.com/aafanasev-dev/freeholdy/internal/runner"
 	"github.com/aafanasev-dev/freeholdy/internal/services/compose"
+	"github.com/aafanasev-dev/freeholdy/internal/services/docker"
 )
 
 // Docker volumes as a derived, project-scoped resource — the port of volume_service.py.
@@ -49,6 +50,8 @@ type VolumeInfo struct {
 	Anonymous  bool     `json:"anonymous"`
 	SizeBytes  *int64   `json:"size_bytes"`
 	SizeStatus string   `json:"size_status"`
+	// Targets are the container paths it is mounted at right now (restore matching).
+	Targets []string `json:"-"`
 }
 
 type sizeEntry struct {
@@ -123,9 +126,19 @@ func containerVolumeMounts(h host.Host, container string) []mount {
 }
 
 func composeLabelledVolumes(h host.Host, project string) map[string]string {
+	return labelledVolumes(h, "com.docker.compose.project", "com.docker.compose.volume", project)
+}
+
+// freeholdyLabelledVolumes are the named volumes freeholdy created for a project
+// (docker.NamedVolumeLines), name → key; found even while no container mounts them.
+func freeholdyLabelledVolumes(h host.Host, project string) map[string]string {
+	return labelledVolumes(h, docker.VolumeProjectLabel, docker.VolumeKeyLabel, project)
+}
+
+func labelledVolumes(h host.Host, projectLabel, keyLabel, project string) map[string]string {
 	ok, text := dockerShort(h, inspectTimeout, "docker", "volume", "ls",
-		"--filter", "label=com.docker.compose.project="+project,
-		"--format", `{{.Name}}	{{.Label "com.docker.compose.volume"}}`)
+		"--filter", "label="+projectLabel+"="+project,
+		"--format", `{{.Name}}	{{.Label "`+keyLabel+`"}}`)
 	found := map[string]string{}
 	if !ok {
 		return found
@@ -288,12 +301,19 @@ func ListProjectVolumes(p *models.Project, withSizes, wait bool) []VolumeInfo {
 		for _, m := range containerVolumeMounts(h, c.container) {
 			e := touch(m.name)
 			e.Services = appendUnique(e.Services, c.service)
+			e.Targets = appendUnique(e.Targets, m.target)
 			isAnon := anonRE.MatchString(m.name)
 			if isAnon && m.target != "" {
 				e.Label = m.target
 			}
 			e.Anonymous = isAnon
 			anonSet[m.name] = true
+		}
+	}
+	for name, key := range freeholdyLabelledVolumes(h, p.Name) {
+		e := touch(name)
+		if e.Label == name {
+			e.Label = key
 		}
 	}
 	if p.DeployMode == "compose" {

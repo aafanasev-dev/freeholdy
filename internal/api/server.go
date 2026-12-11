@@ -86,6 +86,8 @@ func New(conn *sql.DB) *Server {
 	s.registerLogsTokens()
 	s.registerVolumes()
 	s.registerBackups()
+	s.registerBackupSets()
+	s.registerRestoreProject()
 	s.registerPlugins()
 	s.registerGitSystem()
 	s.registerNodes()

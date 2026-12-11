@@ -83,7 +83,16 @@ func Migrate(conn *sql.DB, log io.Writer) (bool, error) {
 	// self-update columns.
 	nodesDone := !t("nodes") || c("nodes", "self_update")
 	// backups.local_present (archives kept only at a node target) came with node backups.
-	backupsLocalDone := !hasBackups || c("backups", "local_present")
+	// Only the old layout (target_name present) carries it; the sets step below drops it.
+	backupsLocalDone := !hasBackups || !c("backups", "target_name") || c("backups", "local_present")
+	// Backup sets + copies: an archive's target/remote columns become backup_copies rows,
+	// and every backup joins its scope's set. A backups table created below (old layout)
+	// is converted in the same run.
+	convertBackups := !hasBackups || c("backups", "target_name")
+	hasSets, hasCopies := t("backup_sets"), t("backup_copies")
+	// backup_configs.target_name (one destination) became targets (a JSON list) + home
+	// (where the archive is built). A table created below (old layout) converts too.
+	convertConfigTargets := !hasBackupConfigs || c("backup_configs", "target_name")
 	// When compose_services is rebuilt below the rebuilt table lacks proxy too, so its ADD
 	// COLUMN runs after that rebuild.
 	hasSvcProxy := hasComposeServices && c("compose_services", "proxy")
@@ -103,7 +112,8 @@ func Migrate(conn *sql.DB, log io.Writer) (bool, error) {
 
 	if bluegreenDone && composeDone && !versionsNotNull && hasEnvFiles && rolesDone &&
 		hasGitURL && hasGitBranch && hasBackups && hasBackupConfigs && hasDisplayOrder &&
-		proxyDone && hasSource && hasNodeID && nodesDone && backupsLocalDone && hasFreeholdyVersion && hasBackupDisplayOrder {
+		proxyDone && hasSource && hasNodeID && nodesDone && backupsLocalDone && hasFreeholdyVersion && hasBackupDisplayOrder &&
+		!convertBackups && !convertConfigTargets {
 		say("Database is already up to date — nothing to migrate.")
 		return false, nil
 	}
@@ -318,6 +328,66 @@ func Migrate(conn *sql.DB, log io.Writer) (bool, error) {
         updated_at      DATETIME
     )`)
 		add(`CREATE UNIQUE INDEX ux_backup_configs ON backup_configs (project_id)`)
+	}
+	if convertBackups {
+		say("  + backup sets and copies (backups.target_name/remote_* → backup_copies)")
+		if !hasSets {
+			add(`CREATE TABLE backup_sets (
+        id          INTEGER PRIMARY KEY,
+        name        VARCHAR NOT NULL,
+        kind        VARCHAR NOT NULL,
+        deploy_mode VARCHAR,
+        plugin      VARCHAR,
+        node_id     INTEGER,
+        project_id  INTEGER,
+        orphaned_at DATETIME,
+        created_at  DATETIME
+    )`)
+		}
+		if !hasCopies {
+			add(`CREATE TABLE backup_copies (
+        id          INTEGER PRIMARY KEY,
+        backup_id   INTEGER NOT NULL REFERENCES backups(id),
+        location    VARCHAR NOT NULL,
+        status      VARCHAR NOT NULL,
+        path        VARCHAR,
+        sha256      VARCHAR,
+        message     TEXT NOT NULL DEFAULT '',
+        attempts    INTEGER NOT NULL DEFAULT 0,
+        next_try_at DATETIME,
+        created_at  DATETIME
+    )`)
+		}
+		add(`ALTER TABLE backups ADD COLUMN set_id INTEGER`)
+		add(`INSERT INTO backup_sets (name, kind, deploy_mode, node_id, project_id, created_at)
+        SELECT p.name, 'project', p.deploy_mode, p.node_id, p.id, p.created_at FROM projects p
+        WHERE EXISTS (SELECT 1 FROM backups b WHERE b.project_id = p.id)
+          AND NOT EXISTS (SELECT 1 FROM backup_sets s WHERE s.project_id = p.id)`)
+		add(`INSERT INTO backup_sets (name, kind, created_at)
+        SELECT '_system', 'database', (SELECT min(created_at) FROM backups WHERE project_id IS NULL)
+        WHERE EXISTS (SELECT 1 FROM backups WHERE project_id IS NULL)
+          AND NOT EXISTS (SELECT 1 FROM backup_sets WHERE kind = 'database')`)
+		add(`UPDATE backups SET set_id = (SELECT s.id FROM backup_sets s WHERE
+        (backups.project_id IS NULL AND s.kind = 'database') OR s.project_id = backups.project_id)`)
+		add(`INSERT INTO backup_copies (backup_id, location, status, path, sha256, message, attempts, created_at)
+        SELECT id, 'main', 'ok', NULL, sha256, '', 0, created_at FROM backups
+        WHERE status = 'ok' AND local_present = 1`)
+		add(`INSERT INTO backup_copies (backup_id, location, status, path, sha256, message, attempts, created_at)
+        SELECT id, target_name, remote_status, remote_path, sha256,
+               CASE WHEN remote_status = 'error' THEN message ELSE '' END, 0, created_at FROM backups
+        WHERE target_name IS NOT NULL AND target_name != '' AND remote_status != 'none'`)
+		for _, col := range []string{"target_name", "remote_status", "remote_path", "local_present"} {
+			add(`ALTER TABLE backups DROP COLUMN ` + col)
+		}
+	}
+
+	if convertConfigTargets {
+		say("  + backup_configs.targets / home (target_name → targets)")
+		add(`ALTER TABLE backup_configs ADD COLUMN targets TEXT NOT NULL DEFAULT '[]'`)
+		add(`ALTER TABLE backup_configs ADD COLUMN home VARCHAR`)
+		add(`UPDATE backup_configs SET targets = json_array(target_name)
+        WHERE target_name IS NOT NULL AND target_name != ''`)
+		add(`ALTER TABLE backup_configs DROP COLUMN target_name`)
 	}
 
 	tx, err := conn.Begin()

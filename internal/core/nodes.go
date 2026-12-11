@@ -427,6 +427,10 @@ func RemoveNode(name string) error {
 			"Node '%s' is the backup destination of %s — point them elsewhere first (fhcli backup-config … --target)",
 			name, strings.Join(scopes, ", ")))
 	}
+	if only, _ := models.OnlyCopiesAt(DB, backuptargets.NodeTargetName(name)); only > 0 {
+		return apierr.New(http.StatusBadRequest, fmt.Sprintf(
+			"Node '%s' holds the only copy of %d backup archive(s) — fetch them back or delete them first", name, only))
+	}
 	if err := models.DeleteNode(DB, n.ID); err != nil {
 		return err
 	}

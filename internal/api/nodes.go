@@ -48,6 +48,7 @@ type MainHostResponse struct {
 	Version  string        `json:"version"`
 	Hardware host.Hardware `json:"hardware"`
 	Projects int           `json:"projects" doc:"Projects that run on the main machine."`
+	LowDisk  bool          `json:"low_disk" doc:"Less than 10 % of the data disk is free."`
 }
 
 func (s *Server) mainHost(ctx context.Context, _ *struct{}) (*body[MainHostResponse], error) {
@@ -58,6 +59,7 @@ func (s *Server) mainHost(ctx context.Context, _ *struct{}) (*body[MainHostRespo
 	out.Hostname, _ = os.Hostname()
 	// The same probe the agents report with, so the gauges compare like for like.
 	out.Hardware = nodeagent.Hardware(config.S.DataDir, out.Version)
+	out.LowDisk = core.LowDisk(out.Hardware)
 	if !config.S.WGDisabled {
 		out.WGIP = ptr(wg.HubIP)
 	}
@@ -92,12 +94,14 @@ type NodeResponse struct {
 	DesiredVersion    string `json:"desired_version"`
 	AgentUpdateStatus string `json:"agent_update_status" doc:"up_to_date | updating | pending_binary | failed | manual | disabled"`
 	AgentUpdateDetail string `json:"agent_update_detail"`
+	LowDisk           bool   `json:"low_disk" doc:"Less than 10 % of the node's data disk is free (last heartbeat)."`
 }
 
 func nodeResponse(st core.NodeStatus) NodeResponse {
 	n := st.Node
 	r := NodeResponse{ID: n.ID, Name: n.Name, Status: st.Status, WGIP: n.WGIP, Endpoint: n.Endpoint,
-		PublicIP: n.PublicIP, Hardware: n.Hardware, Projects: st.Projects, AgentVersion: n.Hardware.AgentVersion}
+		PublicIP: n.PublicIP, Hardware: n.Hardware, Projects: st.Projects, AgentVersion: n.Hardware.AgentVersion,
+		LowDisk: core.LowDisk(n.Hardware)}
 	r.DesiredVersion, _ = core.DesiredAgentVersion()
 	r.AgentUpdateStatus, r.AgentUpdateDetail = core.AgentUpdateStatus(n)
 	if n.RegisteredAt.Valid() {

@@ -59,7 +59,6 @@ func teardownCompose(p *models.Project, details, errs *[]string) {
 		*details = append(*details, fmt.Sprintf("Compose directory '%s' removed", cdir))
 	}
 	env.RemoveProject(name)
-	RemoveBackupScope(name)
 }
 
 func teardownDockerfile(p *models.Project, details, errs *[]string) {
@@ -92,7 +91,6 @@ func teardownDockerfile(p *models.Project, details, errs *[]string) {
 		*details = append(*details, fmt.Sprintf("Project directory '%s' removed", pdir))
 	}
 	env.RemoveProject(p.Name)
-	RemoveBackupScope(p.Name)
 }
 
 func teardownVolumes(h host.Host, volumes []VolumeInfo, del bool, details, errs *[]string) {
@@ -149,8 +147,9 @@ func guard(errs *[]string, prefix string, fn func()) {
 }
 
 // DeleteProject is the full teardown: docker resources, volumes, nginx, then the row.
-// Every phase runs even if an earlier one fails.
-func DeleteProject(p *models.Project, deleteVolumes bool) (DeleteResult, error) {
+// Every phase runs even if an earlier one fails. The project's backups are kept as an
+// orphaned backup set (deployable later) unless deleteBackups.
+func DeleteProject(p *models.Project, deleteVolumes, deleteBackups bool) (DeleteResult, error) {
 	var details, errs []string
 	name := p.Name
 	var volumes []VolumeInfo
@@ -173,6 +172,23 @@ func DeleteProject(p *models.Project, deleteVolumes bool) (DeleteResult, error) 
 		}
 		details = append(details, fmt.Sprintf("Project files removed from node '%s'", h.Name()))
 	}
+	guard(&errs, "Backup teardown error", func() {
+		set, err := models.FindScopeSet(DB, &p.ID)
+		if err != nil || set == nil {
+			return
+		}
+		if !deleteBackups {
+			if n, _ := models.ListBackups(DB, set.ID); len(n) > 0 {
+				details = append(details, fmt.Sprintf("%d backup(s) kept as backup set %d", len(n), set.ID))
+			}
+			return
+		}
+		d, err := DeleteSet(set)
+		details = append(details, d...)
+		if err != nil {
+			errs = append(errs, "Deleting backups: "+err.Error())
+		}
+	})
 	if err := models.DeleteProject(DB, p.ID); err != nil {
 		return DeleteResult{}, err
 	}

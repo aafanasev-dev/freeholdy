@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/aafanasev-dev/freeholdy/internal/config"
 	"github.com/aafanasev-dev/freeholdy/internal/host"
 	"github.com/aafanasev-dev/freeholdy/internal/jobs"
 	"github.com/aafanasev-dev/freeholdy/internal/models"
@@ -59,13 +60,35 @@ func portFlag(bindIP string, local, container *int) string {
 }
 
 func runLine(bindIP, container, img, envFile string, local, cport *int) string {
-	return fmt.Sprintf("docker run --detach --name %s --restart unless-stopped $VOLS %s%s%s",
+	return fmt.Sprintf(`docker run --detach --name %s --restart unless-stopped "${VOLS[@]}" %s%s%s`,
 		q(container), envFlag(envFile), portFlag(bindIP, local, cport), q(img))
 }
 
+// volumeLines mount every VOLUME of img from the project's named volumes, migrating data
+// from previous (the container being replaced, may be "") the first time; previous is
+// started again if the script then fails.
+func volumeLines(project, img, previous string) []string {
+	lines := docker.NamedVolumeLines(project, img, previous, config.S.VolumeHelperImage)
+	return append(lines, docker.RestartSourceLines(previous)...)
+}
+
+// checkRunLines: when the migration stopped previous, make sure the new container stays
+// up before the script succeeds, so a crash-looping one fails here (and the trap starts
+// previous again) instead of leaving both down.
+func checkRunLines(container string) []string {
+	return []string{
+		`if [ "$FH_STOPPED" = 1 ]; then`,
+		`  sleep 3`,
+		fmt.Sprintf(`  if [ "$(docker container inspect -f '{{.State.Running}}' %s 2>/dev/null)" != true ]; then`, q(container)),
+		fmt.Sprintf(`    echo "── %s is not running ──"; false`, container),
+		`  fi`,
+		`fi`,
+	}
+}
+
 // deployScript is install.sh (optional) → docker build (or load an archive) → docker run.
-func deployScript(bindIP, projectDir, installScript, pluginDir, img, container string, local, cport *int,
-	envFile, volumesFrom, archive string) []string {
+func deployScript(project, bindIP, projectDir, installScript, pluginDir, img, container string, local, cport *int,
+	envFile, previous, archive string) []string {
 	dockerfile := filepath.Join(projectDir, "Dockerfile")
 	lines := []string{"set -e"}
 	if installScript != "" && fileExists(installScript) {
@@ -88,14 +111,15 @@ func deployScript(bindIP, projectDir, installScript, pluginDir, img, container s
 	lines = append(lines,
 		fmt.Sprintf(`echo "── docker run %s ──"`, container),
 		fmt.Sprintf("docker rm -f %s >/dev/null 2>&1 || true", q(container)))
-	lines = append(lines, docker.VolumesFromLines(volumesFrom)...)
+	lines = append(lines, volumeLines(project, img, previous)...)
 	lines = append(lines, runLine(bindIP, container, img, envFile, local, cport))
+	lines = append(lines, checkRunLines(container)...)
 	return []string{"bash", "-c", strings.Join(lines, "\n")}
 }
 
 // rollbackScript recreates a rollback target's container from its retained image (an
 // inactive version too: a stopped container's environment is frozen at creation).
-func rollbackScript(bindIP, targetStatus, img, container string, local, cport *int, envFile, volumesFrom string) []string {
+func rollbackScript(project, bindIP, targetStatus, img, container string, local, cport *int, envFile, previous string) []string {
 	what := "recreating"
 	if targetStatus == models.VersionInactive {
 		what = "restarting"
@@ -105,8 +129,9 @@ func rollbackScript(bindIP, targetStatus, img, container string, local, cport *i
 		fmt.Sprintf(`echo "── %s %s from %s ──"`, what, container, img),
 		fmt.Sprintf("docker rm -f %s >/dev/null 2>&1 || true", q(container)),
 	}
-	lines = append(lines, docker.VolumesFromLines(volumesFrom)...)
+	lines = append(lines, volumeLines(project, img, previous)...)
 	lines = append(lines, runLine(bindIP, container, img, envFile, local, cport))
+	lines = append(lines, checkRunLines(container)...)
 	return []string{"bash", "-c", strings.Join(lines, "\n")}
 }
 
@@ -346,7 +371,7 @@ func BluegreenDeploy(projectID int64, installScript, pluginDir, imageArchive str
 	}
 	envFile := env.ProjectEnvFile(DB, p)
 
-	argv := deployScript(HostOf(name).BindIP(), projectDir, installScript, pluginDir, img, container, green, p.ContainerPort,
+	argv := deployScript(name, HostOf(name).BindIP(), projectDir, installScript, pluginDir, img, container, green, p.ContainerPort,
 		envFile, activeContainer, imageArchive)
 
 	promote := func(log func(string)) error {
@@ -373,6 +398,7 @@ func BluegreenDeploy(projectID int64, installScript, pluginDir, imageArchive str
 			return err
 		}
 		logf(log, "── v%d is now active ──", n)
+		logWarnings(p2, log)
 		backupAfterDeploy(projectID, n, log)
 		return nil
 	}
@@ -431,7 +457,7 @@ func RollbackToVersion(projectID int64, version int, dataBackupID *int64) (strin
 	envFile := env.ProjectEnvFile(DB, p)
 	jobKey := DeployJobKey(name)
 	container := deref(target.ContainerName)
-	argv := rollbackScript(HostOf(name).BindIP(), target.Status, deref(target.ImageName), container, targetPort, p.ContainerPort,
+	argv := rollbackScript(name, HostOf(name).BindIP(), target.Status, deref(target.ImageName), container, targetPort, p.ContainerPort,
 		envFile, activeContainer)
 
 	promote := func(log func(string)) error {

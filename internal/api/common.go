@@ -78,6 +78,7 @@ type ProjectResponse struct {
 	Services           []ServiceInfo     `json:"services"`
 	Volumes            []core.VolumeInfo `json:"volumes"`
 	Backup             *BackupSummary    `json:"backup" doc:"The project's backups at a glance; config is null for a guest token."`
+	Warnings           []core.Warning    `json:"warnings" doc:"Where the project's data is at risk: writable_layer (no volume, lost on redeploy, not backed up), not_backed_up (external volumes and host paths)."`
 }
 
 // BackupSummary is what the web UI's project card and volume table show about backups,
@@ -88,6 +89,7 @@ type BackupSummary struct {
 	LastStatus       *string              `json:"last_status"`
 	LastTarget       *string              `json:"last_target"`
 	LastLocalPresent *bool                `json:"last_local_present"`
+	LastLocations    []string             `json:"last_locations" doc:"Where the newest archive's ok copies are: main, node:<name>, .env targets."`
 	LastVolumesAt    *db.Time             `json:"last_volumes_at" doc:"The newest ok archive that holds the volumes."`
 	Config           *BackupConfigSummary `json:"config"`
 }
@@ -98,7 +100,9 @@ type BackupConfigSummary struct {
 	ScheduleCron   *string  `json:"schedule_cron"`
 	OnDeploy       bool     `json:"on_deploy"`
 	IncludeVolumes bool     `json:"include_volumes"`
-	TargetName     *string  `json:"target_name"`
+	TargetName     *string  `json:"target_name" doc:"The first of targets (the single destination of older clients)"`
+	Targets        []string `json:"targets"`
+	Home           string   `json:"home" doc:"Where archives are built and kept: main or node:<name>"`
 	LastRunAt      *db.Time `json:"last_run_at"`
 }
 
@@ -210,16 +214,25 @@ func (s *Server) projectResponseFor(p *models.Project, withConfig bool) ProjectR
 	}
 	out.Volumes = core.ListProjectVolumes(p, true, false)
 	out.Backup = s.backupSummary(p, withConfig)
+	out.Warnings = core.ProjectWarnings(p)
 	return out
 }
 
 func (s *Server) backupSummary(p *models.Project, withConfig bool) *BackupSummary {
 	out := &BackupSummary{}
-	rows, _ := models.ListBackups(s.DB, &p.ID) // newest first, fully read before the next query
+	var rows []*models.Backup // newest first, fully read before the next query
+	if set, _ := models.FindScopeSet(s.DB, &p.ID); set != nil {
+		rows, _ = models.ListBackups(s.DB, set.ID)
+	}
 	if len(rows) > 0 {
 		b := rows[0]
-		at, st, lp := b.CreatedAt, b.Status, b.LocalPresent
-		out.LastAt, out.LastStatus, out.LastTarget, out.LastLocalPresent = &at, &st, b.TargetName, &lp
+		at, st, lp := b.CreatedAt, b.Status, b.LocalPresent()
+		out.LastAt, out.LastStatus, out.LastTarget, out.LastLocalPresent = &at, &st, b.TargetName(), &lp
+		for _, c := range b.Copies {
+			if c.Status == "ok" {
+				out.LastLocations = append(out.LastLocations, c.Location)
+			}
+		}
 	}
 	for _, b := range rows {
 		if b.Status != "ok" {
@@ -235,7 +248,8 @@ func (s *Server) backupSummary(p *models.Project, withConfig bool) *BackupSummar
 		// FindBackupConfig, not core.GetBackupConfig: reading must not create a row.
 		if c, _ := models.FindBackupConfig(s.DB, &p.ID); c != nil {
 			cs := &BackupConfigSummary{Enabled: c.Enabled, ScheduleCron: c.ScheduleCron, OnDeploy: c.OnDeploy,
-				IncludeVolumes: c.IncludeVolumes, TargetName: c.TargetName}
+				IncludeVolumes: c.IncludeVolumes, TargetName: c.TargetName(), Targets: nonNilStrings(c.Targets),
+				Home: core.HomeLocation(p, c)}
 			if c.LastRunAt.Valid() {
 				t := c.LastRunAt
 				cs.LastRunAt = &t
@@ -390,4 +404,12 @@ func ptr[T any](v T) *T { return &v }
 func (s *Server) authProjectRaw(r *http.Request, name string) error {
 	_, err := s.requireProject(r.Context(), name)
 	return err
+}
+
+// nonNilStrings makes a nil list encode as [].
+func nonNilStrings(l []string) []string {
+	if l == nil {
+		return []string{}
+	}
+	return l
 }

@@ -14,7 +14,6 @@ import (
 	"github.com/aafanasev-dev/freeholdy/internal/config"
 	"github.com/aafanasev-dev/freeholdy/internal/models"
 	"github.com/aafanasev-dev/freeholdy/internal/runner"
-	"github.com/aafanasev-dev/freeholdy/internal/services/compose"
 	"github.com/aafanasev-dev/freeholdy/internal/services/docker"
 	"github.com/aafanasev-dev/freeholdy/internal/services/env"
 )
@@ -31,8 +30,7 @@ func LaunchDeploy(p *models.Project, imageArchive string) (string, error) {
 // LaunchRestart recreates the project's container(s) from the images they already run, so
 // the current env is picked up. Returns (job key, message).
 func LaunchRestart(p *models.Project) (string, string, error) {
-	envFiles, err := env.Materialize(DB, p)
-	if err != nil {
+	if _, err := env.Materialize(DB, p); err != nil {
 		return "", "", err
 	}
 	envFile := env.ProjectEnvFile(DB, p)
@@ -43,15 +41,7 @@ func LaunchRestart(p *models.Project) (string, string, error) {
 				"Project '%s' has no built image for: %s — it has never been deployed successfully. Deploy it instead of restarting.",
 				p.Name, strings.Join(missing, ", "))
 		}
-		rows, err := models.ListServices(DB, p.ID)
-		if err != nil {
-			return "", "", err
-		}
-		var svcs []compose.Service
-		for _, s := range rows {
-			svcs = append(svcs, compose.Service{Name: s.Name, Exposed: s.Exposed, LocalPort: s.LocalPort, ContainerPort: s.ContainerPort})
-		}
-		if _, err := compose.WriteOverride(p.Name, HostFor(p).BindIP(), svcs, envFiles); err != nil {
+		if _, err := rewriteComposeOverride(p); err != nil {
 			return "", "", err
 		}
 		key, err := ComposeRestart(p.Name, projectDir, envFile)
@@ -61,7 +51,7 @@ func LaunchRestart(p *models.Project) (string, string, error) {
 		return "", "", apierr.Newf(http.StatusBadRequest, "Project '%s' has no container yet — deploy it first", p.Name)
 	}
 	key := DeployJobKey(p.Name)
-	if _, err := docker.StartContainer(SyncedHost(p.Name), *p.ContainerName, *p.ImageName, p.LocalPort, p.ContainerPort, key, envFile); err != nil {
+	if _, err := docker.StartContainer(SyncedHost(p.Name), p.Name, *p.ContainerName, *p.ImageName, p.LocalPort, p.ContainerPort, key, envFile, config.S.VolumeHelperImage); err != nil {
 		return "", "", err
 	}
 	return key, fmt.Sprintf("Recreating container '%s' — poll /status", *p.ContainerName), nil

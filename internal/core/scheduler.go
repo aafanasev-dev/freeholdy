@@ -147,6 +147,7 @@ func StartScheduler() {
 					}
 				}()
 				Tick(time.Now().UTC())
+				checkLowDisk()
 			}()
 		}
 	}()

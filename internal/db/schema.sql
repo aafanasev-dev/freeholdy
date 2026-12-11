@@ -107,11 +107,8 @@ CREATE TABLE backups (
 	has_project BOOLEAN NOT NULL, 
 	status VARCHAR NOT NULL, 
 	message TEXT NOT NULL, 
-	target_name VARCHAR, 
-	remote_status VARCHAR NOT NULL, 
-	remote_path VARCHAR, 
 	created_at DATETIME, 
-	local_present BOOLEAN NOT NULL DEFAULT 1, 
+	set_id INTEGER, 
 	PRIMARY KEY (id), 
 	FOREIGN KEY(project_id) REFERENCES projects (id)
 )
@@ -124,13 +121,14 @@ CREATE TABLE backup_configs (
 	on_deploy BOOLEAN NOT NULL, 
 	keep_local INTEGER NOT NULL, 
 	keep_remote INTEGER NOT NULL, 
-	target_name VARCHAR, 
 	include_volumes BOOLEAN NOT NULL, 
 	last_run_at DATETIME, 
 	last_status VARCHAR, 
 	last_message TEXT NOT NULL, 
 	created_at DATETIME, 
 	updated_at DATETIME, 
+	targets TEXT NOT NULL, 
+	home VARCHAR, 
 	PRIMARY KEY (id), 
 	UNIQUE (project_id), 
 	FOREIGN KEY(project_id) REFERENCES projects (id)
@@ -158,4 +156,32 @@ CREATE TABLE nodes (
 )
 ;
 CREATE UNIQUE INDEX ix_projects_name ON projects (name)
+;
+CREATE TABLE backup_sets (
+	id INTEGER NOT NULL, 
+	name VARCHAR NOT NULL, 
+	kind VARCHAR NOT NULL, 
+	deploy_mode VARCHAR, 
+	plugin VARCHAR, 
+	node_id INTEGER, 
+	project_id INTEGER, 
+	orphaned_at DATETIME, 
+	created_at DATETIME, 
+	PRIMARY KEY (id)
+)
+;
+CREATE TABLE backup_copies (
+	id INTEGER NOT NULL, 
+	backup_id INTEGER NOT NULL, 
+	location VARCHAR NOT NULL, 
+	status VARCHAR NOT NULL, 
+	path VARCHAR, 
+	sha256 VARCHAR, 
+	message TEXT NOT NULL, 
+	attempts INTEGER NOT NULL, 
+	next_try_at DATETIME, 
+	created_at DATETIME, 
+	PRIMARY KEY (id), 
+	FOREIGN KEY(backup_id) REFERENCES backups (id)
+)
 ;

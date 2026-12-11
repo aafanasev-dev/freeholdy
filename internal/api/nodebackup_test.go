@@ -30,13 +30,17 @@ func TestBackupRestoreRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	gone := "node:gone"
-	envOnly := &models.Backup{ProjectID: &app.ID, Filename: "app-1.fhbak.tar", Status: "ok", HasEnv: true, CreatedAt: db.Now()}
+	set, err := core.ScopeSet(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envOnly := &models.Backup{ProjectID: &app.ID, SetID: set.ID, Filename: "app-1.fhbak.tar", Status: "ok", HasEnv: true, CreatedAt: db.Now()}
 	envOnly.Insert(s.DB)
-	remoteOnly := &models.Backup{ProjectID: &app.ID, Filename: "app-2.fhbak.tar", Status: "ok", HasVolumes: true,
-		TargetName: &gone, RemoteStatus: "ok", CreatedAt: db.Now()}
+	(&models.BackupCopy{BackupID: envOnly.ID, Location: models.CopyMain, Status: "ok"}).Insert(s.DB)
+	remoteOnly := &models.Backup{ProjectID: &app.ID, SetID: set.ID, Filename: "app-2.fhbak.tar", Status: "ok", HasVolumes: true,
+		CreatedAt: db.Now()}
 	remoteOnly.Insert(s.DB)
-	remoteOnly.LocalPresent = false
-	remoteOnly.Save(s.DB)
+	(&models.BackupCopy{BackupID: remoteOnly.ID, Location: gone, Status: "ok"}).Insert(s.DB)
 
 	restore := func(tok string, id int64, body any) (int, string) {
 		t.Helper()

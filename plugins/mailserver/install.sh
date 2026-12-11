@@ -163,7 +163,9 @@ CREDS
     echo "mailserver: credentials saved to ${CREDS_FILE}"
 fi
 
-DKIM_TXT=$(find "$CONFIG_DIR" -path '*dkim*' -name '*.txt' -exec cat {} + 2>/dev/null || true)
+# Read from inside the container: freeholdy keeps ./docker-data in named volumes, so the
+# host-side CONFIG_DIR only holds what the pre phase seeded.
+DKIM_TXT=$(docker exec "$CONTAINER" sh -c "find /tmp/docker-mailserver -path '*dkim*' -name '*.txt' -exec cat {} +" 2>/dev/null || true)
 
 echo ""
 echo "━━━  docker-mailserver plugin setup complete  ━━━"

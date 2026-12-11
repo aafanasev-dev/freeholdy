@@ -42,25 +42,32 @@ func TestNodeBackupRetentionAndFetch(t *testing.T) {
 	}
 	cfg, _ := GetBackupConfig(p)
 	target := "node:n1"
-	cfg.TargetName, cfg.KeepLocal, cfg.KeepRemote = &target, 1, 1
+	cfg.Targets, cfg.KeepLocal, cfg.KeepRemote = []string{target}, 1, 1
 	cfg.Save(conn)
 	tgt := backuptargets.Get(target)
+	set, err := ScopeSet(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(id int64) *models.Backup { b, _ := models.GetBackup(conn, set.ID, id); return b }
 
 	var rows []*models.Backup
 	for i, name := range []string{"app-v1-20260101-000000.fhbak.tar", "app-v2-20260102-000000.fhbak.tar"} {
-		path := BackupPath("app", name)
+		path := filepath.Join(SetDir(set.ID), name)
 		os.WriteFile(path, []byte(strings.Repeat(name, 100+i)), 0o644)
 		sum, _ := sha256File(path)
 		ok, remote := tgt.Upload(path, name)
 		if !ok {
 			t.Fatalf("upload: %s", remote)
 		}
-		row := &models.Backup{ProjectID: &p.ID, Filename: name, Status: "ok", SHA256: &sum, HasVolumes: true,
-			TargetName: &target, RemoteStatus: "ok", RemotePath: &remote, CreatedAt: db.Now()}
+		row := &models.Backup{ProjectID: &p.ID, SetID: set.ID, Filename: name, Status: "ok", SHA256: &sum,
+			HasVolumes: true, CreatedAt: db.Now()}
 		row.CreatedAt.Time = row.CreatedAt.Time.Add(time.Duration(i-1) * time.Hour)
 		if err := row.Insert(conn); err != nil {
 			t.Fatal(err)
 		}
+		(&models.BackupCopy{BackupID: row.ID, Location: models.CopyMain, Status: "ok"}).Insert(conn)
+		(&models.BackupCopy{BackupID: row.ID, Location: target, Status: "ok", Path: &remote}).Insert(conn)
 		rows = append(rows, row)
 	}
 	old := rows[0]
@@ -69,8 +76,8 @@ func TestNodeBackupRetentionAndFetch(t *testing.T) {
 	if err := PruneLocal(p, func(string) {}); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := models.GetBackup(conn, &p.ID, old.ID)
-	if got == nil || got.LocalPresent || fileExists(BackupPath("app", old.Filename)) {
+	got := get(old.ID)
+	if got == nil || got.LocalPresent() || fileExists(ArchivePath(old)) {
 		t.Fatalf("after PruneLocal: row=%+v", got)
 	}
 	if msg := RestoreProblem(got); msg != "" {
@@ -78,20 +85,20 @@ func TestNodeBackupRetentionAndFetch(t *testing.T) {
 	}
 
 	// Fetching it back verifies the checksum.
-	path, err := ensureLocal(p, got, func(string) {})
+	path, err := ensureLocal(got, func(string) {})
 	if err != nil || !fileExists(path) {
 		t.Fatalf("ensureLocal: %v", err)
 	}
-	if got, _ = models.GetBackup(conn, &p.ID, old.ID); !got.LocalPresent {
+	if got = get(old.ID); !got.LocalPresent() {
 		t.Fatal("row not marked local again")
 	}
 
 	// A corrupted remote copy is refused and leaves nothing behind.
 	os.Remove(path)
-	got.LocalPresent = false
-	got.Save(conn)
+	models.DeleteCopy(conn, got.Copy(models.CopyMain).ID)
+	got = get(old.ID)
 	os.WriteFile(filepath.Join(store, old.Filename), []byte("tampered"), 0o644)
-	if _, err := ensureLocal(p, got, func(string) {}); err == nil || !strings.Contains(err.Error(), "checksum") {
+	if _, err := ensureLocal(got, func(string) {}); err == nil || !strings.Contains(err.Error(), "checksum") {
 		t.Fatalf("tampered archive accepted: %v", err)
 	}
 	if fileExists(path) {
@@ -102,11 +109,16 @@ func TestNodeBackupRetentionAndFetch(t *testing.T) {
 	if err := PruneRemote(p, func(string) {}); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ = models.GetBackup(conn, &p.ID, old.ID); got != nil {
+	if got = get(old.ID); got != nil {
 		t.Fatalf("row of an archive held nowhere survived: %+v", got)
 	}
-	if got, _ = models.GetBackup(conn, &p.ID, rows[1].ID); got == nil || got.RemoteStatus != "ok" || !got.LocalPresent {
+	if got = get(rows[1].ID); got == nil || got.RemoteStatus() != "ok" || !got.LocalPresent() {
 		t.Fatalf("newest archive touched: %+v", got)
+	}
+
+	// A node holding an archive's only copy is reported as such.
+	if n, _ := models.OnlyCopiesAt(conn, target); n != 0 {
+		t.Fatalf("OnlyCopiesAt = %d, want 0 (both archives are also on main)", n)
 	}
 
 	// A destination still in use keeps its node.

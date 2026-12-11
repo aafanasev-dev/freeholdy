@@ -2740,6 +2740,8 @@ const SOURCE = {
   git:    { label: "installed from git",            path: "M5 2.5v7M5 9.5a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5zM11 6.5a1.75 1.75 0 1 0 0-3.5 1.75 1.75 0 0 0 0 3.5zM11 6.5c0 2.5-2 3-6 3.5" },
   image:  { label: "installed from a docker image", path: "M8 1.8 13.5 4.8v6.4L8 14.2 2.5 11.2V4.8zM2.5 4.8 8 7.8l5.5-3M8 7.8v6.4" },
   plugin: { label: "installed as a plugin",         path: "M3 5h2.5a1.5 1.5 0 1 1 3 0H11v2.5a1.5 1.5 0 1 1 0 3V13H3z" },
+  // BACKUP_ICON's path (that const is defined further down)
+  backup: { label: "deployed from a backup",        path: "M1.8 3h12.4v3H1.8zM2.8 6v6.5A1.5 1.5 0 0 0 4.3 14h7.4a1.5 1.5 0 0 0 1.5-1.5V6M6.3 8.8h3.4" },
 };
 const SOURCE_ORDER = Object.keys(SOURCE);
 
@@ -2769,6 +2771,17 @@ const BACKUP_ICON = "M1.8 3h12.4v3H1.8zM2.8 6v6.5A1.5 1.5 0 0 0 4.3 14h7.4a1.5 1
 // `view="tile"` draws the same card as a 360px square for the tile view: same state,
 // handlers and modals, only the layout differs (see the tile branch of the return).
 // `hasLog` (tile view) marks a project whose log pane is drawn under the grid.
+// An amber "⚠ data" chip when the server reports data at risk (ProjectResponse.warnings:
+// no volume — lost on redeploy, not backed up; external volumes / host paths — not backed
+// up). The messages are its tooltip.
+const DataWarningChip = ({ warnings }) => {
+  if (!warnings?.length) return null;
+  return (
+    <span title={warnings.map(w => "⚠ " + w.message).join("\n\n")}
+      style={{ color: C.amber, background: C.amberFill, border: `1px solid ${C.amberBd}`, fontFamily: C.ff, fontSize: "11px", letterSpacing: "0.08em", padding: "1px 7px", borderRadius: "7px", cursor: "help", whiteSpace: "nowrap" }}>⚠ data</span>
+  );
+};
+
 const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDragEnd,
                       onOperation, onRemoved, onRefresh, onDeploy, onStream, view = "list", hasLog }) => {
   const tile = view === "tile";
@@ -2782,6 +2795,7 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
   const [cmdModal, setCmdModal] = useState(false);
   const [volModal, setVolModal] = useState(null);      // null | {kind: "download"|"upload", volume}
   const [dropVolumes, setDropVolumes] = useState(true); // delete's checkbox — matches the API default
+  const [dropBackups, setDropBackups] = useState(false); // kept by default: they outlive the project as a backup set
   const cardRef = useRef(null);                        // drag image: the whole card, not the ⠿
   const volumes = project.volumes || [];
   const isCompose = project.deploy_mode === "compose";
@@ -2798,7 +2812,7 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
     try {
       // The server defaults to deleting volumes, so the flag is always explicit here —
       // what the checkbox shows is what gets sent.
-      await mkApi(token).del(`/projects/${project.name}?delete_volumes=${dropVolumes}`);
+      await mkApi(token).del(`/projects/${project.name}?delete_volumes=${dropVolumes}&delete_backups=${dropBackups}`);
       onRemoved(project.name);
     } catch (e) { alert(`Remove failed: ${e.message}`); }
     finally { setRemoving(false); setConfirm(false); }
@@ -2946,7 +2960,7 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
     if (measureRef.current) ro.observe(measureRef.current);   // web fonts landing change widths
     return () => ro.disconnect();
   }, [actionSig, typeText, project.created_at, project.last_deployed_at, gitUrl, project.git_branch,
-      project.node, isPending, isCompose, !!onDragStart]);
+      project.node, project.warnings?.length, isPending, isCompose, !!onDragStart]);
   const shown = actions.slice(0, fit.visible);
   const overflow = actions.slice(fit.visible);
   // The popover only exists while the meta is hidden; drop a stale anchor when it returns.
@@ -3002,6 +3016,7 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
                   className="fh-pulse" style={{ ...chipStyle(C.money, C.moneyFill, C.moneyBd), cursor: "pointer" }}>● log</button>
         )}
         {project.node && <span title={`Runs on node ${project.node} (proxied over WireGuard)`} style={chipStyle(C.purple, C.purpleFill, C.purpleBd)}>🖧 {project.node}</span>}
+        <DataWarningChip warnings={project.warnings} />
         {isCompose && <span style={chipStyle(C.blue, C.blueFill, C.blueBd)}>compose</span>}
         {isPending && <span style={chipStyle(C.amber, C.amberFill, C.amberBd)}>pending</span>}
       </div>
@@ -3067,6 +3082,7 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
               <span title={`Runs on node ${project.node} (proxied over WireGuard)`}
                 style={{ color: C.purple, background: C.purpleFill, border: `1px solid ${C.purpleBd}`, fontFamily: C.ff, fontSize: "11px", letterSpacing: "0.08em", padding: "1px 7px", borderRadius: "7px" }}>🖧 {project.node}</span>
             )}
+            <DataWarningChip warnings={project.warnings} />
             {isCompose && (
               <span style={{ color: C.blue, background: C.blueFill, border: `1px solid ${C.blueBd}`, fontFamily: C.ff, fontSize: "11px", letterSpacing: "0.08em", padding: "1px 7px", borderRadius: "7px" }}>compose</span>
             )}
@@ -3196,8 +3212,24 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
         <ConfirmModal
           message={`Delete "${project.name}"? This stops containers, removes images and nginx config.`}
           onConfirm={remove} onCancel={() => setConfirm(false)} loading={removing}
-          extra={volumes.length > 0 && (
-            <div style={{ marginBottom: "18px" }}>
+          extra={(volumes.length > 0 || (project.backup?.count || 0) > 0) && (
+            <div style={{ marginBottom: "18px", display: "grid", gap: "12px" }}>
+              {(project.backup?.count || 0) > 0 && (
+              <label style={{ display: "flex", alignItems: "flex-start", gap: "9px", cursor: "pointer" }}>
+                <input type="checkbox" checked={dropBackups} disabled={removing}
+                       onChange={e => setDropBackups(e.target.checked)}
+                       style={{ marginTop: "3px", accentColor: C.red }} />
+                <span style={{ color: C.txt, fontFamily: C.ff, fontSize: "13px", lineHeight: "1.6" }}>
+                  delete its {project.backup.count} backup{project.backup.count !== 1 ? "s" : ""} too
+                  <div style={{ color: dropBackups ? C.red : C.muted, fontSize: "12px", marginTop: "4px" }}>
+                    {dropBackups
+                      ? "every archive goes, here and at its destination"
+                      : "kept as a backup set of the deleted project; a new project can be deployed from it"}
+                  </div>
+                </span>
+              </label>
+              )}
+              {volumes.length > 0 && (
               <label style={{ display: "flex", alignItems: "flex-start", gap: "9px", cursor: "pointer" }}>
                 <input type="checkbox" checked={dropVolumes} disabled={removing}
                        onChange={e => setDropVolumes(e.target.checked)}
@@ -3214,6 +3246,7 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
                   </div>
                 </span>
               </label>
+              )}
             </div>
           )}
         />
@@ -3241,9 +3274,18 @@ const targetLabel = (t) => !t ? "this server" : t.startsWith("node:") ? `🖧 ${
 // The node a backup destination names ("node:box1" → "box1"); anything else — local, or an
 // rsync/ftp target from the server's .env — counts as the main machine (null).
 const nodeOfTarget = (t) => (t && t.startsWith("node:") ? t.slice(5) : null);
-// Which machine holds a project's backups: where the newest archive actually went, or — before
-// the first one — where the schedule is set to send them.
-const backupMachine = (b) => nodeOfTarget(b?.last_at ? b.last_target : b?.config?.target_name);
+// Every place a scope's archives go: home first (where they are built), then the extra
+// copy locations. An older server sends only target_name.
+const cfgLocations = (cfg) => !cfg ? [] : [cfg.home || "main", ...(cfg.targets || (cfg.target_name ? [cfg.target_name] : []))]
+  .filter((t, i, a) => t && a.indexOf(t) === i);
+// "this server + 🖧 box1", for chips and cells.
+const locationsLabel = (locs) => locs.map(targetLabel).join(" + ") || "this server";
+// Which machine holds a project's backups: the first node among where the newest archive's
+// copies are, or — before the first one — among where the config sends them.
+const backupMachine = (b) => {
+  const locs = b?.last_at ? (b.last_locations || [b.last_target]) : cfgLocations(b?.config);
+  return locs.map(nodeOfTarget).find(Boolean) || null;
+};
 // A manual-order entry's key: `project:{name}` or `backup:{name}`.
 const seqKey = (e) => `${e.kind}:${e.p.name}`;
 // Move key `from` before or after key `to` in a manual sequence; the same array back when
@@ -3271,7 +3313,7 @@ const VolumeBackupCell = ({ backup }) => {
   const cfg = b.config;
   if (autoBackupOn(cfg) && cfg.include_volumes) return (
     <div style={{ lineHeight: 1.5 }}>
-      <span style={{ color: cfg.target_name?.startsWith("node:") ? C.purple : C.txt }}>{targetLabel(cfg.target_name)}</span>
+      <span style={{ color: cfgLocations(cfg).some(nodeOfTarget) ? C.purple : C.txt }}>{locationsLabel(cfgLocations(cfg))}</span>
       <span style={{ color: C.dim }}> · {cronLabel(cfg)}</span>
       <div style={{ color: b.last_volumes_at ? C.muted : C.dim }}>
         {b.last_volumes_at ? `last ${fmtWhen(b.last_volumes_at)}` : "not run yet"}
@@ -3371,9 +3413,9 @@ const BackupCard = ({ project, token, role, onStream, onRefresh, view = "list", 
           <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "8px 12px", display: "grid", alignContent: "start", gridAutoRows: "max-content", gap: "5px" }}>
             <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px" }}>
               <span style={meta}>{b.count || 0} archive{b.count === 1 ? "" : "s"}</span>
-              {autoBackupOn(cfg) && (cfg.target_name?.startsWith("node:")
-                ? chip(targetLabel(cfg.target_name), C.purple, C.purpleFill, C.purpleBd, `automatic backups go to node ${cfg.target_name.slice(5)}`)
-                : chip(targetLabel(cfg.target_name), C.blue, C.blueFill, C.blueBd, "where automatic backups go"))}
+              {autoBackupOn(cfg) && (cfgLocations(cfg).some(nodeOfTarget)
+                ? chip(locationsLabel(cfgLocations(cfg)), C.purple, C.purpleFill, C.purpleBd, "where automatic backups are built and copied")
+                : chip(locationsLabel(cfgLocations(cfg)), C.blue, C.blueFill, C.blueBd, "where automatic backups go"))}
             </div>
             {autoBackupOn(cfg) && <span style={{ ...meta, ...ell, color: C.muted }}>⟳ {cronLabel(cfg)}</span>}
             {cfg && !autoBackupOn(cfg) && <span style={meta}>manual only</span>}
@@ -3413,9 +3455,9 @@ const BackupCard = ({ project, token, role, onStream, onRefresh, view = "list", 
             <span style={{ color: C.dim, fontFamily: C.ff, fontSize: "12px" }}>
               {b.count || 0} archive{b.count === 1 ? "" : "s"}
             </span>
-            {autoBackupOn(cfg) && (cfg.target_name?.startsWith("node:")
-              ? chip(targetLabel(cfg.target_name), C.purple, C.purpleFill, C.purpleBd, `automatic backups go to node ${cfg.target_name.slice(5)}`)
-              : chip(targetLabel(cfg.target_name), C.blue, C.blueFill, C.blueBd, "where automatic backups go"))}
+            {autoBackupOn(cfg) && (cfgLocations(cfg).some(nodeOfTarget)
+              ? chip(locationsLabel(cfgLocations(cfg)), C.purple, C.purpleFill, C.purpleBd, "where automatic backups are built and copied")
+              : chip(locationsLabel(cfgLocations(cfg)), C.blue, C.blueFill, C.blueBd, "where automatic backups go"))}
             {autoBackupOn(cfg) && <span style={{ color: C.muted, fontFamily: C.ff, fontSize: "12px" }}>⟳ {cronLabel(cfg)}</span>}
             {cfg && !autoBackupOn(cfg) && <span style={{ color: C.dim, fontFamily: C.ff, fontSize: "12px" }}>manual only</span>}
             {b.last_at && (
@@ -3455,12 +3497,7 @@ const BackupCard = ({ project, token, role, onStream, onRefresh, view = "list", 
                     <td style={td}>{fmtSize(r.size_bytes)}</td>
                     <td style={td}><BackupContents row={r} /></td>
                     <td style={td}>
-                      {r.local_present === false
-                        ? <span style={{ color: C.dim }}>not here · </span>
-                        : r.target_name && <span style={{ color: C.muted }}>here + </span>}
-                      {r.target_name
-                        ? <span style={{ color: BK_REMOTE[r.remote_status] || C.dim }}>{targetLabel(r.target_name)} · {r.remote_status}</span>
-                        : <span style={{ color: C.dim }}>this server</span>}
+                      <CopiesCell row={r} />
                     </td>
                   </tr>
                 ))}
@@ -4351,13 +4388,16 @@ const configPath = (project) =>
 
 // Pull an archive in CHUNK_SIZE pieces. Unlike a volume download there is no staging copy
 // to discard afterwards — the archive is already a file on the server.
-const fetchBackupArchive = async (api, project, row, onProgress) => {
+const fetchBackupArchive = (api, project, row, onProgress) =>
+  fetchArchive(api, backupPath(project, String(row.id), "download"), row, onProgress);
+
+// fetchArchive pulls any archive download route (project, database or backup set).
+const fetchArchive = async (api, downloadPath, row, onProgress) => {
   const parts = [];
   let offset = 0;
   const total = row.size_bytes || 0;
   for (;;) {
-    const piece = await api.bytes(
-      `${backupPath(project, String(row.id), "download")}?offset=${offset}&length=${CHUNK_SIZE}`);
+    const piece = await api.bytes(`${downloadPath}?offset=${offset}&length=${CHUNK_SIZE}`);
     if (!piece.length) break;
     parts.push(piece);
     offset += piece.length;
@@ -4382,7 +4422,359 @@ const chunkedBackupUpload = async (api, project, file, onProgress) => {
 };
 
 const BK_STATUS = { ok: C.green, creating: C.blue, error: C.red };
+
+// ── Backup sets of deleted projects ───────────────────────────────────────────
+// Deleting a project keeps its archives as an orphaned backup set (GET /backup-sets,
+// admin only). Each one gets a card after the project list: its archives, where their
+// copies are, download, and delete — one archive or the whole set (everywhere).
+const OrphanSetCard = ({ set, token, view = "list", onChanged, onDeployed }) => {
+  const [deployRow, setDeployRow] = useState(null);   // the archive "deploy" opened
+  const [rows, setRows] = useState(null);
+  const [err, setErr] = useState("");
+  const [confirm, setConfirm] = useState(null); // { row } for one archive, {} for the set
+  const [busy, setBusy] = useState(false);
+  const [transfer, setTransfer] = useState(null);
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const api = useMemo(() => mkApi(token), [token]);
+
+  const load = useCallback(async () => {
+    try {
+      const d = await api.get(`/backup-sets/${set.id}`);
+      if (alive.current) { setRows(d.backups || []); setErr(""); }
+    } catch (e) { if (alive.current) setErr(e.message); }
+  }, [api, set.id]);
+  useEffect(() => { load(); }, [load, set.count, set.last_at]);
+
+  const download = async (row) => {
+    setErr("");
+    setTransfer({ name: row.filename, done: 0, total: row.size_bytes || 0 });
+    try {
+      const blob = await fetchArchive(api, `/backup-sets/${set.id}/backups/${row.id}/download`, row,
+                                      p => setTransfer(t => ({ ...t, ...p })));
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = row.filename;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) { setErr(e.message); }
+    finally { setTransfer(null); }
+  };
+
+  const doDelete = async () => {
+    setBusy(true); setErr("");
+    try {
+      if (confirm.row) await api.del(`/backup-sets/${set.id}/backups/${confirm.row.id}?remote=true`);
+      else await api.del(`/backup-sets/${set.id}`);
+      onChanged && onChanged();
+      if (confirm.row) load();
+    } catch (e) { setErr(e.message); }
+    finally { if (alive.current) { setBusy(false); setConfirm(null); } }
+  };
+
+  const chip = (text, col, fill, bd, title) => (
+    <span title={title} style={{ color: col, background: fill, border: `1px solid ${bd}`, fontFamily: C.ff, fontSize: "11px", letterSpacing: "0.06em", padding: "1px 7px", borderRadius: "7px", whiteSpace: "nowrap" }}>{text}</span>
+  );
+  const meta = { color: C.dim, fontFamily: C.ff, fontSize: "12px" };
+  const ell = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
+  const where = (r) => (r.copies || []).filter(c => c.status === "ok").map(c => targetLabel(c.location === "main" ? "" : c.location)).join(", ") || "—";
+  const actions = [
+    { key: "remove", label: "delete set", icon: "remove", v: "dkred", busy,
+      title: "Delete every archive of this set, here and at its destinations", onClick: () => setConfirm({}) },
+  ];
+  const summary = (
+    <>
+      <span style={meta}>{set.count} archive{set.count === 1 ? "" : "s"} · {fmtSize(set.total_bytes)} here</span>
+      {set.deploy_mode && chip(set.deploy_mode, C.blue, C.blueFill, C.blueBd)}
+      {set.node && chip(`ran on 🖧 ${set.node}`, C.purple, C.purpleFill, C.purpleBd)}
+      {set.last_at && <span style={meta}>last {fmtWhen(set.last_at)}</span>}
+    </>
+  );
+  const archiveLines = rows === null ? <span style={meta}>loading archives…</span>
+    : rows.length === 0 ? <span style={meta}>no archives left</span>
+    : rows.map(r => (
+        <div key={r.id} style={{ display: "flex", alignItems: "center", gap: "8px", padding: "4px 0", borderBottom: `1px solid ${C.bd}`, fontFamily: C.ff, fontSize: "12px", color: C.muted, minWidth: 0 }}>
+          <span style={{ ...ell, flex: 1, minWidth: 0 }} title={`${r.filename} · ${r.kind} · at ${where(r)}`}>
+            <span style={{ color: C.txt }}>{r.version ? `v${r.version}` : "—"}</span>
+            {" · "}{fmtWhen(r.created_at) || "—"}{" · "}{fmtSize(r.size_bytes)}{" · "}{where(r)}
+            {r.status !== "ok" && <span style={{ color: BK_STATUS[r.status] || C.dim }}> · {r.status}</span>}
+          </span>
+          {r.has_images && onDeployed && (
+            <CellBtn v="dkgreen" icon="deploy" onClick={() => setDeployRow(r)} title="Deploy this archive as a new project">
+              {view === "tile" ? null : "deploy"}
+            </CellBtn>
+          )}
+          <CellBtn v="grey" icon="download" onClick={() => download(r)}
+                   title={r.local_present ? "Download this archive" : "Download this archive — read from the node that holds it"}>
+            {view === "tile" ? null : "download"}
+          </CellBtn>
+          <CellBtn v="dkred" icon="remove" onClick={() => setConfirm({ row: r })} title="Delete this archive everywhere">
+            {view === "tile" ? null : "delete"}
+          </CellBtn>
+        </div>
+      ));
+  const status = (
+    <>
+      {err && <Err msg={err} />}
+      {transfer && <span style={meta}>downloading {transfer.name} · {fmtSize(transfer.done)}{transfer.total ? ` / ${fmtSize(transfer.total)}` : ""}</span>}
+    </>
+  );
+  const confirmModal = confirm && (
+    <ConfirmModal loading={busy} onConfirm={doDelete} onCancel={() => setConfirm(null)}
+      message={confirm.row
+        ? `Delete archive ${confirm.row.filename} of the deleted project "${set.name}"? Its copies at other locations go too.`
+        : `Delete all ${set.count} backup(s) of the deleted project "${set.name}"? Every archive goes, here and at its destinations — nothing can deploy it again.`} />
+  ) || (deployRow && (
+    <Modal onClose={() => setDeployRow(null)} width={640}>
+      <ModalHeader title={`DEPLOY ${set.name.toUpperCase()} ${deployRow.version ? "V" + deployRow.version : ""} FROM BACKUP`} color={C.money} onClose={() => setDeployRow(null)} />
+      <BackupDeploy token={token} backupId={deployRow.id} defaultName={set.name}
+        onDeployed={d => { setDeployRow(null); onDeployed(d); }} onCancel={() => setDeployRow(null)} />
+    </Modal>
+  ));
+  const header = (
+    <>
+      <Pictogram path={BACKUP_ICON} label="backups" color={C.amber} />
+      <span style={{ ...ell, color: C.txt, fontFamily: C.ff, fontSize: "16px", fontWeight: 600, minWidth: 0 }}>{set.name}</span>
+      {chip("deleted project", C.amber, C.amberFill, C.amberBd, `the project was deleted${set.orphaned_at ? " " + fmtWhen(set.orphaned_at) : ""}; its backups were kept`)}
+    </>
+  );
+
+  if (view === "tile") {
+    return (
+      <>
+        <div style={{ width: "100%", height: TILE_SIZE, boxSizing: "border-box", background: C.s1, border: `1px dashed ${C.amberBd}`, borderRadius: "14px", overflow: "hidden", boxShadow: C.shadow, display: "flex", flexDirection: "column" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", padding: "10px 12px", background: C.s2, borderBottom: `1px solid ${C.bd}`, minWidth: 0 }}>{header}</div>
+          <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "8px 12px", display: "grid", alignContent: "start", gridAutoRows: "max-content", gap: "5px" }}>
+            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px" }}>{summary}</div>
+            {status}
+            <div style={{ borderTop: `1px solid ${C.bd}`, marginTop: "4px", paddingTop: "4px" }}>{archiveLines}</div>
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: `${TILE_GAP}px`, padding: `10px ${TILE_PAD}px`, borderTop: `1px solid ${C.bd}`, background: C.s2 }}>
+            {actions.map(a => renderAction(a, false, true))}
+          </div>
+        </div>
+        {confirmModal}
+      </>
+    );
+  }
+  return (
+    <>
+      <div style={{ background: C.s1, border: `1px dashed ${C.amberBd}`, borderRadius: "14px", marginBottom: "10px", overflow: "hidden", boxShadow: C.shadow }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", padding: "10px 14px", background: C.s2, borderBottom: `1px solid ${C.bd}`, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap", minWidth: 0 }}>{header}{summary}</div>
+          <div style={{ display: "flex", gap: "6px" }}>{actions.map(a => renderAction(a, false))}</div>
+        </div>
+        <div style={{ padding: "8px 14px", display: "grid", gap: "4px" }}>{status}{archiveLines}</div>
+      </div>
+      {confirmModal}
+    </>
+  );
+};
+// ── Deploy from backup ────────────────────────────────────────────────────────
+// A project archive becomes a new project under a name not in use (admin only). Step 1
+// picks the archive — one of any backup set, or a .fhbak.tar uploaded in pieces — and
+// POSTs …/deploy-from-backup/prepare, which answers the plan: volumes renamed for the new
+// name, what the archive did not hold, and every env file with the old name and domain
+// already replaced (each changed line listed). Step 2 reviews and edits those, then POSTs
+// …/deploy-from-backup; the restore streams like a deploy (onDeployed → InstallPane).
+// `backupId` presets the archive (OrphanSetCard's "deploy" on one archive).
+const sendBackupArchive = async (api, project, file, onProgress) => {
+  const total = file.size;
+  const uploadId = crypto.randomUUID().replace(/-/g, "");
+  onProgress && onProgress({ sent: 0, total });
+  for (let offset = 0; offset < total; offset += CHUNK_SIZE) {
+    const end = Math.min(offset + CHUNK_SIZE, total);
+    await api.raw(`/projects/${project}/backups/upload/chunk?upload_id=${uploadId}&offset=${offset}`,
+                  file.slice(offset, end));
+    onProgress && onProgress({ sent: end, total });
+  }
+  return uploadId;
+};
+
+const BackupDeploy = ({ token, backupId: presetId = null, defaultName = "", onDeployed, onCancel }) => {
+  const api = useMemo(() => mkApi(token), [token]);
+  const [name, setName] = useState(defaultName);
+  const [srcKind, setSrcKind] = useState("archive");   // archive | upload
+  const [sets, setSets] = useState([]);
+  const [setId, setSetId] = useState("");
+  const [archives, setArchives] = useState([]);
+  const [backupId, setBackupId] = useState(presetId ? String(presetId) : "");
+  const [file, setFile] = useState(null);
+  const nodes = useNodes(token);
+  const [node, setNode] = useState("");
+  const [plan, setPlan] = useState(null);
+  const [envs, setEnvs] = useState({});           // scope → edited text
+  const [deleteDead, setDeleteDead] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (presetId) return;
+    api.get("/backup-sets").then(d => setSets((d.sets || []).filter(s => s.kind === "project" && s.count > 0)))
+      .catch(e => setError(e.message));
+  }, [api, presetId]);
+  useEffect(() => {
+    if (!setId) { setArchives([]); return; }
+    api.get(`/backup-sets/${setId}`).then(d => {
+      const ok = (d.backups || []).filter(b => b.status === "ok" && b.has_images !== false);
+      setArchives(ok); setBackupId(ok[0] ? String(ok[0].id) : "");
+      if (!name.trim()) setName(`${d.name}-restored`);
+    }).catch(e => setError(e.message));
+  }, [api, setId]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  const prepare = async () => {
+    const n = name.trim();
+    if (!n) return setError("Project name is required");
+    setError(""); setBusy(true); setProgress(null);
+    try {
+      const body = node ? { node } : {};
+      if (srcKind === "upload") {
+        if (!file) throw new Error("Select an archive file first");
+        body.upload_id = await sendBackupArchive(api, n, file, setProgress);
+      } else {
+        if (!backupId) throw new Error("Select an archive first");
+        body.backup_id = Number(backupId);
+      }
+      const p = await api.post(`/projects/${n}/deploy-from-backup/prepare`, body);
+      const e = {};
+      for (const r of [...(p.env || []), ...(p.plugin_env ? [p.plugin_env] : [])]) e[r.scope] = r.content;
+      setEnvs(e); setPlan(p); setDeleteDead(false);
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); setProgress(null); }
+  };
+
+  const deploy = async () => {
+    setError(""); setBusy(true);
+    try {
+      const { ".env": pluginEnv, ...env } = envs;
+      const data = await api.post(`/projects/${plan.project}/deploy-from-backup`, {
+        restore_id: plan.restore_id, env, ...(pluginEnv !== undefined ? { plugin_env: pluginEnv } : {}),
+        delete_dead_project: deleteDead,
+      });
+      const projects = await api.get("/projects/");
+      const project = projects.find(x => x.name === data.project) || { name: data.project };
+      onDeployed({ project, job: data.job, ws_path: data.ws_path });
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+
+  const meta = { color: C.dim, fontFamily: C.ff, fontSize: "12px" };
+  const sel = { width: "100%", background: C.s2, color: C.txt, border: `1px solid ${C.bd}`, borderRadius: "10px", padding: "8px 10px", fontFamily: C.ff, fontSize: "14px" };
+  const scopeLabel = (s) => s === ".env" ? ".env (compose interpolation, plugin settings)" : s ? `service ${s}` : "project env";
+
+  if (plan) {
+    const reviews = [...(plan.env || []), ...(plan.plugin_env ? [plan.plugin_env] : [])];
+    return (
+      <div style={{ display: "grid", gap: "12px" }}>
+        <div style={{ color: C.txt, fontFamily: C.ff, fontSize: "14px" }}>
+          <b>{plan.source_project}</b>{plan.source_version ? ` v${plan.source_version}` : ""} → new project <b style={{ color: C.blue }}>{plan.project}</b>
+          <span style={meta}> · {plan.deploy_mode} · {fmtSize(plan.archive_bytes)} · backed up {fmtWhen(plan.source_created_at)}{plan.node ? ` · on 🖧 ${plan.node}` : ""}</span>
+        </div>
+        {plan.volumes.length > 0 && (
+          <Field label="VOLUMES">
+            {plan.volumes.map(v => (
+              <div key={v.from} style={{ fontFamily: C.mono, fontSize: "12px", color: C.muted }}>
+                {v.from} → <span style={{ color: C.green }}>{v.to || `matched by mount path ${v.label}`}</span> <span style={meta}>{fmtSize(v.bytes)}</span>
+              </div>
+            ))}
+          </Field>
+        )}
+        {(plan.skipped || []).map((s, i) => <div key={i} style={{ ...meta, color: C.amber }}>⚠ not in the archive: {s.message || JSON.stringify(s)}</div>)}
+        {(plan.notes || []).map((n, i) => <div key={i} style={meta}>· {n}</div>)}
+        {reviews.map(r => (
+          <Field key={r.scope} label={`${scopeLabel(r.scope).toUpperCase()} · ${r.changes.length ? `${r.changes.length} LINE(S) REWRITTEN` : "UNCHANGED"}`}>
+            {r.changes.map(c => (
+              <div key={c.line} style={{ fontFamily: C.mono, fontSize: "12px", marginBottom: "2px" }}>
+                <div style={{ color: C.red }}>- {c.before}</div><div style={{ color: C.green }}>+ {c.after}</div>
+              </div>
+            ))}
+            <TextArea value={envs[r.scope] ?? ""} onChange={t => setEnvs(e => ({ ...e, [r.scope]: t }))} rows={Math.min(14, Math.max(4, (envs[r.scope] || "").split("\n").length + 1))} />
+          </Field>
+        ))}
+        {plan.dead_node_project && (
+          <label style={{ display: "flex", alignItems: "flex-start", gap: "8px", cursor: "pointer", fontFamily: C.ff, fontSize: "13px", color: C.txt }}>
+            <input type="checkbox" checked={deleteDead} onChange={e => setDeleteDead(e.target.checked)} style={{ accentColor: C.money, marginTop: "2px" }} />
+            <span>Delete project "{plan.dead_node_project.name}" on node {plan.dead_node_project.node} ({plan.dead_node_project.status})
+              <span style={{ ...meta, display: "block" }}>Its node is not connected. Its backups are kept; what is left on the node is not cleaned up.</span></span>
+          </label>
+        )}
+        <Err msg={error} />
+        <div style={{ display: "flex", gap: "8px", justifyContent: "flex-end" }}>
+          <Btn v="ghost" onClick={() => { setPlan(null); setError(""); }} disabled={busy}>back</Btn>
+          <Btn v="primary" onClick={deploy} busy={busy}>deploy {plan.project}</Btn>
+        </div>
+      </div>
+    );
+  }
+
+  const tab = (k, label) => (
+    <button onClick={() => { setSrcKind(k); setError(""); }} style={{ flex: 1, padding: "8px", borderRadius: "10px", cursor: "pointer", fontFamily: C.ff, fontSize: "13px",
+      background: srcKind === k ? C.moneyFill : C.s2, color: srcKind === k ? C.money : C.muted, border: `1px solid ${srcKind === k ? C.moneyBd : C.bd}` }}>{label}</button>
+  );
+  return (
+    <div style={{ display: "grid", gap: "12px" }}>
+      <Field label="NEW PROJECT NAME (must not exist yet)">
+        <TextIn value={name} onChange={setName} placeholder="myapp-restored" />
+        <div style={{ ...meta, marginTop: "5px" }}>
+          volumes, env and subdomains are renamed for it · served at <span style={{ color: C.blue }}>https://{name.trim().toLowerCase() || "myapp"}.{DOMAIN}</span>
+        </div>
+      </Field>
+      {!presetId && <div style={{ display: "flex", gap: "8px" }}>{tab("archive", "a stored archive")}{tab("upload", "upload a .fhbak.tar")}</div>}
+      {!presetId && srcKind === "archive" && (
+        <>
+          <Field label="BACKUP SET">
+            <select value={setId} onChange={e => setSetId(e.target.value)} style={sel}>
+              <option value="">— pick a project's backups —</option>
+              {sets.map(s => <option key={s.id} value={s.id}>{s.name}{s.orphaned ? " (deleted project)" : ""} · {s.count} archive(s)</option>)}
+            </select>
+          </Field>
+          {setId && (
+            <Field label="ARCHIVE">
+              <select value={backupId} onChange={e => setBackupId(e.target.value)} style={sel}>
+                {archives.length === 0 && <option value="">no archive with images</option>}
+                {archives.map(b => <option key={b.id} value={b.id}>{b.version ? `v${b.version}` : "—"} · {fmtWhen(b.created_at)} · {fmtSize(b.size_bytes)}{b.local_present ? "" : " · on another location"}</option>)}
+              </select>
+            </Field>
+          )}
+        </>
+      )}
+      {srcKind === "upload" && (
+        <label style={{ display: "block", border: `2px dashed ${C.bdB}`, borderRadius: "14px", padding: "14px", textAlign: "center", background: C.s1, cursor: "pointer", fontFamily: C.ff, fontSize: "13px", color: file ? C.txt : C.muted }}>
+          <input type="file" accept=".tar,.fhbak.tar" onChange={e => setFile(e.target.files[0] || null)} style={{ display: "none" }} />
+          {file ? `${file.name} · ${fmtSize(file.size)}` : "pick a backup archive (.fhbak.tar)"}
+        </label>
+      )}
+      <TargetPicker nodes={nodes} value={node} onChange={setNode}
+        note="The new project runs on that machine; the archive is loaded there." />
+      <ProgressBar progress={progress} />
+      <Err msg={error} />
+      <div style={{ display: "flex", gap: "8px", justifyContent: "flex-end" }}>
+        {onCancel && <Btn v="ghost" onClick={onCancel} disabled={busy}>cancel</Btn>}
+        <Btn v="primary" onClick={prepare} busy={busy}>review</Btn>
+      </div>
+    </div>
+  );
+};
+
 const BK_REMOTE = { ok: C.green, pending: C.blue, error: C.red, none: C.dim, pruned: C.dim };
+
+// Where an archive's bytes are: one entry per copy (backup_copies), "this server" for
+// main, colored by the copy's status; a failed copy carries its message as a tooltip.
+const CopiesCell = ({ row }) => {
+  const copies = row.copies || [];
+  if (!copies.length) return <span style={{ color: C.dim }}>—</span>;
+  return (
+    <span style={{ display: "inline-flex", flexWrap: "wrap", gap: "4px 8px" }}>
+      {copies.map(c => (
+        <span key={c.location} title={c.message || `${c.location}: ${c.status}`}
+              style={{ color: BK_REMOTE[c.status] || C.dim, whiteSpace: "nowrap" }}>
+          {c.location === "main" ? "this server" : targetLabel(c.location)}{c.status !== "ok" ? ` · ${c.status}` : ""}
+        </span>
+      ))}
+    </span>
+  );
+};
 
 // Every FreeholdyNode is a backup destination named `node:<name>`; group them apart from
 // the .env ones in the pickers and mark the ones that are not answering.
@@ -4582,14 +4974,33 @@ const BackupsPanel = ({ token, projects = [], role, onCancel, onStream, fixedSco
     finally { setBusy(b => ({ ...b, config: false })); }
   };
 
+  // Tests every configured copy location (main needs no test).
   const testTarget = async () => {
-    if (!config?.target_name) return;
+    const names = (config?.targets || []).filter(t => t !== "main");
+    if (!names.length) return;
     setError(""); setOk(""); setBusy(b => ({ ...b, test: true }));
-    try {
-      const d = await client.post(`/backups/targets/${config.target_name}/test`);
-      if (d.status === "ok") setOk(d.message); else setError(d.message);
-    } catch (e) { setError(e.message); }
-    finally { setBusy(b => ({ ...b, test: false })); }
+    const oks = [], errs = [];
+    for (const n of names) {
+      try {
+        const d = await client.post(`/backups/targets/${encodeURIComponent(n)}/test`);
+        (d.status === "ok" ? oks : errs).push(`${n}: ${d.message}`);
+      } catch (e) { errs.push(`${n}: ${e.message}`); }
+    }
+    if (oks.length) setOk(oks.join("\n"));
+    if (errs.length) setError(errs.join("\n"));
+    setBusy(b => ({ ...b, test: false }));
+  };
+  // The extra copy locations: the declared targets and nodes, plus this server when the
+  // archives are built on a node; never the home itself.
+  const copyChoices = config ? [
+    ...(config.home && config.home !== "main" ? [{ name: "main", label: "this server" }] : []),
+    ...targets.filter(t => t.name !== config.home).map(t => ({
+      name: t.name, label: t.type === "node" ? `node · ${t.host}${t.online === false ? " (offline)" : ""}` : `${t.name} — ${t.type} · ${t.host}`,
+    })),
+  ] : [];
+  const toggleCopy = (name, on) => {
+    const cur = config.targets || [];
+    saveConfig({ targets: on ? [...cur, name] : cur.filter(t => t !== name) });
   };
 
   const TH = ({ children, right }) => (
@@ -4646,8 +5057,9 @@ const BackupsPanel = ({ token, projects = [], role, onCancel, onStream, fixedSco
           {isAdmin && targets.length > 0 && (
             <Field label="SEND TO" style={{ flex: "0 1 220px" }}>
               <select value={sendTo} onChange={e => setSendTo(e.target.value)} style={sel}>
-                <option value="">{config?.target_name ? `default (${config.target_name})` : "default (local only)"}</option>
-                <option value="__local__">this server only</option>
+                <option value="">default ({locationsLabel(cfgLocations(config))})</option>
+                <option value="__local__">{config?.home && config.home !== "main" ? "its node only" : "this server only"}</option>
+                {config?.home && config.home !== "main" && <option value="main">its node + this server</option>}
                 <TargetOptions targets={targets} />
               </select>
             </Field>
@@ -4672,7 +5084,8 @@ const BackupsPanel = ({ token, projects = [], role, onCancel, onStream, fixedSco
           <div style={{ marginBottom: "12px" }}>
             {check("include this project's volumes", withVolumes, setWithVolumes,
                    "volumes are captured as they are right now — docker keeps no per-version volume state, " +
-                   "so backing up an older version pairs that version's image with today's data")}
+                   "so backing up an older version pairs that version's image with today's data. " +
+                   "The project's containers are stopped while the volumes are archived, then started again")}
           </div>
         )}
 
@@ -4719,15 +5132,7 @@ const BackupsPanel = ({ token, projects = [], role, onCancel, onStream, fixedSco
                     <td style={td}>{fmtSize(b.size_bytes)}</td>
                     <td style={td}><BackupContents row={b} /></td>
                     <td style={td}>
-                      {b.local_present === false
-                        ? <span title="pruned from this server — a restore fetches it back"
-                                style={{ color: C.dim, marginRight: "6px" }}>not here ·</span>
-                        : b.target_name && <span style={{ color: C.muted, marginRight: "6px" }}>here +</span>}
-                      {b.target_name
-                        ? <span style={{ color: BK_REMOTE[b.remote_status] || C.dim }}>
-                            {b.target_name} · {b.remote_status}
-                          </span>
-                        : <span style={{ color: C.dim }}>local only</span>}
+                      <CopiesCell row={b} />
                     </td>
                     <td style={{ ...td, textAlign: "right" }}>
                       <span style={{ color: BK_STATUS[b.status] || C.dim, fontSize: "12px", marginRight: "8px" }}>
@@ -4742,9 +5147,9 @@ const BackupsPanel = ({ token, projects = [], role, onCancel, onStream, fixedSco
                             : "Put this archive's volumes (and env) back into the running project",
                           onClick: () => { setRestoreEnv(!!b.has_env); setRestoring(b); } },
                         { key: "download", icon: "↓", label: "download", color: C.blue,
-                          disabled: b.status !== "ok" || !!transfer || b.local_present === false,
+                          disabled: b.status !== "ok" || !!transfer,
                           title: b.local_present === false
-                            ? `Only ${b.target_name} holds this archive now — restore fetches it back`
+                            ? "Fetch this archive to your machine — read from the node that holds it"
                             : "Fetch this archive to your machine",
                           onClick: () => download(b) },
                         isAdmin && { key: "delete", icon: "🗑", label: "delete", color: C.red,
@@ -4834,19 +5239,33 @@ const BackupsPanel = ({ token, projects = [], role, onCancel, onStream, fixedSco
             )}
 
             <div style={{ display: "flex", gap: "10px", alignItems: "flex-end", flexWrap: "wrap" }}>
-              <Field label="DESTINATION" style={{ flex: "1 1 200px" }}>
-                <select value={config.target_name || ""}
-                        onChange={e => saveConfig({ target_name: e.target.value })} style={sel}>
-                  <option value="">local only</option>
-                  <TargetOptions targets={targets} />
-                </select>
+              {config.node && (
+                <Field label="BUILT AND KEPT ON" style={{ flex: "1 1 180px" }}>
+                  <select value={config.home_setting === "main" ? "main" : ""}
+                          onChange={e => saveConfig({ home: e.target.value })} style={sel}>
+                    <option value="">its node · {config.node} (images and volumes stay there)</option>
+                    <option value="main">this server</option>
+                  </select>
+                </Field>
+              )}
+              <Field label="COPIES TO" style={{ flex: "1 1 240px" }}>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 14px", padding: "6px 0" }}>
+                  {copyChoices.length === 0 && <span style={{ color: C.dim, fontFamily: C.ff, fontSize: "13px" }}>no other location</span>}
+                  {copyChoices.map(c => (
+                    <label key={c.name} style={{ display: "flex", alignItems: "center", gap: "6px", cursor: "pointer", fontFamily: C.ff, fontSize: "13px", color: C.txt }}>
+                      <input type="checkbox" checked={(config.targets || []).includes(c.name)} disabled={busy.config}
+                             onChange={e => toggleCopy(c.name, e.target.checked)} style={{ accentColor: C.money }} />
+                      {c.label}
+                    </label>
+                  ))}
+                </div>
               </Field>
-              <Field label="KEEP HERE" style={{ flex: "0 1 110px" }}>
+              <Field label={config.home && config.home !== "main" ? "KEEP ON NODE" : "KEEP HERE"} style={{ flex: "0 1 110px" }}>
                 <TextIn value={String(config.keep_local ?? "")}
                         onChange={v => setConfig(c => ({ ...c, keep_local: v }))}
                         placeholder="5" />
               </Field>
-              <Field label="KEEP THERE" style={{ flex: "0 1 110px" }}>
+              <Field label="KEEP AT EACH COPY" style={{ flex: "0 1 130px" }}>
                 <TextIn value={String(config.keep_remote ?? "")}
                         onChange={v => setConfig(c => ({ ...c, keep_remote: v }))}
                         placeholder="0 = all" />
@@ -4858,8 +5277,8 @@ const BackupsPanel = ({ token, projects = [], role, onCancel, onStream, fixedSco
                 if (!Number.isInteger(kr) || kr < 0) return setError("keep there must be a whole number ≥ 0");
                 saveConfig({ keep_local: kl, keep_remote: kr });
               }}>save retention</Btn>
-              {config.target_name && (
-                <Btn v="ghost" busy={busy.test} onClick={testTarget}>test destination</Btn>
+              {(config.targets || []).some(t => t !== "main") && (
+                <Btn v="ghost" busy={busy.test} onClick={testTarget}>test destinations</Btn>
               )}
             </div>
 
@@ -5188,6 +5607,15 @@ const Dashboard = ({ token, onLogout }) => {
 
   const role = me?.role || "admin";
   const isAdmin = role !== "guest";
+  // Backup sets of deleted projects (admin only): refetched whenever the project list is,
+  // which is what a delete that kept its backups triggers.
+  const [orphanSets, setOrphanSets] = useState([]);
+  const fetchOrphanSets = useCallback(async () => {
+    if (!isAdmin) { setOrphanSets([]); return; }
+    try { setOrphanSets(((await client.get("/backup-sets")).sets || []).filter(x => x.orphaned)); }
+    catch { setOrphanSets([]); } // an older server has no /backup-sets
+  }, [client, isAdmin]);
+  useEffect(() => { fetchOrphanSets(); }, [fetchOrphanSets, projects]);
 
   // ── Self-update ───────────────────────────────────────────────────────────
   // Polled every 15 min, every 2 s while an update runs. The service is stopped mid-update,
@@ -5358,7 +5786,7 @@ const Dashboard = ({ token, onLogout }) => {
   const projectsView = !showTokens && !showDeploy && !showPlugins && !showNodes;
   const sectionTitle = showTokens ? "Tokens"
     : showNodes ? "Nodes"
-    : showDeploy ? `Deploy from ${{ files: "folder", git: "git", image: "image" }[deployMode]}`
+    : showDeploy ? `Deploy from ${{ files: "folder", git: "git", image: "image", backup: "backup" }[deployMode]}`
     : showPlugins ? "Plugins"
     : `Projects (${projects.length})`;
 
@@ -5562,7 +5990,8 @@ const Dashboard = ({ token, onLogout }) => {
             <NavGroup label="DEPLOY">
               {[["files", "From folder", "Upload files or a folder — a Dockerfile or docker-compose.yml is detected and deployed"],
                 ["git", "From git", "Clone a git repository and deploy it; redeploy later from the same origin"],
-                ["image", "From image", "Upload a docker image archive (docker save) and run it"]].map(([m, label, title]) => (
+                ["image", "From image", "Upload a docker image archive (docker save) and run it"],
+                ["backup", "From backup", "Create a new project from a backup archive: images, volumes and env, renamed for the new name"]].map(([m, label, title]) => (
                 <NavItem key={m} icon={<NavIcon path={SOURCE[m === "files" ? "folder" : m].path} />} label={label}
                   active={showDeploy && deployMode === m} title={title}
                   onClick={() => { showOnly(setShowDeploy); setDeployMode(m); setRailOpen(false); }} />
@@ -5626,7 +6055,16 @@ const Dashboard = ({ token, onLogout }) => {
 
         {/* Content */}
         <div style={{ maxWidth: 1260, margin: "0 auto", padding: "18px 22px" }}>
-          {showDeploy && (
+          {showDeploy && deployMode === "backup" && (
+            <div style={{ background: C.s1, border: `1px solid ${C.bd}`, borderRadius: "14px", padding: "18px", marginBottom: "12px", boxShadow: C.shadow }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "14px" }}>
+                <span style={{ color: C.txt, fontFamily: C.ff, fontSize: "13px", letterSpacing: "0.1em", fontWeight: 600 }}>DEPLOY FROM A BACKUP</span>
+                <Btn v="ghost" sm onClick={() => showOnly()}>✕</Btn>
+              </div>
+              <BackupDeploy token={token} onDeployed={handleInstalled} />
+            </div>
+          )}
+          {showDeploy && deployMode !== "backup" && (
             <DeployForm key={deployMode} token={token} mode={deployMode}
               onDeployed={handleInstalled}
               onSynced={() => { showOnly(); fetchProjects(); }}
@@ -5776,6 +6214,20 @@ const Dashboard = ({ token, onLogout }) => {
                 );
               })}
             </>)
+          )}
+
+          {projectsView && !loading && orphanSets.length > 0 && (
+            <>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", margin: "18px 0 8px", color: C.amber, fontFamily: C.ff, fontSize: "12px", letterSpacing: "0.08em", fontWeight: 600 }}>
+                <span>BACKUPS OF DELETED PROJECTS</span>
+                <span style={{ flex: 1, height: 1, background: C.bd }} />
+              </div>
+              {tiles ? (
+                <div style={{ display: "grid", gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${TILE_SIZE}px), ${TILE_SIZE}px))`, gap: "12px", alignItems: "start" }}>
+                  {orphanSets.map(x => <OrphanSetCard key={x.id} view="tile" set={x} token={token} onChanged={fetchOrphanSets} onDeployed={handleInstalled} />)}
+                </div>
+              ) : orphanSets.map(x => <OrphanSetCard key={x.id} set={x} token={token} onChanged={fetchOrphanSets} onDeployed={handleInstalled} />)}
+            </>
           )}
 
           {/* Logs whose card is not on screen — a stream started while another panel is up,

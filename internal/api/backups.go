@@ -15,6 +15,7 @@ import (
 	"github.com/aafanasev-dev/freeholdy/internal/core"
 	"github.com/aafanasev-dev/freeholdy/internal/cron"
 	"github.com/aafanasev-dev/freeholdy/internal/db"
+	"github.com/aafanasev-dev/freeholdy/internal/host"
 	"github.com/aafanasev-dev/freeholdy/internal/jobs"
 	"github.com/aafanasev-dev/freeholdy/internal/models"
 	"github.com/aafanasev-dev/freeholdy/internal/services/backuptargets"
@@ -94,7 +95,17 @@ type backupInfo struct {
 	RemotePath   *string  `json:"remote_path"`
 	CreatedAt    *db.Time `json:"created_at"`
 	// LocalPresent is false when only the target still holds the archive.
-	LocalPresent bool `json:"local_present"`
+	LocalPresent bool       `json:"local_present"`
+	SetID        int64      `json:"set_id"`
+	Copies       []copyInfo `json:"copies" doc:"Where the archive's bytes are: main (this server), node:<name> or a .env target"`
+}
+
+type copyInfo struct {
+	Location  string   `json:"location"`
+	Status    string   `json:"status"`
+	Path      *string  `json:"path"`
+	Message   string   `json:"message"`
+	CreatedAt *db.Time `json:"created_at"`
 }
 
 type backupsOut struct {
@@ -119,7 +130,11 @@ type backupConfigOut struct {
 	OnDeploy       bool     `json:"on_deploy"`
 	KeepLocal      int      `json:"keep_local"`
 	KeepRemote     int      `json:"keep_remote"`
-	TargetName     *string  `json:"target_name"`
+	TargetName     *string  `json:"target_name" doc:"The first of targets (the single destination of older clients)"`
+	Targets        []string `json:"targets" doc:"Locations that get a copy besides home: node:<name>, a .env target, or main"`
+	HomeSetting    *string  `json:"home_setting" doc:"main, node, or null = the project's node when it runs on one"`
+	Home           string   `json:"home" doc:"Where archives are built and kept to keep_local: main or node:<name>"`
+	Node           *string  `json:"node" doc:"The node the project runs on (null = this server): what home 'node' means"`
 	IncludeVolumes bool     `json:"include_volumes"`
 	LastRunAt      *db.Time `json:"last_run_at"`
 	LastStatus     *string  `json:"last_status"`
@@ -130,17 +145,19 @@ type createBackupBody struct {
 	Version        *int    `json:"version"`
 	IncludeVolumes *bool   `json:"include_volumes"`
 	Upload         *bool   `json:"upload"`
-	Target         *string `json:"target,omitempty" doc:"Send this archive to this target instead of the configured one ('' = keep it local; admin only)"`
+	Target         *string `json:"target,omitempty" doc:"Copy this archive to this one location instead of the configured targets ('' = keep it at home only; admin only)"`
 }
 
 type setBackupConfigBody struct {
-	Enabled        *bool   `json:"enabled"`
-	ScheduleCron   *string `json:"schedule_cron"`
-	OnDeploy       *bool   `json:"on_deploy"`
-	KeepLocal      *int    `json:"keep_local"`
-	KeepRemote     *int    `json:"keep_remote"`
-	TargetName     *string `json:"target_name"`
-	IncludeVolumes *bool   `json:"include_volumes"`
+	Enabled        *bool     `json:"enabled"`
+	ScheduleCron   *string   `json:"schedule_cron"`
+	OnDeploy       *bool     `json:"on_deploy"`
+	KeepLocal      *int      `json:"keep_local"`
+	KeepRemote     *int      `json:"keep_remote"`
+	TargetName     *string   `json:"target_name" doc:"Older clients: one destination ('' = none); replaces targets"`
+	Targets        *[]string `json:"targets,omitempty" doc:"Every location that gets a copy besides home"`
+	Home           *string   `json:"home,omitempty" doc:"main, node (the project's node), or '' = automatic"`
+	IncludeVolumes *bool     `json:"include_volumes"`
 }
 
 func (b *setBackupConfigBody) validate() error {
@@ -165,12 +182,25 @@ func (s *Server) backupInfo(row *models.Backup) backupInfo {
 	out := backupInfo{ID: row.ID, Version: row.Version, Kind: row.Kind, Imported: row.Imported, Filename: row.Filename,
 		SizeBytes: row.SizeBytes, SHA256: row.SHA256, HasImages: row.HasImages, HasVolumes: row.HasVolumes,
 		HasEnv: row.HasEnv, HasProject: row.HasProject, Status: row.Status, Message: row.Message,
-		TargetName: row.TargetName, RemoteStatus: row.RemoteStatus, RemotePath: row.RemotePath,
-		LocalPresent: row.LocalPresent}
+		TargetName: row.TargetName(), RemoteStatus: row.RemoteStatus(), LocalPresent: row.LocalPresent(),
+		SetID: row.SetID, Copies: []copyInfo{}}
+	if rc := row.Remote(); rc != nil {
+		out.RemotePath = rc.Path
+	}
+	for _, c := range row.Copies {
+		ci := copyInfo{Location: c.Location, Status: c.Status, Path: c.Path, Message: c.Message}
+		if c.CreatedAt.Valid() {
+			t := c.CreatedAt
+			ci.CreatedAt = &t
+		}
+		out.Copies = append(out.Copies, ci)
+	}
 	if row.ProjectID != nil {
 		if p, _ := models.GetProjectByID(s.DB, *row.ProjectID); p != nil {
 			out.Project = &p.Name
 		}
+	} else if set, _ := models.GetBackupSet(s.DB, row.SetID); set != nil && set.Kind == models.SetProject {
+		out.Project = &set.Name // a deleted project's set keeps the name it had
 	}
 	if row.CreatedAt.Valid() {
 		t := row.CreatedAt
@@ -194,7 +224,7 @@ func (s *Server) backupsResponse(p *models.Project) (*body[backupsOut], error) {
 	out := backupsOut{Project: scopeProjectName(p), Backups: []backupInfo{}, Enabled: backupsEnabled(s.DB, p)}
 	for _, r := range rows {
 		out.Backups = append(out.Backups, s.backupInfo(r))
-		if r.SizeBytes != nil && r.LocalPresent { // what this server's disk holds
+		if r.SizeBytes != nil && r.LocalPresent() { // what this server's disk holds
 			out.TotalBytes += *r.SizeBytes
 		}
 	}
@@ -207,7 +237,8 @@ func (s *Server) configResponse(p *models.Project) (*body[backupConfigOut], erro
 		return nil, err
 	}
 	out := backupConfigOut{Project: scopeProjectName(p), Enabled: c.Enabled, ScheduleCron: c.ScheduleCron,
-		OnDeploy: c.OnDeploy, KeepLocal: c.KeepLocal, KeepRemote: c.KeepRemote, TargetName: c.TargetName,
+		OnDeploy: c.OnDeploy, KeepLocal: c.KeepLocal, KeepRemote: c.KeepRemote, TargetName: c.TargetName(),
+		Targets: nonNilStrings(c.Targets), HomeSetting: c.Home, Home: core.HomeLocation(p, c), Node: projectNodeName(p),
 		IncludeVolumes: c.IncludeVolumes, LastStatus: c.LastStatus, LastMessage: c.LastMessage}
 	if c.LastRunAt.Valid() {
 		t := c.LastRunAt
@@ -236,13 +267,43 @@ func (s *Server) applyConfig(p *models.Project, b *setBackupConfigBody) (*body[b
 	if b.KeepRemote != nil {
 		c.KeepRemote = *b.KeepRemote
 	}
+	var targets *[]string
 	if b.TargetName != nil {
-		name := strings.TrimSpace(*b.TargetName)
-		if name != "" && backuptargets.Get(name) == nil {
-			return nil, Err(http.StatusBadRequest, fmt.Sprintf(
-				"No backup target '%s' is declared in the server's .env — see GET /backups/targets for the configured destinations", name))
+		t := []string{}
+		if name := strings.TrimSpace(*b.TargetName); name != "" {
+			t = []string{name}
 		}
-		c.TargetName = optStr(name)
+		targets = &t
+	}
+	if b.Targets != nil {
+		targets = b.Targets
+	}
+	if targets != nil {
+		var clean []string
+		for _, name := range *targets {
+			if name = strings.TrimSpace(name); name == "" {
+				continue
+			}
+			if name != models.CopyMain && backuptargets.Get(name) == nil {
+				return nil, Err(http.StatusBadRequest, fmt.Sprintf(
+					"No backup target '%s' — see GET /backups/targets for the configured destinations and nodes", name))
+			}
+			clean = append(clean, name)
+		}
+		c.Targets = core.ExtraTargets(clean, "")
+	}
+	if b.Home != nil {
+		switch h := strings.TrimSpace(*b.Home); h {
+		case "":
+			c.Home = nil
+		case core.HomeMain, core.HomeNode:
+			if p == nil && h == core.HomeNode {
+				return nil, Err(http.StatusBadRequest, "The freeholdy database is always backed up on this server")
+			}
+			c.Home = &h
+		default:
+			return nil, Err(http.StatusBadRequest, fmt.Sprintf("home must be 'main', 'node' or '' (automatic), not '%s'", h))
+		}
 	}
 	if b.IncludeVolumes != nil {
 		c.IncludeVolumes = *b.IncludeVolumes
@@ -268,6 +329,24 @@ func (s *Server) launchBackup(p *models.Project, b *createBackupBody) (*body[bac
 	var pid *int64
 	if p != nil {
 		pid = &p.ID
+		// The backup stops the project while it archives the volumes: not during a deploy.
+		if job := jobs.Get(core.ProjectJobKey(p)); job != nil && job.Status() == jobs.Running {
+			return nil, Err(http.StatusConflict, fmt.Sprintf(
+				"Project '%s' is busy with a %s job — back it up when it finishes", p.Name, job.Operation))
+		}
+		// A quick check on what is already known (cached volume sizes); the job checks
+		// again with every size measured.
+		withVols := true
+		if cfg, _ := core.GetBackupConfig(p); cfg != nil {
+			withVols = cfg.IncludeVolumes
+		}
+		if b.IncludeVolumes != nil {
+			withVols = *b.IncludeVolumes
+		}
+		need := core.EstimateBackupBytes(p, nil, withVols, false)
+		if err := core.EnsureFree(host.LocalHost(), core.BackupsRoot(), 2*need); err != nil {
+			return nil, err
+		}
 	}
 	if _, err := core.CreateBackup(pid, "manual", b.Version, b.IncludeVolumes, b.Upload, b.Target); err != nil {
 		var ve *core.ValueError
@@ -298,11 +377,7 @@ func (s *Server) launchBackup(p *models.Project, b *createBackupBody) (*body[bac
 }
 
 func (s *Server) scopedBackup(p *models.Project, id int64) (*models.Backup, error) {
-	var pid *int64
-	if p != nil {
-		pid = &p.ID
-	}
-	row, err := models.GetBackup(s.DB, pid, id)
+	row, err := core.GetScopeBackup(p, id)
 	if err != nil {
 		return nil, err
 	}
@@ -321,25 +396,9 @@ type deleteBackupOut struct {
 	Details []string `json:"details"`
 }
 
-func (s *Server) deleteBackup(p *models.Project, row *models.Backup, remote bool) (*body[deleteBackupOut], error) {
-	var details []string
-	path := core.BackupPath(core.ScopeName(p), row.Filename)
-	if err := os.Remove(path); err == nil {
-		details = append(details, "removed "+row.Filename)
-	} else {
-		details = append(details, row.Filename+" was already gone from disk")
-	}
-	if remote && models.Deref(row.TargetName) != "" && row.RemoteStatus == "ok" {
-		target := backuptargets.Get(*row.TargetName)
-		if target == nil {
-			details = append(details, fmt.Sprintf("target '%s' is no longer declared — remote copy kept", *row.TargetName))
-		} else if success, msg := target.DeleteRemote(row.Filename); success {
-			details = append(details, msg)
-		} else {
-			details = append(details, "remote delete failed: "+msg)
-		}
-	}
-	if err := models.DeleteBackup(s.DB, row.ID); err != nil {
+func (s *Server) deleteBackup(row *models.Backup, remote bool) (*body[deleteBackupOut], error) {
+	details, err := core.DeleteArchive(row, remote)
+	if err != nil {
 		return nil, err
 	}
 	return ok(deleteBackupOut{"ok", details})
@@ -449,6 +508,11 @@ func (s *Server) restoreProjectBackup(ctx context.Context, in *restoreBackupIn) 
 		return nil, Err(http.StatusConflict, fmt.Sprintf(
 			"Project '%s' is busy with a %s job — try again when it finishes", p.Name, job.Operation))
 	}
+	if row.SizeBytes != nil {
+		if err := core.EnsureRestoreSpace(p, *row.SizeBytes); err != nil {
+			return nil, err
+		}
+	}
 	if _, err := core.RestoreData(p.ID, row.ID, restoreEnv); err != nil {
 		var ve *core.ValueError
 		if errors.As(err, &ve) {
@@ -461,8 +525,8 @@ func (s *Server) restoreProjectBackup(ctx context.Context, in *restoreBackupIn) 
 		what = "volumes and env"
 	}
 	from := ""
-	if !row.LocalPresent {
-		from = " (fetching it from " + models.Deref(row.TargetName) + " first)"
+	if !row.LocalPresent() {
+		from = " (fetching it from " + models.Deref(row.TargetName()) + " first)"
 	}
 	op := "backup_restore"
 	wsPath := deployWSPath(p.Name)
@@ -473,14 +537,30 @@ func (s *Server) restoreProjectBackup(ctx context.Context, in *restoreBackupIn) 
 }
 
 // serveBackupChunk serves a piece of an archive that is on local disk.
-func serveBackupChunk(w http.ResponseWriter, path string, row *models.Backup, offset, length int64) {
-	if !row.LocalPresent {
+func serveBackupChunk(w http.ResponseWriter, row *models.Backup, offset, length int64) {
+	if !row.LocalPresent() {
+		// Kept at a node (its home, or pruned here): read the piece from there.
+		data, total, found, err := core.ReadNodeCopy(row, offset, length)
+		if found && err == nil {
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Set("X-Total-Size", strconv.FormatInt(total, 10))
+			w.Header().Set("X-Chunk-Offset", strconv.FormatInt(offset, 10))
+			w.Header().Set("X-Chunk-Length", strconv.Itoa(len(data)))
+			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+			w.WriteHeader(http.StatusOK)
+			w.Write(data)
+			return
+		}
+		if err != nil {
+			writeErr(w, Err(http.StatusBadGateway, err.Error()))
+			return
+		}
 		writeErr(w, Err(http.StatusConflict, fmt.Sprintf(
-			"Backup %d is no longer on this server — only %s holds it (a restore fetches it back)",
-			row.ID, models.Deref(row.TargetName))))
+			"Backup %d is not on this server and no connected node holds it — only %s has it (a restore fetches it back)",
+			row.ID, models.Deref(row.TargetName()))))
 		return
 	}
-	serveChunk(w, path, offset, length, "Backup archive is missing from disk")
+	serveChunk(w, core.ArchivePath(row), offset, length, "Backup archive is missing from disk")
 }
 
 func (s *Server) chunkParams(r *http.Request) (int64, int64, error) {
@@ -523,7 +603,7 @@ func (s *Server) downloadProjectBackup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	serveBackupChunk(w, core.BackupPath(p.Name, row.Filename), row, offset, length)
+	serveBackupChunk(w, row, offset, length)
 }
 
 type backupIDIn struct {
@@ -542,20 +622,20 @@ func (s *Server) deleteProjectBackup(ctx context.Context, in *backupIDIn) (*body
 	if err != nil {
 		return nil, err
 	}
-	return s.deleteBackup(p, row, in.Remote)
+	return s.deleteBackup(row, in.Remote)
 }
 
 func backupStagingPath(scope, uploadID string) (string, error) {
 	if !uploadIDRE.MatchString(uploadID) {
 		return "", Err(http.StatusBadRequest, fmt.Sprintf("Invalid upload_id '%s'", uploadID))
 	}
-	d := filepath.Join(config.S.DataDir, "backups", scope, "_staging")
+	d := filepath.Join(config.S.DataDir, "backups", "_staging", scope)
 	os.MkdirAll(d, 0o755)
 	return filepath.Join(d, "up-"+uploadID+".tar"), nil
 }
 
 func sweepBackupStaging(scope string) {
-	d := filepath.Join(config.S.DataDir, "backups", scope, "_staging")
+	d := filepath.Join(config.S.DataDir, "backups", "_staging", scope)
 	entries, _ := os.ReadDir(d)
 	for _, e := range entries {
 		p := filepath.Join(d, e.Name())
@@ -585,12 +665,13 @@ func (s *Server) uploadBackupChunk(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, Err(http.StatusBadRequest, "offset must be >= 0"))
 		return
 	}
-	p, err := s.getProject(name)
-	if err != nil {
+	// The project need not exist: an archive is also uploaded to deploy a new project
+	// from it (POST /projects/{name}/deploy-from-backup/prepare with upload_id).
+	if err := core.ValidateProjectName(name); err != nil {
 		writeErr(w, err)
 		return
 	}
-	path, err := backupStagingPath(p.Name, uploadID)
+	path, err := backupStagingPath(name, uploadID)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -652,7 +733,12 @@ func (s *Server) completeBackupUpload(ctx context.Context, in *backupCompleteIn)
 		return fail(Err(http.StatusBadRequest,
 			"This is a freeholdy database backup, not a project backup — restore it with scripts/restore_db.sh"))
 	}
-	if dm, _ := manifest["deploy_mode"].(string); dm != "" && p.DeployMode != "pending" && p.DeployMode != dm {
+	if p.DeployMode == "pending" { // the staged upload stays for that call
+		return nil, (Err(http.StatusBadRequest, fmt.Sprintf(
+			"'%s' has never been deployed — deploy it from the archive instead: POST /projects/%s/deploy-from-backup/prepare with this upload_id",
+			p.Name, p.Name)))
+	}
+	if dm, _ := manifest["deploy_mode"].(string); dm != "" && p.DeployMode != dm {
 		return fail(Err(http.StatusBadRequest, fmt.Sprintf(
 			"Archive is a %s project but '%s' is %s — import it into a fresh project name instead", dm, p.Name, p.DeployMode)))
 	}
@@ -660,6 +746,9 @@ func (s *Server) completeBackupUpload(ctx context.Context, in *backupCompleteIn)
 	if job := jobs.Get(key); job != nil && job.Status() == jobs.Running {
 		return fail(Err(http.StatusConflict, fmt.Sprintf(
 			"Project '%s' is busy with a %s job — try again when it finishes", p.Name, job.Operation)))
+	}
+	if err := core.EnsureRestoreSpace(p, st.Size()); err != nil {
+		return fail(err)
 	}
 	version := p.VersionCounter + 1
 	if _, err := core.ImportBackup(p.ID, path); err != nil {
@@ -801,7 +890,7 @@ func (s *Server) downloadDatabaseBackup(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, err)
 		return
 	}
-	serveBackupChunk(w, core.BackupPath(core.SystemScope, row.Filename), row, offset, length)
+	serveBackupChunk(w, row, offset, length)
 }
 
 type dbBackupIDIn struct {
@@ -817,7 +906,7 @@ func (s *Server) deleteDatabaseBackup(ctx context.Context, in *dbBackupIDIn) (*b
 	if err != nil {
 		return nil, err
 	}
-	return s.deleteBackup(nil, row, in.Remote)
+	return s.deleteBackup(row, in.Remote)
 }
 
 func (s *Server) getDatabaseBackupConfig(ctx context.Context, _ *struct{}) (*body[backupConfigOut], error) {
@@ -839,4 +928,15 @@ func (s *Server) setDatabaseBackupConfig(ctx context.Context, in *setDatabaseBac
 		return nil, err
 	}
 	return s.applyConfig(nil, &in.Body)
+}
+
+// projectNodeName is the node p runs on, or nil (this server, or the database scope).
+func projectNodeName(p *models.Project) *string {
+	if p == nil || p.NodeID == nil {
+		return nil
+	}
+	if n, _ := models.GetNodeByID(core.DB, *p.NodeID); n != nil {
+		return &n.Name
+	}
+	return nil
 }

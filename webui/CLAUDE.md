@@ -152,13 +152,13 @@ Things that require reading the whole file to understand:
   (240px, `C.s2`) holds the `freeholdy` brand + version badge, the `NavItem` entries in three
   `NavGroup`s, and a bottom **Refresh**/**Logout** footer. The groups:
   - **Projects** + **Nodes** (no caption). Projects shows the project list.
-  - **DEPLOY**: **From folder**, **From git**, **From image**, **Plugins**. Their icons are the
+  - **DEPLOY**: **From folder**, **From git**, **From image**, **From backup**, **Plugins**. Their icons are the
     `SOURCE` pictograms through `NavIcon`, so they match the install-way icon on the cards.
   - **ACCESS**: **Tokens** and **Git key**, which opens `GitKeyModal`.
 
   Everything except Projects is admin-only. Each item other than Git key opens its own panel in
-  place of the list, with a money-green active state. The three deploy items share one panel:
-  `showDeploy` plus `deployMode` (`files | git | image`). `DeployForm` takes `mode` as a prop (it
+  place of the list, with a money-green active state. The four deploy items share one panel:
+  `showDeploy` plus `deployMode` (`files | git | image | backup`); `backup` renders `BackupDeploy` instead of `DeployForm`. `DeployForm` takes `mode` as a prop (it
   has no tabs) and is keyed on it, so switching type starts a clean form. The content
   sits in `.fh-main` (`margin-left:240px`) under a slim sticky top bar (section title + `api ●`
   health dot + `DOMAIN`). Below 820px the rail becomes an off-canvas overlay toggled by `railOpen`
@@ -261,8 +261,9 @@ Things that require reading the whole file to understand:
   machine (`!p.node`) first, then node by node, and draws a slim group heading before each group.
   It groups by where things physically are, so it renders `entries` rather than `displayed`: a
   project under the machine that runs it, and its backups card as a **separate entry** under the
-  machine that stores the archives (`backupMachine`: the newest archive's `last_target`, or before
-  the first one the configured `target_name`; only `node:<name>` targets count as a node). Every
+  machine that stores the archives (`backupMachine`: the first node among the newest archive's
+  `last_locations`, or before the first one among `cfgLocations(config)` = home + targets;
+  only `node:<name>` locations count as a node). Every
   other sort keeps the backups card inside its project's keyed wrapper.
 - **There is no Backups tab: backups live with what they back up.** A project card's **backup**
   button, and the **open** button of its backups card, open `BackupModal` — `BackupsPanel` with
@@ -301,9 +302,16 @@ Things that require reading the whole file to understand:
 - **Nodes are backup destinations (`node:<name>`).** `GET /backups/targets` lists them with
   `type: "node"` and `online`; `TargetOptions` renders every target picker with nodes in their own
   `<optgroup>`. The admin-only **SEND TO** select next to "back up now" adds `target` to the create
-  body for that one archive (`""` there = keep it local). A row with `local_present: false` was pruned
-  here while its node still holds it: download is disabled (the server would 409), restore still
-  works (the server fetches it back first).
+  body for that one archive: one location instead of the configured copies (`""` = home only;
+  `main` is offered when the home is a node). **Archives have a home and copies**
+  (`backup-config` `home`, `targets`): the panel's automatic-backups block shows **BUILT AND KEPT
+  ON** (its node or this server, only for a node project: `config.node`), a **COPIES TO**
+  checkbox per other location (each tick PUTs `targets`), **KEEP ON NODE / KEEP HERE**
+  (`keep_local`, at home) and **KEEP AT EACH COPY** (`keep_remote`). **test destinations** tests
+  every target but `main`. The location column of every archive table is `CopiesCell`: one entry
+  per copy, colored by status, a failed copy's message as its tooltip. An archive this server
+  does not hold still downloads: the server reads the pieces from the node that has it. Restore
+  fetches it back first.
 - **`BackupsPanel` is role-gated, and a guest uses backups only once an admin enabled them.**
   `BackupModal` passes `role` in alongside `token`; the panel computes
   `const isAdmin = role !== "guest"` and `canBackup = isAdmin || data.enabled` (the list's
@@ -415,8 +423,8 @@ The UI assumes these endpoints and is the place this contract is exercised from 
   `GET|PUT /projects/{name}/backup-config` (**both admin only** — reading the schedule as well as
   writing it). System scope, all admin only: `GET /backups/targets`,
   `POST /backups/targets/{name}/test`, and `/backups/database*` mirroring the project routes.
-  Creating a backup streams over its own `WS /projects/{name}/backup` (a backup only reads docker,
-  so it runs on its own job key and may overlap a deploy); an **import** streams over the project's
+  Creating a backup streams over its own `WS /projects/{name}/backup`. A backup stops the project's
+  containers while it archives the volumes, holding the deploy key meanwhile, so it cannot overlap a deploy; an **import** streams over the project's
   ordinary `WS /projects/{name}/deploy`, because it takes the deploy job key.
 - Compose lifecycle: `.../compose/{down|abort}`, `GET .../compose/status` (no `/build` or `/up`)
 - **Environment variables** (both modes): `GET|PUT|DELETE /projects/{name}/env` for the project-level
@@ -455,7 +463,26 @@ The UI assumes these endpoints and is the place this contract is exercised from 
   `?delete_volumes=` and the card always sends it explicitly. `ConfirmModal` gained an `extra`
   slot, which the delete flow fills with a checkbox (ticked by default) naming every volume and
   its size, plus a line that switches between "the data in them is gone for good" and "kept on
-  disk; a project deployed under this name again picks them back up".
+  disk; a project deployed under this name again picks them back up". A second checkbox,
+  shown when `project.backup.count > 0` and **unticked** by default, sends
+  `delete_backups=true`; otherwise the archives stay as a backup set of the deleted project.
+- **Backups of deleted projects** (admin only): `Dashboard` fetches `GET /backup-sets` (kept
+  only `orphaned`) whenever `projects` changes and renders an `OrphanSetCard` per set after the
+  project list, under a "BACKUPS OF DELETED PROJECTS" heading, in both views (a tile in the tile
+  view). A card lists the archives with their copy locations, downloads one through
+  `fetchArchive` (the generic form of `fetchBackupArchive`) from
+  `/backup-sets/{id}/backups/{bid}/download`, and deletes one archive (`?remote=true`) or the
+  whole set through `ConfirmModal`. These cards are not part of the manual order. Each
+  archive with images also has **deploy**, which opens `BackupDeploy` in a `Modal`, preset to
+  that archive and the set's name.
+- **Deploy from backup** (`BackupDeploy`, admin only): pick an archive (backup set → archive,
+  or upload a `.fhbak.tar` in pieces to `POST /projects/{name}/backups/upload/chunk`), a name
+  not in use and a machine, then **review** POSTs `…/deploy-from-backup/prepare`. The plan shows
+  the volume renames, the skipped data, the notes and one `TextArea` per env file (prefilled
+  with the server's rewrite, each changed line shown as -/+), plus a checkbox to delete the
+  archive's project on a dead node. **deploy** POSTs `…/deploy-from-backup`; the response has
+  no project object, so it fetches `/projects/` and hands `{project, job, ws_path}` to
+  `onDeployed` (= `handleInstalled`).
 - **Container logs** (both modes): `GET /projects/{name}/logs?tail=N` returns the last `N` lines the
   **container** printed (compose: the whole stack, interleaved), and
   `GET /projects/{name}/services/{service}/logs?tail=N` does one service. `LogsResponse` carries
