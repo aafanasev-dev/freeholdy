@@ -89,3 +89,27 @@ func TestOverrideMatchesPython(t *testing.T) {
 		t.Errorf("override (no env):\n%s\nwant:\n%s", got, g.OverrideNoEnv)
 	}
 }
+
+// The freeholdy.stateless label, in both label forms.
+func TestParseServicesStateless(t *testing.T) {
+	got, err := ParseServices(`services:
+  ui:
+    image: alpine/socat
+    ports: ["127.0.0.1::8080"]
+    labels:
+      freeholdy.stateless: "true"
+  web:
+    image: nginx
+    labels: ["freeholdy.stateless=1", "freeholdy.proxy=tcp"]
+  db:
+    image: postgres
+    labels:
+      freeholdy.stateless: "no"
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got[0].Stateless || !got[1].Stateless || got[2].Stateless || got[1].Proxy != "tcp" || got[0].Proxy != "http" {
+		t.Fatalf("services = %+v", got)
+	}
+}

@@ -139,6 +139,11 @@ nodes, so the path works there too.
 | Function | Purpose |
 |---|---|
 | `fh_env_get KEY [FILE]` | a value from the project `.env` (undoes single quotes). |
+| `fh_env_set KEY VALUE [FILE]` | write `KEY='VALUE'` to the project `.env`, replacing an earlier line. |
+| `fh_in_dir DIR SCRIPT` | run an `sh` script as root in a helper container with host folder `DIR` at `/d` (data folders belong to a container's uid). |
+| `fh_dir_has_data DIR` | does the host folder exist and hold anything (left by an earlier install)? |
+| `fh_require_sni WHAT` | in `fh_fields`: fail unless nginx stream support is installed and the shared SNI port is free for nginx. |
+| `fh_sni_stream` | write `nginx-stream.json` for an SNI-only TCP endpoint. |
 | `fh_gen_pass [BYTES]` | a hex secret, without the `tr \| head` SIGPIPE trap. |
 | `fh_public_ip` | the base domain's A record, else what ipify sees. |
 | `fh_tcp_listening PORT` / `fh_udp_listening PORT` | is the port bound on this host? |

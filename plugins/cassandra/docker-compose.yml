@@ -1,0 +1,80 @@
+# Cassandra — one single-node server per project, reachable at
+# {project}.{BASE_DOMAIN}:{STREAM_SNI_PORT}.
+#
+# Proxying: the label `freeholdy.proxy: tcp` makes freeholdy serve this service through
+# nginx's `stream` module. nginx-stream.json (written by install.sh) selects SNI only:
+# nginx terminates TLS on the shared port with the Let's Encrypt certificate for
+# {project}.{BASE_DOMAIN} and forwards plain CQL (9042) to the server. Clients must send
+# the hostname in the TLS handshake (SNI) — see ABOUT.md for driver settings.
+#
+# Ports: 127.0.0.1::9042 is loopback-pinned and ephemeral; freeholdy's override appends the
+# real allocated 127.0.0.1:{local_port}:9042 binding that nginx proxies to.
+#
+# Data: the named volume `data` is a bind of ${CASSANDRA_DATA_DIR} =
+# {DATA_DIR}/cassandra/{project}: data, commit log, hints and saved caches.
+#
+# Auth: the entrypoint switches cassandra.yaml to PasswordAuthenticator +
+# CassandraAuthorizer before handing off to the stock entrypoint. A fresh node starts with
+# the built-in cassandra/cassandra superuser; install.sh's post phase creates the admin
+# role from the answers and then disables `cassandra` (random password, no login).
+#
+# App keyspaces: ./cmd.sh is installed as /cmd.sh (freeholdy's plugin command interface,
+# plugins/CMD_SH.md, found through the label freeholdy.cmd). `cmd.sh databases.create
+# --name NAME` creates keyspace NAME + a login role NAME with every permission on it only,
+# and saves its credentials to /home/projects/NAME.json — the named volume `projects`, a
+# bind of ${CASSANDRA_PROJECTS_DIR} = {DATA_DIR}/cassandra-projects/{project}.
+#
+# Variables (written to .env by install.sh's pre phase): CASSANDRA_ADMIN_USER,
+# CASSANDRA_ADMIN_PASSWORD, CASSANDRA_HEAP, CASSANDRA_DATA_DIR, CASSANDRA_PROJECTS_DIR,
+# CASSANDRA_HOST, CASSANDRA_PORT.
+
+services:
+  cassandra:
+    image: cassandra:5
+    ports:
+      - "127.0.0.1::9042"
+    labels:
+      freeholdy.proxy: tcp
+      freeholdy.cmd: "1"
+    environment:
+      - MAX_HEAP_SIZE=${CASSANDRA_HEAP:-1G}
+      - HEAP_NEWSIZE=${CASSANDRA_HEAP_NEW:-200M}
+      - FH_CASSANDRA_ADMIN_USER=${CASSANDRA_ADMIN_USER}
+      - FH_CASSANDRA_ADMIN_PASSWORD=${CASSANDRA_ADMIN_PASSWORD}
+      - FH_CASSANDRA_HOST=${CASSANDRA_HOST:-}
+      - FH_CASSANDRA_PORT=${CASSANDRA_PORT:-}
+    volumes:
+      - data:/var/lib/cassandra
+      - projects:/home/projects
+      - ./cmd.sh:/cmd-src/cmd.sh:ro
+    entrypoint:
+      - bash
+      - -c
+      - >-
+        install -m 755 /cmd-src/cmd.sh /cmd.sh &&
+        chmod 700 /home/projects &&
+        sed -i -e 's/^authenticator:.*/authenticator: PasswordAuthenticator/'
+        -e 's/^authorizer:.*/authorizer: CassandraAuthorizer/' /etc/cassandra/cassandra.yaml &&
+        exec docker-entrypoint.sh "$$@"
+      - --
+    command: ["cassandra", "-f"]
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/9042' 2>/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 60s
+
+volumes:
+  data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${CASSANDRA_DATA_DIR}
+  projects:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${CASSANDRA_PROJECTS_DIR}

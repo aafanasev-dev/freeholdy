@@ -1,0 +1,68 @@
+# Redis — one server per project, reachable at {project}.{BASE_DOMAIN}:{STREAM_SNI_PORT}.
+#
+# Proxying: the label `freeholdy.proxy: tcp` makes freeholdy serve this service through
+# nginx's `stream` module. nginx-stream.json (written by install.sh) selects SNI only:
+# nginx terminates TLS on the shared port with the Let's Encrypt certificate for
+# {project}.{BASE_DOMAIN} and forwards plain RESP to this container. Clients use
+# rediss://…@{project}.{BASE_DOMAIN}:5432 (TLS with SNI, which every TLS client sends).
+#
+# Ports: 127.0.0.1::6379 is loopback-pinned and ephemeral; freeholdy's override appends the
+# real allocated 127.0.0.1:{local_port}:6379 binding that nginx proxies to.
+#
+# Data: the named volume `data` is a bind of ${REDIS_DATA_DIR} = {DATA_DIR}/redis/{project}
+# (outside the project dir, which snapshots copy and git deploys wipe). It holds the AOF /
+# RDB files and users.acl, the ACL file every app user lives in.
+#
+# Auth: start.sh writes the admin password into users.acl as the `default` user's sha256 on
+# every start, so changing REDIS_PASSWORD and recreating the container changes it. The same
+# password is REDISCLI_AUTH, so redis-cli inside the container (healthcheck, cmd.sh) is
+# already logged in.
+#
+# App users: ./cmd.sh is installed as /cmd.sh (freeholdy's plugin command interface,
+# plugins/CMD_SH.md, found through the label freeholdy.cmd). `cmd.sh users.add --name NAME`
+# creates an ACL user limited to keys and channels prefixed NAME: and saves its credentials
+# to /home/projects/NAME.json — the named volume `projects`, a bind of ${REDIS_PROJECTS_DIR}
+# = {DATA_DIR}/redis-projects/{project}.
+#
+# Variables (written to .env by install.sh's pre phase): REDIS_PASSWORD, REDIS_MAXMEMORY,
+# REDIS_PERSISTENCE, REDIS_DATA_DIR, REDIS_PROJECTS_DIR, REDIS_HOST, REDIS_PORT.
+
+services:
+  redis:
+    image: redis:8
+    ports:
+      - "127.0.0.1::6379"
+    labels:
+      freeholdy.proxy: tcp
+      freeholdy.cmd: "1"
+    environment:
+      - REDISCLI_AUTH=${REDIS_PASSWORD}
+      - FH_REDIS_MAXMEMORY=${REDIS_MAXMEMORY:-256mb}
+      - FH_REDIS_PERSISTENCE=${REDIS_PERSISTENCE:-aof}
+      - FH_REDIS_HOST=${REDIS_HOST:-}
+      - FH_REDIS_PORT=${REDIS_PORT:-}
+    volumes:
+      - data:/data
+      - projects:/home/projects
+      - ./start.sh:/fh/start.sh:ro
+      - ./cmd.sh:/cmd-src/cmd.sh:ro
+    entrypoint: ["bash", "/fh/start.sh"]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+volumes:
+  data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${REDIS_DATA_DIR}
+  projects:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${REDIS_PROJECTS_DIR}

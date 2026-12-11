@@ -1,0 +1,10 @@
+{
+  "name": "rabbitmq",
+  "description": "RabbitMQ 4 broker with its management UI — install it several times, one broker per project. Clients connect with AMQPS at amqp.<project>.<domain> on the shared TLS port 5432, routed by hostname (SNI) with the Let's Encrypt certificate; the management UI is at https://ui.<project>.<domain>. Interactive install: admin user, password and memory limit. Data lives in a host folder named after the project. Open TCP 5432 in your firewall. Manage it from the web UI's ⚙ manage window (or fhcli cmd): create, list and remove one user per app, each with a virtual host of its own, and read their stored credentials.",
+  "category": "Message Brokers",
+  "deploy_mode": "compose",
+  "type": "plugin",
+  "domain_prefix": "{project}",
+  "interactive": true,
+  "wizard": true
+}

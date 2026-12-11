@@ -32,6 +32,9 @@ type Plugin struct {
 	// phase from answers instead of prompting. Compose + interactive only.
 	Wizard bool
 	Type   string // user | plugin | system
+	// Category is the plugin catalog group, one of Categories ("Others" when unset or
+	// unknown).
+	Category string
 	// DomainPrefix nil = not set (caller's default); "" pins to the base domain; may
 	// contain {project}.
 	DomainPrefix *string
@@ -39,6 +42,21 @@ type Plugin struct {
 	Dockerfile   string
 	ComposeFile  string
 	Install      string
+}
+
+// Categories are the catalog groups, in display order. A plugin.json "category" outside
+// this list (or none) falls back to the last one.
+var Categories = []string{"Communication", "Storage", "Databases", "Message Brokers", "Others"}
+
+// NormalizeCategory maps a manifest value to one of Categories, case-insensitively.
+func NormalizeCategory(c string) (string, bool) {
+	c = strings.TrimSpace(c)
+	for _, k := range Categories {
+		if strings.EqualFold(c, k) {
+			return k, true
+		}
+	}
+	return Categories[len(Categories)-1], c == ""
 }
 
 var (
@@ -160,6 +178,12 @@ func load(dir, name string) *Plugin {
 		p.About = string(about)
 	}
 	p.Description = getStr("description", "")
+	cat, known := NormalizeCategory(getStr("category", ""))
+	if !known {
+		log.Printf("Plugin %q has an unknown category %q (one of %s) — listed under %s",
+			name, getStr("category", ""), strings.Join(Categories, ", "), cat)
+	}
+	p.Category = cat
 	return p
 }
 

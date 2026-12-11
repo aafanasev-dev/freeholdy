@@ -1194,6 +1194,11 @@
       "title": "About",
       "type": "string"
      },
+     "category": {
+      "default": "Others",
+      "title": "Category",
+      "type": "string"
+     },
      "container_port": {
       "anyOf": [
        {

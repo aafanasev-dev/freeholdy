@@ -350,3 +350,51 @@ fh_port_number_problem() {
     (( $1 >= 1024 && $1 <= 65535 )) || { echo "must be between 1024 and 65535"; return 1; }
     return 0
 }
+
+# fh_env_set KEY VALUE [FILE] — idempotent KEY='VALUE' line in the project .env (the
+# counterpart of fh_env_get; single quotes in VALUE are escaped the way it undoes them).
+fh_env_set() {
+    local key="$1" value="$2" file="${3:-${PROJECT_DIR}/.env}"
+    touch "$file"
+    grep -v "^${key}=" "$file" > "${file}.tmp" || true
+    mv "${file}.tmp" "$file"
+    printf "%s='%s'\n" "$key" "${value//\'/\'\\\'\'}" >> "$file"
+}
+
+# fh_in_dir DIR SCRIPT — run an sh SCRIPT as root in a helper container with host folder
+# DIR mounted at /d. Data folders belong to a container's uid, which the service user may
+# not be able to read or remove.
+fh_in_dir() {
+    local dir="$1"; shift
+    docker run --rm -v "${dir}:/d" "${FH_HELPER_IMAGE:-alpine}" sh -c "$*"
+}
+
+# fh_dir_has_data DIR — does host folder DIR exist and hold anything? (An earlier install
+# under the same project name leaves its data folder behind.)
+fh_dir_has_data() {
+    [[ -d "$1" ]] && [[ -n "$(fh_in_dir "$1" 'ls -A /d' 2>/dev/null)" ]]
+}
+
+# fh_require_sni WHAT — for a plugin reached only through freeholdy's shared SNI port: fail
+# (fh_fail) unless nginx stream support is installed and that port is free for nginx.
+# Call it first in fh_fields. WHAT names the server in the messages ("a Redis server").
+fh_require_sni() {
+    local what="$1" streams="${NGINX_STREAMS_DIR:-/etc/nginx/freeholdy-streams}" port="${STREAM_SNI_PORT:-5432}"
+    if [[ ! -d "$streams" ]]; then
+        fh_fail "nginx stream support is not installed on this server, so ${what} cannot be
+exposed through nginx yet. As root, run:
+    sudo bash <freeholdy dir>/scripts/setup_nginx_stream.sh
+then add the plugin again."
+    fi
+    # Without any freeholdy SNI map nginx does not listen there, so a listener is foreign.
+    if fh_tcp_listening "$port" && ! compgen -G "${streams}/sni/*.map" >/dev/null; then
+        fh_fail "Port ${port} (freeholdy's shared TLS port) is already used by another program
+on this host. Free it, then add the plugin again."
+    fi
+}
+
+# fh_sni_stream — write nginx-stream.json for an SNI-only TCP endpoint (read by freeholdy
+# when it renders the project's nginx stream config).
+fh_sni_stream() {
+    printf '{"sni": true, "public_port": null, "alpn": null}\n' > "${PROJECT_DIR}/nginx-stream.json"
+}

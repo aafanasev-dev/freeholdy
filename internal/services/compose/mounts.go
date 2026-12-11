@@ -137,6 +137,18 @@ func parseMounts(text string) (map[string][]rawMount, map[string]declaredVol, er
 	if services, ok := doc["services"].(map[string]any); ok {
 		for svc, raw := range services {
 			spec, _ := raw.(map[string]any)
+			// The `tmpfs:` key (a path or a list, each "path[:options]") covers its
+			// targets: an image VOLUME there must get no named volume, which compose
+			// would refuse next to the tmpfs.
+			tmpfs, _ := spec["tmpfs"].([]any)
+			if one, ok := spec["tmpfs"].(string); ok {
+				tmpfs = []any{one}
+			}
+			for _, e := range tmpfs {
+				if target, _, _ := strings.Cut(str(e), ":"); target != "" {
+					mounts[svc] = append(mounts[svc], rawMount{target: target, kind: "other"})
+				}
+			}
 			list, _ := spec["volumes"].([]any)
 			for _, e := range list {
 				switch v := e.(type) {

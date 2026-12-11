@@ -868,8 +868,8 @@ fhcli domain myapp --clear             # back to myapp.your_domain.com</code></p
 
         <h2 id="tcp-endpoints">Raw TCP endpoints</h2>
         <p>
-          The postgresql and kafka plugins serve plain TCP instead of HTTP, and any compose stack
-          of your own can do the same. Mark the service with a label:
+          The postgresql, mongodb, cassandra, clickhouse, redis, rabbitmq and kafka plugins serve
+          plain TCP instead of HTTP, and any compose stack of your own can do the same. Mark the service with a label:
         </p>
         <pre><code>services:
   db:
@@ -949,6 +949,15 @@ fhcli plugin-add postgresql pg --node box1</code></pre>
 
       <section id="plugin-catalog">
         <h1>Plugin catalog</h1>
+        <p>
+          The web UI lists plugins in groups: <strong>Communication</strong>,
+          <strong>Storage</strong>, <strong>Databases</strong>, <strong>Message Brokers</strong>
+          and <strong>Others</strong>. The database and broker plugins below can be added many
+          times, one server per project, and are reached over TLS on the shared port 5432:
+          nginx routes each connection by the hostname the client sends (SNI) and terminates TLS
+          with the project's Let's Encrypt certificate. Open TCP 5432 in your firewall. Their data
+          lives in a host folder named after the project, which deleting the project keeps.
+        </p>
 
         <div class="card">
           <h3>☁️ nextcloud <span class="badge">interactive</span></h3>
@@ -977,9 +986,39 @@ fhcli plugin-add postgresql pg --node box1</code></pre>
         </div>
 
         <div class="card">
+          <h3>🍃 mongodb <span class="badge">interactive · TCP 5432</span></h3>
+          <p>A MongoDB 8 server at <code>&lt;project&gt;.&lt;domain&gt;:5432</code>. Connect with <code>mongodb://user:pass@&lt;project&gt;.&lt;domain&gt;:5432/?tls=true&amp;directConnection=true</code>. The install asks for the admin user, its password and the cache size. Data: <code>data/mongodb/&lt;project&gt;</code>.</p>
+          <p><strong>⚙ manage</strong> (or <code>fhcli cmd &lt;project&gt; databases.create name=shop</code>) creates a user <code>shop</code> with <code>readWrite</code> and <code>dbAdmin</code> on the database <code>shop</code> only. The credentials and a ready-to-use URL are saved to <code>/home/projects/shop.json</code> (<code>data/mongodb-projects/&lt;project&gt;</code> on the host).</p>
+        </div>
+
+        <div class="card">
+          <h3>👁️ cassandra <span class="badge">interactive · TCP 5432</span></h3>
+          <p>A single-node Apache Cassandra 5 at <code>&lt;project&gt;.&lt;domain&gt;:5432</code>, CQL over TLS. The driver must send the hostname as the TLS server name; the plugin's description shows the Python and Java driver settings. The install asks for the admin role, its password and the JVM heap; the node needs about 2 GB of RAM. Data: <code>data/cassandra/&lt;project&gt;</code>.</p>
+          <p><strong>⚙ manage</strong> (or <code>fhcli cmd &lt;project&gt; databases.create name=shop</code>) creates a keyspace <code>shop</code> and a login role with every permission on it only. Names use letters, digits and <code>_</code>.</p>
+        </div>
+
+        <div class="card">
+          <h3>📊 clickhouse <span class="badge">interactive · TCP 5432 · HTTPS</span></h3>
+          <p>A ClickHouse server: the native protocol at <code>native.&lt;project&gt;.&lt;domain&gt;:5432</code> (<code>clickhouse-client --secure</code>) and the HTTP interface with the Play UI at <code>https://http.&lt;project&gt;.&lt;domain&gt;</code>. The install asks for the admin user, its password and a memory limit. Data: <code>data/clickhouse/&lt;project&gt;</code>.</p>
+          <p><strong>⚙ manage</strong> (or <code>fhcli cmd &lt;project&gt; databases.create name=shop</code>) creates a database <code>shop</code> and a user with every right on it only.</p>
+        </div>
+
+        <div class="card">
           <h3>📨 kafka <span class="badge">interactive · TCP 5432</span></h3>
           <p>An Apache Kafka 4 broker (single node, KRaft) at <code>&lt;project&gt;.&lt;domain&gt;:5432</code>. Add it as many times as you like: each project is its own broker with its own data folder (<code>data/kafka/&lt;project&gt;</code>, kept when the project is deleted). Clients connect with <code>SASL_SSL</code> and <code>SCRAM-SHA-512</code> on the shared TLS port. nginx routes them by hostname and terminates TLS with the Let's Encrypt certificate, so no truststore is needed. The install asks for the admin user, its password and the JVM heap. Open TCP 5432 in your firewall.</p>
           <p><strong>⚙ manage</strong> on the project card (or <code>fhcli cmd &lt;project&gt; users.add name=shop</code>) creates a user <code>shop</code> with a random password. It may use only topics, consumer groups and transactional ids that start with <code>shop.</code>. The credentials and a ready-to-use client config are saved to <code>/home/projects/shop.json</code>, which is kept on the host in <code>data/kafka-projects/&lt;project&gt;</code>. The <em>users</em> tab lists them, shows their client settings, and removes one (tick <em>delete_topics</em> to delete its topics too).</p>
+        </div>
+
+        <div class="card">
+          <h3>🐇 rabbitmq <span class="badge">interactive · TCP 5432 · HTTPS</span></h3>
+          <p>A RabbitMQ 4 broker: AMQPS at <code>amqp.&lt;project&gt;.&lt;domain&gt;:5432</code> and the management UI at <code>https://ui.&lt;project&gt;.&lt;domain&gt;</code>. The install asks for the admin user, its password and a memory limit. Data: <code>data/rabbitmq/&lt;project&gt;</code>.</p>
+          <p><strong>⚙ manage</strong> (or <code>fhcli cmd &lt;project&gt; users.add name=shop</code>) creates a virtual host <code>shop</code> and a user with full rights on it only, who can also log in to the UI. Removing the user keeps the vhost unless you tick <em>delete_vhost</em>.</p>
+        </div>
+
+        <div class="card">
+          <h3>🧱 redis <span class="badge">interactive · TCP 5432</span></h3>
+          <p>A Redis 8 server at <code>rediss://&lt;project&gt;.&lt;domain&gt;:5432</code>. The install asks for the admin (<code>default</code> user) password, a memory limit and the persistence mode (AOF or RDB snapshots). Data: <code>data/redis/&lt;project&gt;</code>.</p>
+          <p><strong>⚙ manage</strong> (or <code>fhcli cmd &lt;project&gt; users.add name=shop</code>) creates an ACL user limited to keys and channels that start with <code>shop:</code>, without admin or dangerous commands. Removing it keeps its keys unless you tick <em>delete_keys</em>.</p>
         </div>
 
         <div class="card">
@@ -1024,6 +1063,7 @@ fhcli plugin-add postgresql pg --node box1</code></pre>
         <pre><code>{
   "name": "myplugin",
   "description": "One line for the catalog",
+  "category": "Databases",
   "deploy_mode": "dockerfile",
   "container_port": 8080,
   "type": "plugin",
@@ -1031,6 +1071,9 @@ fhcli plugin-add postgresql pg --node box1</code></pre>
   "interactive": false
 }</code></pre>
         <ul>
+          <li><code>category</code> is the group the catalog lists the plugin under:
+              <code>Communication</code>, <code>Storage</code>, <code>Databases</code>,
+              <code>Message Brokers</code> or <code>Others</code> (the default).</li>
           <li><code>deploy_mode</code> is <code>dockerfile</code> or <code>compose</code>.
               <code>container_port</code> is needed for <code>dockerfile</code> only.</li>
           <li><code>type</code> is <code>plugin</code> (the default), <code>user</code>, or

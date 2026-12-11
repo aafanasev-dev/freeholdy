@@ -3683,6 +3683,14 @@ const DeployForm = ({ token, mode = "files", onDeployed, onSynced, onCancel }) =
   );
 };
 
+// Catalog groups in display order (internal/services/plugin.Categories); a plugin
+// without a known category is listed under the last one.
+const PLUGIN_GROUPS = ["Communication", "Storage", "Databases", "Message Brokers", "Others"];
+const pluginGroup = p => PLUGIN_GROUPS.includes(p.category) ? p.category : "Others";
+const groupPlugins = list => PLUGIN_GROUPS
+  .map(g => ({ group: g, plugins: list.filter(p => pluginGroup(p) === g).sort((a, b) => a.name.localeCompare(b.name)) }))
+  .filter(g => g.plugins.length);
+
 // ── Plugin panel (master-detail: name list ←25% │ 75%→ selected plugin detail) ──
 const PluginPanel = ({ token, onInstalled, onCancel }) => {
   const [plugins, setPlugins] = useState([]);
@@ -3697,7 +3705,8 @@ const PluginPanel = ({ token, onInstalled, onCancel }) => {
       .then(ps => {
         const list = ps.filter(p => p.type !== "system");
         setPlugins(list);
-        if (list.length) setSelected(list[0].name);
+        const groups = groupPlugins(list);
+        if (groups.length) setSelected(groups[0].plugins[0].name);
       })
       .catch(e => setError(e.message))
       .finally(() => setLoading(false));
@@ -3726,24 +3735,29 @@ const PluginPanel = ({ token, onInstalled, onCancel }) => {
         <div style={{ display: "flex", minHeight: "360px" }}>
           {/* Left: plugin name list (~25%) */}
           <div style={{ width: "25%", minWidth: "170px", maxWidth: "260px", flexShrink: 0, borderRight: `1px solid ${C.bd}`, background: C.s2, padding: "8px" }}>
-            {plugins.map(p => {
-              const sel = p.name === selected;
-              return (
-                <button key={p.name} onClick={() => setSelected(p.name)} style={{
-                  display: "block", width: "100%", textAlign: "left",
-                  background: sel ? C.moneyFill : "transparent",
-                  color: sel ? C.money : C.txt,
-                  border: `1px solid ${sel ? C.moneyBd : "transparent"}`,
-                  borderRadius: "10px", padding: "9px 11px", marginBottom: "2px", cursor: "pointer",
-                  fontFamily: C.ff, fontSize: "15px", fontWeight: sel ? 600 : 500,
-                }}>
-                  {p.name}
-                  <div style={{ color: sel ? C.money : C.dim, fontSize: "12px", fontWeight: 400, marginTop: "2px", opacity: sel ? 0.8 : 1 }}>
-                    {p.deploy_mode === "compose" ? "compose" : "dockerfile"}
-                  </div>
-                </button>
-              );
-            })}
+            {groupPlugins(plugins).map(({ group, plugins: inGroup }, gi) => (
+              <div key={group} style={{ marginTop: gi ? "10px" : 0 }}>
+                <div style={{ color: C.dim, fontFamily: C.ff, fontSize: "11px", letterSpacing: "0.1em", fontWeight: 600, textTransform: "uppercase", padding: "6px 11px 4px" }}>{group}</div>
+                {inGroup.map(p => {
+                  const sel = p.name === selected;
+                  return (
+                    <button key={p.name} onClick={() => setSelected(p.name)} style={{
+                      display: "block", width: "100%", textAlign: "left",
+                      background: sel ? C.moneyFill : "transparent",
+                      color: sel ? C.money : C.txt,
+                      border: `1px solid ${sel ? C.moneyBd : "transparent"}`,
+                      borderRadius: "10px", padding: "9px 11px", marginBottom: "2px", cursor: "pointer",
+                      fontFamily: C.ff, fontSize: "15px", fontWeight: sel ? 600 : 500,
+                    }}>
+                      {p.name}
+                      <div style={{ color: sel ? C.money : C.dim, fontSize: "12px", fontWeight: 400, marginTop: "2px", opacity: sel ? 0.8 : 1 }}>
+                        {p.deploy_mode === "compose" ? "compose" : "dockerfile"}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
           </div>
 
           {/* Right: selected plugin detail (~75%) */}
@@ -3754,6 +3768,7 @@ const PluginPanel = ({ token, onInstalled, onCancel }) => {
                   <div style={{ minWidth: 0 }}>
                     <div style={{ color: C.txt, fontFamily: C.ff, fontSize: "22px", fontWeight: 700, marginBottom: "8px" }}>{active.name}</div>
                     <div style={{ display: "flex", alignItems: "center", gap: "7px", flexWrap: "wrap" }}>
+                      {chip(pluginGroup(active))}
                       {chip(active.deploy_mode === "compose" ? "compose" : `port ${active.container_port}`)}
                       {active.has_install && chip("install.sh", true)}
                       {active.wizard ? chip("install wizard", true) : active.interactive && chip("interactive", true)}

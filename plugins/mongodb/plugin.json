@@ -1,0 +1,10 @@
+{
+  "name": "mongodb",
+  "description": "MongoDB 8 server at <project>.<domain> — install it several times, one server per project. Clients connect over TLS on the shared port 5432 (tls=true&directConnection=true), routed by hostname (SNI) with the Let's Encrypt certificate. Interactive install: admin user, password and cache size. Data lives in a host folder named after the project. Open TCP 5432 in your firewall. Manage it from the web UI's ⚙ manage window (or fhcli cmd): create, list and remove one database + user per app (each user can reach only its own database) and read their stored credentials.",
+  "category": "Databases",
+  "deploy_mode": "compose",
+  "type": "plugin",
+  "domain_prefix": "{project}",
+  "interactive": true,
+  "wizard": true
+}

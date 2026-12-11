@@ -726,7 +726,7 @@ freeholdy/
 ├── bin/                      # freeholdy.<version>-<sha> builds; bin/freeholdy -> the running one
 ├── configure.sh              # Builds ./venv for the fhcli CLI; used by install.sh & update.sh
 ├── migrate_db.sh             # 2.x → 3.0 transition shim (builds the binary, then migrates)
-├── plugins/                  # Built-in plugins (webui, freeholdy-help, nextcloud, postgresql, kafka, …)
+├── plugins/                  # Built-in plugins (webui, freeholdy-help, nextcloud, postgresql, mongodb, redis, kafka, rabbitmq, …)
 ├── examples/                 # Deployable sample projects (fhcli deploy) + DEPLOY.md
 ├── cli/                      # Standalone `fhcli` CLI (Python; own .env; uses ./venv)
 ├── webui/                    # React control panel (source for the webui plugin)

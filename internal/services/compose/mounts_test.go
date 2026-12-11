@@ -123,3 +123,38 @@ func TestRenderOverrideVolumes(t *testing.T) {
 		}
 	}
 }
+
+// An image VOLUME covered by the service's `tmpfs:` key gets no named volume: compose
+// refuses a volume and a tmpfs on one target ("already mounted as services.x.tmpfs").
+func TestPlanVolumesTmpfsCoversImageVolume(t *testing.T) {
+	text := `services:
+  broker:
+    image: apache/kafka
+    volumes:
+      - data:/var/lib/kafka/data
+    tmpfs:
+      - /etc/kafka/secrets
+      - /mnt/shared/config:size=64m
+  mongo:
+    image: mongo
+    tmpfs: /data/configdb
+volumes:
+  data:
+`
+	plan, err := PlanVolumes("demo", text, t.TempDir(), map[string][]string{
+		"broker": {"/etc/kafka/secrets", "/mnt/shared/config", "/var/lib/kafka/data"},
+		"mongo":  {"/data/configdb", "/data/db"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for svc, ms := range plan.Mounts {
+		for _, m := range ms {
+			got = append(got, svc+" "+m.Target)
+		}
+	}
+	if len(got) != 1 || got[0] != "mongo /data/db" {
+		t.Fatalf("mounts = %v, want only mongo /data/db", got)
+	}
+}

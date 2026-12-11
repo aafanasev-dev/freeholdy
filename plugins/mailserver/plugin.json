@@ -1,6 +1,7 @@
 {
   "name": "mailserver",
   "description": "Full e-mail server (docker-mailserver) — SMTP, IMAP, and DKIM at mail.<domain>. Interactive install: choose addons and the first mailbox.",
+  "category": "Communication",
   "deploy_mode": "compose",
   "type": "plugin",
   "domain_prefix": "mail",

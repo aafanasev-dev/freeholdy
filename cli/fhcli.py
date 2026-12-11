@@ -804,6 +804,10 @@ def list_projects():
 
 # ── plugins ──────────────────────────────────────────────────────────────────────
 
+# Catalog groups in display order (internal/services/plugin.Categories).
+PLUGIN_GROUPS = ["Communication", "Storage", "Databases", "Message Brokers", "Others"]
+
+
 @cli.command("plugins")
 def list_plugins():
     """List available plugins from the catalog (includes system plugins)."""
@@ -820,24 +824,35 @@ def list_plugins():
         show_header=True,
         header_style="bold",
     )
+    table.add_column("Group",       style="yellow")
     table.add_column("Plugin",      style="cyan", min_width=12)
     table.add_column("Part",        style="blue", min_width=14)
     table.add_column("install.sh",  justify="center")
     table.add_column("Type")
     table.add_column("Description", style="dim")
 
-    for p in data:
+    def group_key(p):
+        group = p.get("category") or "Others"
+        order = PLUGIN_GROUPS.index(group) if group in PLUGIN_GROUPS else len(PLUGIN_GROUPS)
+        return (order, p["name"])
+
+    previous = None
+    for p in sorted(data, key=group_key):
+        group = p.get("category") or "Others"
         install_icon = "[green]✓[/]" if p.get("has_install") else "[dim]–[/]"
         ptype = p.get("type", "plugin")
         ptype_text = f"[magenta]{ptype}[/]" if ptype == "system" else f"[green]{ptype}[/]"
         part_text = "compose" if p.get("deploy_mode") == "compose" else f":{p['container_port']}"
         table.add_row(
+            group if group != previous else "",
             p["name"],
             part_text,
             install_icon,
             ptype_text,
             p.get("description", ""),
         )
+
+        previous = group
 
     console.print(table)
 

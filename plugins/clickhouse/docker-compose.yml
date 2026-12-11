@@ -1,0 +1,100 @@
+# ClickHouse — one server per project:
+#   native.{project}.{BASE_DOMAIN}:{STREAM_SNI_PORT}  the native protocol over TLS
+#                                                    (clickhouse-client --secure, drivers)
+#   https://http.{project}.{BASE_DOMAIN}             the HTTP interface and /play
+# (two exposed services under domain_prefix "{project}" → {service}.{project}.{domain}).
+#
+# Proxying: `native` carries the label `freeholdy.proxy: tcp`, so freeholdy serves it
+# through nginx's `stream` module. nginx-stream.json (written by install.sh) selects SNI
+# only: nginx terminates TLS on the shared port with the Let's Encrypt certificate for
+# native.{project}.{BASE_DOMAIN} and forwards the plain native protocol (9000) to the
+# server. `http` is a socat sidecar that republishes the server's HTTP port 8123, because
+# freeholdy exposes one port per service; it is an ordinary HTTPS site (nginx-extra.conf
+# lifts the body size limit and timeouts). It keeps nothing, hence the label
+# `freeholdy.stateless` (no "no volume" data warning).
+#
+# Ports: 127.0.0.1::… are loopback-pinned and ephemeral; freeholdy's override appends the
+# real allocated 127.0.0.1:{local_port}:… bindings that nginx proxies to.
+#
+# Data: the named volume `data` is a bind of ${CLICKHOUSE_DATA_DIR} =
+# {DATA_DIR}/clickhouse/{project}: tables, and the users/grants cmd.sh creates (access/).
+# ./clickhouse.xml (rendered by install.sh) sets the memory limit, sends the server log to
+# the console (docker logs) with small log files, and keeps the system log tables 7 days.
+#
+# Auth: the image's entrypoint writes CLICKHOUSE_USER/PASSWORD into users.d on every start
+# (and removes the passwordless `default` user), so a new password applies to kept data
+# too. CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT lets that admin create users with SQL. The same
+# variables make clickhouse-client inside the container log in as the admin.
+#
+# App databases: ./cmd.sh is installed as /cmd.sh (freeholdy's plugin command interface,
+# plugins/CMD_SH.md, found through the label freeholdy.cmd). `cmd.sh databases.create
+# --name NAME` creates database NAME + user NAME with every right on it and nothing else,
+# and saves its credentials to /home/projects/NAME.json — the named volume `projects`, a
+# bind of ${CLICKHOUSE_PROJECTS_DIR} = {DATA_DIR}/clickhouse-projects/{project}.
+#
+# Variables (written to .env by install.sh's pre phase): CLICKHOUSE_ADMIN_USER,
+# CLICKHOUSE_ADMIN_PASSWORD, CLICKHOUSE_DATA_DIR, CLICKHOUSE_PROJECTS_DIR, CLICKHOUSE_HOST,
+# CLICKHOUSE_HTTP_HOST, CLICKHOUSE_PORT.
+
+services:
+  native:
+    image: clickhouse/clickhouse-server:25.8
+    ports:
+      - "127.0.0.1::9000"
+    labels:
+      freeholdy.proxy: tcp
+      freeholdy.cmd: "1"
+    environment:
+      - CLICKHOUSE_USER=${CLICKHOUSE_ADMIN_USER}
+      - CLICKHOUSE_PASSWORD=${CLICKHOUSE_ADMIN_PASSWORD}
+      - CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1
+      - FH_CLICKHOUSE_HOST=${CLICKHOUSE_HOST:-}
+      - FH_CLICKHOUSE_HTTP_HOST=${CLICKHOUSE_HTTP_HOST:-}
+      - FH_CLICKHOUSE_PORT=${CLICKHOUSE_PORT:-}
+    volumes:
+      - data:/var/lib/clickhouse
+      - projects:/home/projects
+      - ./clickhouse.xml:/etc/clickhouse-server/config.d/90-freeholdy.xml:ro
+      - ./cmd.sh:/cmd-src/cmd.sh:ro
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    entrypoint:
+      - bash
+      - -c
+      - >-
+        install -m 755 /cmd-src/cmd.sh /cmd.sh &&
+        chmod 700 /home/projects &&
+        exec /entrypoint.sh "$$@"
+      - --
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse-client -q 'SELECT 1' | grep -q 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 10s
+
+  http:
+    image: alpine/socat
+    ports:
+      - "127.0.0.1::8123"
+    labels:
+      freeholdy.stateless: "true"
+    command: ["TCP-LISTEN:8123,fork,reuseaddr", "TCP:native:8123"]
+    depends_on:
+      - native
+
+volumes:
+  data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${CLICKHOUSE_DATA_DIR}
+  projects:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${CLICKHOUSE_PROJECTS_DIR}

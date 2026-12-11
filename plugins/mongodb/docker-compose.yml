@@ -1,0 +1,81 @@
+# MongoDB — one server per project, reachable at {project}.{BASE_DOMAIN}:{STREAM_SNI_PORT}.
+#
+# Proxying: the label `freeholdy.proxy: tcp` makes freeholdy serve this service through
+# nginx's `stream` module. nginx-stream.json (written by install.sh) selects SNI only:
+# nginx terminates TLS on the shared port with the Let's Encrypt certificate for
+# {project}.{BASE_DOMAIN} and forwards the plain wire protocol to mongod. Clients connect
+# with tls=true&directConnection=true (a single server, no replica-set discovery).
+#
+# Ports: 127.0.0.1::27017 is loopback-pinned and ephemeral; freeholdy's override appends
+# the real allocated 127.0.0.1:{local_port}:27017 binding that nginx proxies to.
+#
+# Data: the named volume `data` is a bind of ${MONGO_DATA_DIR} = {DATA_DIR}/mongodb/{project}
+# (outside the project dir, which snapshots copy and git deploys wipe). The image also
+# declares /data/configdb, which a standalone server never uses: tmpfs over it stops docker
+# from minting an empty anonymous volume per container.
+#
+# Auth: MONGO_INITDB_ROOT_* create the admin on the FIRST start with an empty data folder
+# and turn --auth on; a kept folder keeps the admin it was created with.
+#
+# App databases: ./cmd.sh is installed as /cmd.sh (freeholdy's plugin command interface,
+# plugins/CMD_SH.md, found through the label freeholdy.cmd). `cmd.sh databases.create
+# --name NAME` creates a user that can reach database NAME only and saves its credentials
+# to /home/projects/NAME.json — the named volume `projects`, a bind of
+# ${MONGO_PROJECTS_DIR} = {DATA_DIR}/mongodb-projects/{project}.
+#
+# Variables (written to .env by install.sh's pre phase): MONGO_ADMIN_USER,
+# MONGO_ADMIN_PASSWORD, MONGO_CACHE_GB, MONGO_DATA_DIR, MONGO_PROJECTS_DIR, MONGO_HOST,
+# MONGO_PORT.
+
+services:
+  mongo:
+    image: mongo:8
+    ports:
+      - "127.0.0.1::27017"
+    labels:
+      freeholdy.proxy: tcp
+      freeholdy.cmd: "1"
+    environment:
+      - MONGO_INITDB_ROOT_USERNAME=${MONGO_ADMIN_USER}
+      - MONGO_INITDB_ROOT_PASSWORD=${MONGO_ADMIN_PASSWORD}
+      - FH_MONGO_HOST=${MONGO_HOST:-}
+      - FH_MONGO_PORT=${MONGO_PORT:-}
+    volumes:
+      - data:/data/db
+      - projects:/home/projects
+      - ./cmd.sh:/cmd-src/cmd.sh:ro
+    tmpfs:
+      - /data/configdb
+    entrypoint:
+      - bash
+      - -c
+      - >-
+        install -m 755 /cmd-src/cmd.sh /cmd.sh &&
+        chmod 700 /home/projects &&
+        exec docker-entrypoint.sh "$$@"
+      - --
+    command:
+      - mongod
+      - --bind_ip_all
+      - --wiredTigerCacheSizeGB
+      - "${MONGO_CACHE_GB:-0.5}"
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval 'db.runCommand({ping: 1}).ok' | grep -q 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 10s
+
+volumes:
+  data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${MONGO_DATA_DIR}
+  projects:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${MONGO_PROJECTS_DIR}

@@ -1,0 +1,96 @@
+# RabbitMQ — one broker per project:
+#   amqp.{project}.{BASE_DOMAIN}:{STREAM_SNI_PORT}  AMQPS (AMQP 0-9-1 over TLS)
+#   https://ui.{project}.{BASE_DOMAIN}             the management UI and HTTP API
+# (two exposed services under domain_prefix "{project}" → {service}.{project}.{domain}).
+#
+# Proxying: `amqp` carries the label `freeholdy.proxy: tcp`, so freeholdy serves it through
+# nginx's `stream` module. nginx-stream.json (written by install.sh) selects SNI only: nginx
+# terminates TLS on the shared port with the Let's Encrypt certificate for
+# amqp.{project}.{BASE_DOMAIN} and forwards plain AMQP to the broker. `ui` is a socat
+# sidecar that republishes the broker's management port 15672, because freeholdy exposes
+# one port per service; it is an ordinary HTTPS site. It keeps nothing, hence the label
+# `freeholdy.stateless` (no "no volume" data warning).
+#
+# Ports: 127.0.0.1::… are loopback-pinned and ephemeral; freeholdy's override appends the
+# real allocated 127.0.0.1:{local_port}:… bindings that nginx proxies to.
+#
+# Data: the named volume `data` is a bind of ${RABBITMQ_DATA_DIR} =
+# {DATA_DIR}/rabbitmq/{project}: the message store, definitions (users, vhosts, queues) and
+# the Erlang cookie (random, written by install.sh's pre phase). The fixed `hostname`
+# matters: the node is rabbit@rabbitmq, and its data is stored under that name.
+# ./rabbitmq.conf (rendered by install.sh) sets the memory limit.
+#
+# Auth: RABBITMQ_DEFAULT_* create the admin on the FIRST start with an empty data folder;
+# install.sh's post phase then (re)sets its password, so a kept folder gets the new one too.
+#
+# App users: ./cmd.sh is installed as /cmd.sh (freeholdy's plugin command interface,
+# plugins/CMD_SH.md, found through the label freeholdy.cmd). `cmd.sh users.add --name NAME`
+# creates user NAME with full rights on a vhost NAME of its own and saves its credentials to
+# /home/projects/NAME.json — the named volume `projects`, a bind of ${RABBITMQ_PROJECTS_DIR}
+# = {DATA_DIR}/rabbitmq-projects/{project}.
+#
+# Variables (written to .env by install.sh's pre phase): RABBITMQ_ADMIN_USER,
+# RABBITMQ_ADMIN_PASSWORD, RABBITMQ_DATA_DIR, RABBITMQ_PROJECTS_DIR, RABBITMQ_HOST,
+# RABBITMQ_UI_HOST, RABBITMQ_PORT.
+
+services:
+  amqp:
+    image: rabbitmq:4-management
+    hostname: rabbitmq
+    ports:
+      - "127.0.0.1::5672"
+    labels:
+      freeholdy.proxy: tcp
+      freeholdy.cmd: "1"
+    environment:
+      - RABBITMQ_DEFAULT_USER=${RABBITMQ_ADMIN_USER}
+      - RABBITMQ_DEFAULT_PASS=${RABBITMQ_ADMIN_PASSWORD}
+      - FH_RABBITMQ_ADMIN_USER=${RABBITMQ_ADMIN_USER}
+      - FH_RABBITMQ_HOST=${RABBITMQ_HOST:-}
+      - FH_RABBITMQ_UI_HOST=${RABBITMQ_UI_HOST:-}
+      - FH_RABBITMQ_PORT=${RABBITMQ_PORT:-}
+    volumes:
+      - data:/var/lib/rabbitmq
+      - projects:/home/projects
+      - ./rabbitmq.conf:/etc/rabbitmq/conf.d/90-freeholdy.conf:ro
+      - ./cmd.sh:/cmd-src/cmd.sh:ro
+    entrypoint:
+      - bash
+      - -c
+      - >-
+        install -m 755 /cmd-src/cmd.sh /cmd.sh &&
+        chmod 700 /home/projects &&
+        find /var/lib/rabbitmq \! -user rabbitmq -exec chown rabbitmq:rabbitmq '{}' + &&
+        exec docker-entrypoint.sh "$$@"
+      - --
+    command: ["rabbitmq-server"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+
+  ui:
+    image: alpine/socat
+    ports:
+      - "127.0.0.1::15672"
+    labels:
+      freeholdy.stateless: "true"
+    command: ["TCP-LISTEN:15672,fork,reuseaddr", "TCP:amqp:15672"]
+    depends_on:
+      - amqp
+
+volumes:
+  data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${RABBITMQ_DATA_DIR}
+  projects:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${RABBITMQ_PROJECTS_DIR}

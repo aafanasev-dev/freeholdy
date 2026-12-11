@@ -75,10 +75,16 @@ func ProjectWarnings(p *models.Project) []Warning {
 		if err != nil {
 			return out
 		}
+		stateless := map[string]bool{}
+		if svcs, err := compose.ParseServices(text); err == nil {
+			for _, s := range svcs {
+				stateless[s.Name] = s.Stateless
+			}
+		}
 		rows, _ := models.ListServices(DB, p.ID)
 		var bare []string
 		for _, s := range rows {
-			if !plan.Persistent[s.Name] {
+			if !plan.Persistent[s.Name] && !stateless[s.Name] {
 				bare = append(bare, s.Name)
 			}
 		}

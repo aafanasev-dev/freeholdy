@@ -6,7 +6,8 @@
 // loopback-only port bindings in a generated docker-compose.override.yml. UDP-only,
 // host-networking and internal services are tracked but not exposed; their own host
 // bindings pass through the compose merge untouched. The label `freeholdy.proxy: tcp`
-// makes an exposed service a raw TCP endpoint (nginx stream) instead of HTTP.
+// makes an exposed service a raw TCP endpoint (nginx stream) instead of HTTP; the label
+// `freeholdy.stateless: "true"` marks a service that is meant to have no volume.
 package compose
 
 import (
@@ -28,6 +29,9 @@ import (
 // ProxyLabel marks a service as a TCP endpoint.
 const ProxyLabel = "freeholdy.proxy"
 
+// StatelessLabel marks a service that deliberately has no volume (no data warning).
+const StatelessLabel = "freeholdy.stateless"
+
 // Service describes one compose service. LocalPort is filled in by provisioning for
 // exposed services.
 type Service struct {
@@ -36,6 +40,7 @@ type Service struct {
 	ContainerPort *int   `json:"container_port"`
 	Websocket     bool   `json:"websocket"`
 	Proxy         string `json:"proxy"`
+	Stateless     bool   `json:"stateless,omitempty"`
 	LocalPort     *int   `json:"local_port,omitempty"`
 }
 
@@ -130,27 +135,42 @@ func containerPort(entry any) (int, bool) {
 	return pyfmt.Int(last)
 }
 
-func proxyKind(spec any) string {
+// labelValue reads one label of a service spec (mapping or KEY=VALUE list form), "" when
+// absent.
+func labelValue(spec any, key string) string {
 	labels, _ := get(spec, "labels")
 	var value any
 	if isMapping(labels) {
-		value, _ = get(labels, ProxyLabel)
+		value, _ = get(labels, key)
 	} else if list, ok := labels.([]any); ok {
 		for _, item := range list {
-			key, val, _ := strings.Cut(pyStr(item), "=")
-			if strings.TrimSpace(key) == ProxyLabel {
+			k, val, _ := strings.Cut(pyStr(item), "=")
+			if strings.TrimSpace(k) == key {
 				value = val
 			}
 		}
 	}
-	s := ""
 	if truthy(value) {
-		s = pyStr(value)
+		return strings.TrimSpace(pyStr(value))
 	}
-	if strings.ToLower(strings.TrimSpace(s)) == "tcp" {
+	return ""
+}
+
+func proxyKind(spec any) string {
+	if strings.ToLower(labelValue(spec, ProxyLabel)) == "tcp" {
 		return "tcp"
 	}
 	return "http"
+}
+
+// isStateless: the service carries `freeholdy.stateless: "true"` — it keeps nothing
+// worth persisting (a proxy sidecar), so having no volume is not a data warning.
+func isStateless(spec any) bool {
+	switch strings.ToLower(labelValue(spec, StatelessLabel)) {
+	case "true", "1", "yes":
+		return true
+	}
+	return false
 }
 
 // ParseServices reads a compose file into service descriptors, in file order. An error
@@ -206,6 +226,7 @@ func ParseServices(text string) ([]Service, error) {
 			ContainerPort: port,
 			Websocket:     scan.UsesWebsocket(name + "\n" + string(dumped)),
 			Proxy:         proxyKind(spec),
+			Stateless:     isStateless(spec),
 		})
 	}
 	if len(out) == 0 {

@@ -19,10 +19,10 @@ func TestDiscovery(t *testing.T) {
 	config.Load(filepath.Join(t.TempDir(), "none.env"))
 	root := t.TempDir()
 	config.S.PluginsDir = root
-	write(t, root+"/web/plugin.json", `{"description": "d", "container_port": "8080", "interactive": 1}`)
+	write(t, root+"/web/plugin.json", `{"description": "d", "container_port": "8080", "interactive": 1, "category": "message brokers"}`)
 	write(t, root+"/web/Dockerfile", "FROM x")
 	write(t, root+"/web/ABOUT.md", "# About")
-	write(t, root+"/pg/plugin.json", `{"name": "PostgreSQL", "deploy_mode": "compose", "domain_prefix": "{project}", "type": "weird"}`)
+	write(t, root+"/pg/plugin.json", `{"name": "PostgreSQL", "deploy_mode": "compose", "domain_prefix": "{project}", "type": "weird", "category": "Games"}`)
 	write(t, root+"/pg/docker-compose.yml", "services: {}")
 	write(t, root+"/pg/install.sh", "#!/bin/sh")
 	write(t, root+"/pg/sub/file", "x")
@@ -44,7 +44,10 @@ func TestDiscovery(t *testing.T) {
 	if pg.ContainerPort != nil || pg.Type != "plugin" || *pg.ResolveDomainPrefix("db1") != "db1" || !pg.HasInstall {
 		t.Fatalf("pg = %+v", pg)
 	}
-	if apex := Get("apex"); *apex.DomainPrefix != "" || apex.Type != "system" {
+	if web.Category != "Message Brokers" || pg.Category != "Others" {
+		t.Fatalf("categories web=%q pg=%q", web.Category, pg.Category)
+	}
+	if apex := Get("apex"); *apex.DomainPrefix != "" || apex.Type != "system" || apex.Category != "Others" {
 		t.Fatalf("apex = %+v", apex)
 	}
 	if Get("../etc") != nil || Get("..") != nil || Get("bad") != nil {

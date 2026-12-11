@@ -1,6 +1,7 @@
 {
   "name": "snappymail",
   "description": "SnappyMail webmail — web UI for your mail server at mailui.<domain>. Pairs with the mailserver plugin.",
+  "category": "Communication",
   "deploy_mode": "compose",
   "type": "plugin",
   "domain_prefix": "mailui",

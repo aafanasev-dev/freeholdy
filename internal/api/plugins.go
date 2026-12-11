@@ -50,6 +50,7 @@ type pluginOut struct {
 	Interactive   bool   `json:"interactive"`
 	Wizard        bool   `json:"wizard"`
 	Type          string `json:"type"`
+	Category      string `json:"category"`
 }
 
 func (s *Server) listPlugins(ctx context.Context, _ *struct{}) (*body[[]pluginOut], error) {
@@ -58,7 +59,7 @@ func (s *Server) listPlugins(ctx context.Context, _ *struct{}) (*body[[]pluginOu
 	}
 	out := []pluginOut{}
 	for _, p := range plugin.List() {
-		out = append(out, pluginOut{p.Name, p.Description, p.About, p.DeployMode, p.ContainerPort, p.HasInstall, p.Interactive, p.Wizard, p.Type})
+		out = append(out, pluginOut{p.Name, p.Description, p.About, p.DeployMode, p.ContainerPort, p.HasInstall, p.Interactive, p.Wizard, p.Type, p.Category})
 	}
 	return ok(out)
 }

@@ -73,7 +73,7 @@ sudo ln -s "$(pwd)/cli/fhcli.py" /usr/local/bin/fhcli   # from the repo root
 |---|---|
 | `fhcli health` | Check API is reachable |
 | `fhcli projects` | List all projects (incl. `system`) with live container status + type |
-| `fhcli plugins` | List available plugins in the catalog (incl. system plugins) |
+| `fhcli plugins` | List available plugins in the catalog by group (incl. system plugins) |
 | `fhcli plugin-add PLUGIN PROJECT` | Create a project from a plugin, then build + run it |
 | `fhcli nodes` | List nodes: status, WireGuard address, CPU, free RAM / disk, project count |
 | `fhcli node-remove NODE [-y]` | Remove a node and its WireGuard peer (refused while projects run on it) |
@@ -367,8 +367,8 @@ fhcli plugin-add freeholdy-help mysite --no-follow
 fhcli status mysite          # check progress later
 ```
 
-Plugins with an **install wizard** (postgresql, kafka, nextcloud, mailserver and the other
-plugins that need answers) ask their questions before anything starts:
+Plugins with an **install wizard** (postgresql, mongodb, cassandra, clickhouse, redis,
+rabbitmq, kafka, nextcloud, mailserver and the other plugins that need answers) ask their questions before anything starts:
 - Each prompt shows its default and help.
 - Passwords are hidden; a blank one is generated for you.
 - A question that only matters for an earlier answer (the public port for a `port`

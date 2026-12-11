@@ -1,6 +1,7 @@
 {
   "name": "freeholdy-help",
   "description": "The freeholdy user guide — installation, changing the base domain, deployment (folders, git, prebuilt images, headless workers, compose stacks), custom domains, raw TCP endpoints, custom nginx directives, plugins and writing your own, versions & rollback, backups, environment variables, logs & shell, volumes, the REST API, token roles & guest tokens for CI/CD, the CLI, and AI integration.",
+  "category": "Others",
   "deploy_mode": "dockerfile",
   "container_port": 80,
   "type": "plugin"

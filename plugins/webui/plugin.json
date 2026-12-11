@@ -1,6 +1,7 @@
 {
   "name": "webui",
   "description": "freeholdy control panel — React UI served at ui.{domain}.",
+  "category": "Others",
   "deploy_mode": "dockerfile",
   "container_port": 14173,
   "type": "system",
