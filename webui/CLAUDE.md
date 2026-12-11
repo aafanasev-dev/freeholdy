@@ -212,7 +212,37 @@ Things that require reading the whole file to understand:
   the candidates (main / newest tag), with their commit subjects. Progress shows the status and
   the auto-scrolling `log_tail`.
 - **The sort bar is sticky** (`top: 54px`, the sticky top bar's height, `zIndex: 40`, on `C.bg`),
-  so it stays at the upper edge while the list scrolls.
+  so it stays at the upper edge while the list scrolls. Its right end holds the **view toggle**:
+  two icon buttons, list and tiles. `viewMode` is remembered in `localStorage["freeholdy_view"]`.
+- **The tile view** renders the same `entries` (so every sort, and the machine sort's headings)
+  as a CSS grid of `TILE_SIZE` squares: 360px, 150% of the 240px rail (`RAIL_W`). The template
+  is `repeat(auto-fill, minmax(min(100%, 360px), 360px))`, so the window width decides the column
+  count and a phone gets one shrinking column. A machine heading is a grid item with
+  `gridColumn: 1 / -1`.
+  - **`ProjectCard view="tile"`** is the same component, with the same state, handlers and modals;
+    only the layout changes:
+    - the top row has ⠿, `SourceIcon`, the name (hover = the meta popover, always on in tiles) and
+      the chips;
+    - the body has one `TileContainerLine` per container: status dot, service name, domain with an
+      ellipsis and a full-name tooltip, and a **⋮** holding every container action, plus
+      ssl/domain/status after a divider;
+    - the bottom row shows every project action as an icon-only button, never collapsed.
+  - **`BackupCard view="tile"`** shows the backups as a tile of their own, placed where the list
+    places the card.
+  - **Logs go under the grid.** In tile mode `visibleProjects` is empty, so every pane takes the
+    free-standing orphan path (`id="fh-pane-{name}"`). A tile with a log shows a pulsing **● log**
+    chip (`.fh-pulse`) that scrolls to it.
+  - **Drag-and-drop** works in tiles too: `dragOverCard` compares `clientX` with the tile's
+    horizontal midpoint instead of `clientY`. Keyed `Fragment`s keep tiles from remounting.
+- **Action pictograms.** `ACTION_ICON` maps an action key to a 16×16 stroke path drawn by
+  `ActIcon` in `currentColor`. An action's `icon` is such a key. `renderAction(a, measuring,
+  iconOnly)` draws icon + text (list view, ⋮ rows via `overflowItems`, `CellBtn`) or a 30×28
+  icon-only button whose tooltip carries the label (tiles). The view toggle uses the `list` /
+  `tiles` icons from the same map. `ACTION_ICON` repeats `BACKUP_ICON`'s path because it is
+  evaluated before that later `const`.
+- **`useContainerActions`** holds one container's actions, busy state and modals. It is shared
+  by the list rows (`ContainerActionsRow` → `ContainerRow` / `ServiceRow`) and `TileContainerLine`,
+  so the two views cannot drift.
 - **Sorts.** *manual* is the server's `display_order`; *A–Z*, *last deploy*, *install way* and
   *machine* re-sort a client-side copy (`displayed`) and are never saved. *machine* puts the main
   machine (`!p.node`) first, then node by node, and draws a slim group heading before each group.
