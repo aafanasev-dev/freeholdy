@@ -154,9 +154,14 @@ Things that require reading the whole file to understand:
   - **Projects** + **Nodes** (no caption). Projects shows the project list.
   - **DEPLOY**: **From folder**, **From git**, **From image**, **From backup**, **Plugins**. Their icons are the
     `SOURCE` pictograms through `NavIcon`, so they match the install-way icon on the cards.
-  - **ACCESS**: **Tokens** and **Git key**, which opens `GitKeyModal`.
+  - **ACCESS**: **Tokens**, **Git key**, which opens `GitKeyModal`, and **AI Client**, which
+    opens `ClientInstallModal`: the same `client_install.sh` one-liner as install.sh's
+    `client_link` step (fhcli + the Claude Code skills on a workstation). Its **generate** button
+    mints a fresh admin token named `client-cli <date>` via `POST /tokens`. The token is minted on
+    that click, not when the modal opens, and it is shown once. The command pins `main`, like the
+    node invite, because the UI does not know the server's full sha.
 
-  Everything except Projects is admin-only. Each item other than Git key opens its own panel in
+  Everything except Projects is admin-only. Each item other than Git key and AI Client opens its own panel in
   place of the list, with a money-green active state. The four deploy items share one panel:
   `showDeploy` plus `deployMode` (`files | git | image | backup`); `backup` renders `BackupDeploy` instead of `DeployForm`. `DeployForm` takes `mode` as a prop (it
   has no tabs) and is keyed on it, so switching type starts a clean form. The content
@@ -275,7 +280,21 @@ Things that require reading the whole file to understand:
   `project.backup.last_at` is set or automatic backups are on. Its header carries the
   `BACKUP_ICON` pictogram (drawn by `Pictogram`, which `SourceIcon` also uses), the destination,
   the schedule and the last run; the body lists the 5 newest archives, fetched lazily and refetched
-  when `backup.last_at`/`count` change. Both it and the volume table's **BACKED UP TO** column
+  when `backup.last_at`/`count` change. Each archive can be **saved** to the client machine:
+  - The list view has a **save** `CellBtn` in a last, right-aligned column. It shows a percentage
+    while the archive transfers.
+  - The tile view gives each archive line a **⋮** `ActionMenu` with **save archive…**.
+
+  Save is open to guests too, because downloading needs only project access. One save runs at a
+  time, and an archive that is not `ok` cannot be saved. Every archive download (this card,
+  `BackupsPanel`, `OrphanSetCard`) goes through `saveArchive`:
+  - where `window.showSaveFilePicker` exists, it opens the native save dialog **before any await**
+    (the click's user activation) and streams the pieces into the file (`fetchArchive`'s `onPiece`),
+    so nothing large is held in memory;
+  - elsewhere it falls back to Blob + `<a download>`;
+  - a cancelled dialog is not an error.
+
+  The card and the volume table's **BACKED UP TO** column
   (`VolumeBackupCell`) read `ProjectResponse.backup`: `last_*` for every token, `config` (the
   automatic-backup policy) **only for an admin** — a guest's is `null`, so neither component may
   fetch `/backup-config` itself. Volumes are backed up all together or not at all, so one summary

@@ -682,6 +682,69 @@ const GitKeyModal = ({ token, onClose }) => {
   );
 };
 
+// ── AI client install (rail: ACCESS → AI Client) ──────────────────────────────
+// The same one-liner install.sh's `client_link` step prints: client_install.sh puts fhcli
+// and the Claude Code deploy skills into ~/.freeholdy on a workstation (no sudo). The
+// command embeds a fresh admin token, minted only when the user clicks generate, so just
+// opening the window never piles up tokens. The ref is `main`, like the node invite: the
+// web UI does not know the server's full commit sha.
+const ClientInstallModal = ({ token, onClose }) => {
+  const [minted, setMinted] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [copied, setCopied] = useState("");
+
+  const generate = async () => {
+    setBusy(true); setError("");
+    try {
+      const d = await mkApi(token).post("/tokens", {
+        name: `client-cli ${new Date().toISOString().slice(0, 16).replace("T", " ")}`, role: "admin", projects: [],
+      });
+      setMinted(d); setCopied("");
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+  const command = minted
+    ? `curl -fsSL https://raw.githubusercontent.com/aafanasev-dev/freeholdy/main/client_install.sh | bash -s -- --domain ${DOMAIN} --token ${minted.token}`
+    : "";
+  const copy = (what, text) => {
+    navigator.clipboard?.writeText(text).then(() => setCopied(what)).catch(() => {});
+  };
+  const text = { color: C.muted, fontFamily: C.ff, fontSize: "13px", lineHeight: "1.6" };
+
+  return (
+    <Modal onClose={onClose} width={640}>
+      <ModalHeader title="AI CLIENT" color={C.blue} onClose={onClose} />
+      <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+        <div style={text}>
+          Installs <span style={{ color: C.txt }}>fhcli</span> and the Claude Code deploy skills on your own
+          computer, into <code style={{ fontFamily: C.mono, color: C.txt }}>~/.freeholdy</code> — no sudo, only
+          curl and python3 are needed. It ends by checking the connection with <code style={{ fontFamily: C.mono, color: C.txt }}>fhcli whoami</code>.
+        </div>
+        <Err msg={error} />
+        {!minted ? (
+          <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+            <Btn v="primary" onClick={generate} busy={busy}>generate install command</Btn>
+            <span style={{ color: C.dim, fontFamily: C.ff, fontSize: "12px" }}>mints a new full-access token named “client-cli …”</span>
+          </div>
+        ) : (
+          <>
+            <div style={{ color: C.txt, fontFamily: C.ff, fontSize: "13px", fontWeight: 600 }}>Run this on your computer:</div>
+            <code style={{ background: C.s3, border: `1px solid ${C.bd}`, borderRadius: "10px", padding: "10px 12px", fontFamily: C.mono, fontSize: "12px", color: C.txt, wordBreak: "break-all", lineHeight: "1.6" }}>{command}</code>
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+              <Btn sm v="primary" onClick={() => copy("cmd", command)}>{copied === "cmd" ? "copied ✓" : "copy command"}</Btn>
+              <Btn sm onClick={() => copy("tok", minted.token)}>{copied === "tok" ? "copied ✓" : "copy token only"}</Btn>
+            </div>
+            <div style={{ color: C.amber, fontFamily: C.ff, fontSize: "12px" }}>
+              It embeds a full-access token, shown only once — treat it like a password, and revoke it in Tokens when it is no longer needed.
+            </div>
+          </>
+        )}
+      </div>
+    </Modal>
+  );
+};
+
 // ── Exec terminal ─────────────────────────────────────────────────────────────
 // A full interactive shell over a WebSocket: an xterm.js terminal bridged to
 // `docker exec -it` on the server (/projects/{name}/exec, or .../services/{svc}/exec for
@@ -2549,8 +2612,8 @@ const FitActions = ({ actions, label }) => {
 const ACTIONS_TD = { padding: "8px 10px", width: "100%", position: "sticky", right: 0, background: C.s1 };
 
 // A small outlined button inside a table cell (ssl / domain after the domain name).
-const CellBtn = ({ v, icon, onClick, busy, title, children }) => (
-  <Btn sm v={v} onClick={onClick} busy={busy} title={title}
+const CellBtn = ({ v, icon, onClick, busy, disabled, title, children }) => (
+  <Btn sm v={v} onClick={onClick} busy={busy} disabled={disabled} title={title}
        style={{ padding: "1px 8px", fontSize: "11px", borderRadius: "7px", marginLeft: "7px", verticalAlign: "middle" }}>
     <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}><ActIcon k={icon} size={11} />{children}</span>
   </Btn>
@@ -3370,6 +3433,28 @@ const BackupCard = ({ project, token, role, onStream, onRefresh, view = "list", 
     finally { if (alive.current) setBusy(false); }
   };
 
+  // Save one archive on the client machine (save dialog where the browser has one).
+  // One at a time: the other save buttons are disabled while a transfer runs.
+  const [transfer, setTransfer] = useState(null);   // null | {id, name, done, total}
+  const save = async (r) => {
+    setErr("");
+    setTransfer({ id: r.id, name: r.filename, done: 0, total: r.size_bytes || 0 });
+    try {
+      await saveArchive(mkApi(token), backupPath(project.name, String(r.id), "download"), r,
+                        p => { if (alive.current) setTransfer(t => t && ({ ...t, ...p })); });
+    } catch (e) { if (alive.current) setErr(e.message); }
+    finally { if (alive.current) setTransfer(null); }
+  };
+  const saveTitle = (r) => r.status !== "ok" ? `This archive is ${r.status} — nothing to save`
+    : r.local_present === false ? "Save this archive on this computer — read from the node that holds it"
+    : "Save this archive on this computer";
+  const pct = transfer && transfer.total ? `${Math.floor(transfer.done * 100 / transfer.total)}%` : "…";
+  const transferLine = transfer && (
+    <span style={{ color: C.dim, fontFamily: C.ff, fontSize: "12px" }}>
+      saving {transfer.name} · {fmtSize(transfer.done)}{transfer.total ? ` / ${fmtSize(transfer.total)}` : ""}
+    </span>
+  );
+
   const shown = (rows || []).slice(0, 5);
   const more = (rows || []).length - shown.length;
   const td = { padding: "7px 12px", fontFamily: C.ff, fontSize: "12px", color: C.txt, whiteSpace: "nowrap" };
@@ -3421,15 +3506,23 @@ const BackupCard = ({ project, token, role, onStream, onRefresh, view = "list", 
             {cfg && !autoBackupOn(cfg) && <span style={meta}>manual only</span>}
             {b.last_at && <span style={{ ...meta, ...ell }}>last {fmtWhen(b.last_at)}{b.last_status && b.last_status !== "ok" ? ` · ${b.last_status}` : ""}</span>}
             {err && <Err msg={err} />}
+            {transferLine}
             <div style={{ borderTop: `1px solid ${C.bd}`, marginTop: "4px", paddingTop: "4px" }}>
               {rows === null ? <span style={meta}>loading backups…</span>
                 : rows.length === 0 ? <span style={meta}>no archives yet</span>
                 : shown.map(r => (
-                    <div key={r.id} title={`${fmtWhen(r.created_at)} · ${r.kind} · ${fmtSize(r.size_bytes)}`}
-                         style={{ ...ell, padding: "4px 0", borderBottom: `1px solid ${C.bd}`, fontFamily: C.ff, fontSize: "12px", color: C.muted }}>
-                      <span style={{ color: C.txt }}>{r.version ? `v${r.version}` : "—"}</span>
-                      {" · "}{fmtWhen(r.created_at) || "—"}{" · "}{fmtSize(r.size_bytes)}
-                      {r.status !== "ok" && <span style={{ color: BK_STATUS[r.status] || C.dim }}> · {r.status}</span>}
+                    <div key={r.id} style={{ display: "flex", alignItems: "center", gap: "6px", padding: "1px 0", borderBottom: `1px solid ${C.bd}`, fontFamily: C.ff, fontSize: "12px", color: C.muted, minWidth: 0 }}>
+                      <span title={`${fmtWhen(r.created_at)} · ${r.kind} · ${fmtSize(r.size_bytes)}`} style={{ ...ell, flex: 1, minWidth: 0 }}>
+                        <span style={{ color: C.txt }}>{r.version ? `v${r.version}` : "—"}</span>
+                        {" · "}{fmtWhen(r.created_at) || "—"}{" · "}{fmtSize(r.size_bytes)}
+                        {r.status !== "ok" && <span style={{ color: BK_STATUS[r.status] || C.dim }}> · {r.status}</span>}
+                        {transfer?.id === r.id && <span style={{ color: C.blue }}> · saving {pct}</span>}
+                      </span>
+                      <ActionMenu label={`archive ${r.filename}`} items={[
+                        { key: "save", icon: <ActIcon k="download" />, label: "save archive…", color: C.blue,
+                          disabled: r.status !== "ok" || !!transfer, busy: transfer?.id === r.id,
+                          title: saveTitle(r), onClick: () => save(r) },
+                      ]} />
                     </div>
                   ))}
               {more > 0 && <div style={{ ...meta, paddingTop: "4px" }}>+ {more} older</div>}
@@ -3482,7 +3575,7 @@ const BackupCard = ({ project, token, role, onStream, onRefresh, view = "list", 
             <table style={{ width: "100%", borderCollapse: "collapse" }}>
               <thead>
                 <tr style={{ borderBottom: `1px solid ${C.bd}` }}>
-                  <TH>WHEN</TH><TH>VERSION</TH><TH>KIND</TH><TH>SIZE</TH><TH>CONTENTS</TH><TH>STORED</TH>
+                  <TH>WHEN</TH><TH>VERSION</TH><TH>KIND</TH><TH>SIZE</TH><TH>CONTENTS</TH><TH>STORED</TH><TH></TH>
                 </tr>
               </thead>
               <tbody>
@@ -3499,10 +3592,17 @@ const BackupCard = ({ project, token, role, onStream, onRefresh, view = "list", 
                     <td style={td}>
                       <CopiesCell row={r} />
                     </td>
+                    <td style={{ ...td, width: "100%", textAlign: "right" }}>
+                      <CellBtn v="grey" icon="download" onClick={() => save(r)} title={saveTitle(r)}
+                               disabled={r.status !== "ok" || !!transfer}>
+                        {transfer?.id === r.id ? pct : "save"}
+                      </CellBtn>
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+            {transfer && <div style={{ padding: "8px 14px" }}>{transferLine}</div>}
             {more > 0 && (
               <div style={{ padding: "8px 14px", color: C.dim, fontFamily: C.ff, fontSize: "12px" }}>
                 + {more} older — <span onClick={() => setModal(true)} style={{ color: C.blue, cursor: "pointer" }}>open</span> to see all
@@ -4401,25 +4501,61 @@ const backupPath = (project, ...rest) =>
 const configPath = (project) =>
   project === null ? "/backups/database/config" : `/projects/${project}/backup-config`;
 
-// Pull an archive in CHUNK_SIZE pieces. Unlike a volume download there is no staging copy
-// to discard afterwards — the archive is already a file on the server.
-const fetchBackupArchive = (api, project, row, onProgress) =>
-  fetchArchive(api, backupPath(project, String(row.id), "download"), row, onProgress);
-
-// fetchArchive pulls any archive download route (project, database or backup set).
-const fetchArchive = async (api, downloadPath, row, onProgress) => {
+// fetchArchive pulls any archive download route (project, database or backup set) in
+// CHUNK_SIZE pieces. Unlike a volume download there is no staging copy to discard
+// afterwards — the archive is already a file on the server.
+// With `onPiece` every piece is handed over (and awaited) instead of kept, so a caller
+// that writes to disk never holds the whole archive in memory; it then returns null.
+const fetchArchive = async (api, downloadPath, row, onProgress, onPiece) => {
   const parts = [];
   let offset = 0;
   const total = row.size_bytes || 0;
   for (;;) {
     const piece = await api.bytes(`${downloadPath}?offset=${offset}&length=${CHUNK_SIZE}`);
     if (!piece.length) break;
-    parts.push(piece);
+    if (onPiece) await onPiece(piece); else parts.push(piece);
     offset += piece.length;
     onProgress && onProgress({ done: offset, total });
     if (total && offset >= total) break;
   }
-  return new Blob(parts, { type: "application/x-tar" });
+  return onPiece ? null : new Blob(parts, { type: "application/x-tar" });
+};
+
+// saveArchive saves an archive on the client machine. Where the browser has the File
+// System Access API (Chromium) it opens the native save dialog first — before any await,
+// while the click's user activation still holds — and streams the pieces straight into
+// the chosen file. Elsewhere it falls back to a Blob + <a download>, where the browser's
+// own setting decides whether it asks for a location. Returns false when the user
+// cancels the dialog (not an error), true once saved.
+const saveArchive = async (api, downloadPath, row, onProgress) => {
+  if (typeof window.showSaveFilePicker === "function") {
+    let handle;
+    try {
+      handle = await window.showSaveFilePicker({
+        suggestedName: row.filename,
+        types: [{ description: "freeholdy backup archive", accept: { "application/x-tar": [".tar"] } }],
+      });
+    } catch (e) {
+      if (e && e.name === "AbortError") return false;
+      throw e;
+    }
+    const out = await handle.createWritable();
+    try {
+      await fetchArchive(api, downloadPath, row, onProgress, piece => out.write(piece));
+      await out.close();
+    } catch (e) {
+      await out.abort().catch(() => {});
+      throw e;
+    }
+    return true;
+  }
+  const blob = await fetchArchive(api, downloadPath, row, onProgress);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = row.filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return true;
 };
 
 const chunkedBackupUpload = async (api, project, file, onProgress) => {
@@ -4465,13 +4601,8 @@ const OrphanSetCard = ({ set, token, view = "list", onChanged, onDeployed }) => 
     setErr("");
     setTransfer({ name: row.filename, done: 0, total: row.size_bytes || 0 });
     try {
-      const blob = await fetchArchive(api, `/backup-sets/${set.id}/backups/${row.id}/download`, row,
-                                      p => setTransfer(t => ({ ...t, ...p })));
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url; a.download = row.filename;
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      await saveArchive(api, `/backup-sets/${set.id}/backups/${row.id}/download`, row,
+                        p => setTransfer(t => ({ ...t, ...p })));
     } catch (e) { setErr(e.message); }
     finally { setTransfer(null); }
   };
@@ -4933,13 +5064,9 @@ const BackupsPanel = ({ token, projects = [], role, onCancel, onStream, fixedSco
     setError(""); setOk("");
     setTransfer({ kind: "download", name: row.filename, done: 0, total: row.size_bytes || 0 });
     try {
-      const blob = await fetchBackupArchive(client, scope, row, p => setTransfer(t => ({ ...t, ...p })));
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url; a.download = row.filename;
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-      setOk(`downloaded ${row.filename}`);
+      const saved = await saveArchive(client, backupPath(scope, String(row.id), "download"), row,
+                                      p => setTransfer(t => ({ ...t, ...p })));
+      if (saved) setOk(`downloaded ${row.filename}`);
     } catch (e) { setError(e.message); }
     finally { setTransfer(null); }
   };
@@ -5558,6 +5685,7 @@ const Dashboard = ({ token, onLogout }) => {
   const [deployMode, setDeployMode] = useState("files");   // which DEPLOY rail item is open
   const [showPlugins, setShowPlugins] = useState(false);
   const [showGitKey, setShowGitKey] = useState(false);
+  const [showClient, setShowClient] = useState(false);   // the AI Client install modal
   const [showBaseDomain, setShowBaseDomain] = useState(false);
   const [showTokens, setShowTokens] = useState(false);
   const [showNodes, setShowNodes] = useState(false);
@@ -6022,6 +6150,9 @@ const Dashboard = ({ token, onLogout }) => {
               <NavItem icon="🔑" label="Git key"
                 title="Get the server's GitHub SSH public key to add to GitHub for cloning private repos"
                 onClick={() => { setShowGitKey(true); setRailOpen(false); }} />
+              <NavItem icon="✦" label="AI Client"
+                title="Install fhcli and the Claude Code deploy skills on your own computer — the same one-liner the server install printed"
+                onClick={() => { setShowClient(true); setRailOpen(false); }} />
             </NavGroup>
           </>)}
         </div>
@@ -6255,6 +6386,7 @@ const Dashboard = ({ token, onLogout }) => {
       </div>
 
       {showGitKey && <GitKeyModal token={token} onClose={() => setShowGitKey(false)} />}
+      {showClient && <ClientInstallModal token={token} onClose={() => setShowClient(false)} />}
       {showBaseDomain && <BaseDomainModal token={token} onClose={() => setShowBaseDomain(false)} />}
       {showUpdate && update && (
         <UpdateModal update={update} fresh={updateFresh} health={health} onStart={startUpdate}
