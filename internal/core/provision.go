@@ -63,10 +63,12 @@ func ValidateProjectName(name string) error {
 }
 
 // NextDisplayOrder is the display_order a new project gets: one below the current
-// minimum, so new rows land on top of the manual order.
+// minimum, so new rows land on top of the manual order. Backups tiles share that scale
+// (backup_display_order), so they count too.
 func NextDisplayOrder() int {
 	var lowest *int
-	DB.QueryRow(`SELECT min(display_order) FROM projects`).Scan(&lowest)
+	DB.QueryRow(`SELECT min(v) FROM (SELECT display_order AS v FROM projects
+		UNION ALL SELECT backup_display_order FROM projects WHERE backup_display_order IS NOT NULL)`).Scan(&lowest)
 	if lowest == nil {
 		return 0
 	}

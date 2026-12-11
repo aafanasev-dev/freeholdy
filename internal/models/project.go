@@ -34,6 +34,9 @@ type Project struct {
 	// FreeholdyVersion is version.json's version when a plugin created the row (nil for
 	// every other project, and for plugins installed before the column existed).
 	FreeholdyVersion *string
+	// BackupDisplayOrder places the project's backups tile in the manual order, on the same
+	// scale as DisplayOrder; nil = right after the project.
+	BackupDisplayOrder *int
 }
 
 // EffectiveDomain is the hostname actually served: the custom domain when set, else the
@@ -59,7 +62,7 @@ func NewProject(name string) *Project {
 
 const projectCols = `id, name, type, deploy_mode, created_at, subdomain, custom_domain, local_port,
 	container_port, dockerfile_path, image_name, container_name, ssl_enabled, websocket, compose_path,
-	git_url, git_branch, source, backup_limit, version_counter, display_order, node_id, freeholdy_version`
+	git_url, git_branch, source, backup_limit, version_counter, display_order, node_id, freeholdy_version, backup_display_order`
 
 func scanProject(row interface{ Scan(...any) error }) (*Project, error) {
 	var p Project
@@ -67,7 +70,7 @@ func scanProject(row interface{ Scan(...any) error }) (*Project, error) {
 	err := row.Scan(&p.ID, &p.Name, &p.Type, &p.DeployMode, &p.CreatedAt, &p.Subdomain, &p.CustomDomain,
 		&p.LocalPort, &p.ContainerPort, &p.DockerfilePath, &p.ImageName, &p.ContainerName, &ssl, &ws,
 		&p.ComposePath, &p.GitURL, &p.GitBranch, &p.Source, &p.BackupLimit, &p.VersionCounter, &p.DisplayOrder, &p.NodeID,
-		&p.FreeholdyVersion)
+		&p.FreeholdyVersion, &p.BackupDisplayOrder)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +142,7 @@ func (p *Project) values() []any {
 	return []any{p.Name, p.Type, p.DeployMode, p.CreatedAt, p.Subdomain, p.CustomDomain, p.LocalPort,
 		p.ContainerPort, p.DockerfilePath, p.ImageName, p.ContainerName, p.SSLEnabled, p.Websocket,
 		p.ComposePath, p.GitURL, p.GitBranch, p.Source, p.BackupLimit, p.VersionCounter, p.DisplayOrder, p.NodeID,
-		p.FreeholdyVersion}
+		p.FreeholdyVersion, p.BackupDisplayOrder}
 }
 
 // Insert adds the row and sets p.ID.
@@ -150,8 +153,8 @@ func (p *Project) Insert(q Querier) error {
 	res, err := q.Exec(`INSERT INTO projects (name, type, deploy_mode, created_at, subdomain, custom_domain,
 		local_port, container_port, dockerfile_path, image_name, container_name, ssl_enabled, websocket,
 		compose_path, git_url, git_branch, source, backup_limit, version_counter, display_order, node_id,
-		freeholdy_version)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, p.values()...)
+		freeholdy_version, backup_display_order)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, p.values()...)
 	if err != nil {
 		return err
 	}
@@ -164,7 +167,7 @@ func (p *Project) Save(q Querier) error {
 	_, err := q.Exec(`UPDATE projects SET name=?, type=?, deploy_mode=?, created_at=?, subdomain=?,
 		custom_domain=?, local_port=?, container_port=?, dockerfile_path=?, image_name=?, container_name=?,
 		ssl_enabled=?, websocket=?, compose_path=?, git_url=?, git_branch=?, source=?, backup_limit=?,
-		version_counter=?, display_order=?, node_id=?, freeholdy_version=? WHERE id=?`, append(p.values(), p.ID)...)
+		version_counter=?, display_order=?, node_id=?, freeholdy_version=?, backup_display_order=? WHERE id=?`, append(p.values(), p.ID)...)
 	return err
 }
 

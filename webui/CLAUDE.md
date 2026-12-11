@@ -215,8 +215,9 @@ Things that require reading the whole file to understand:
   so it stays at the upper edge while the list scrolls. Its right end holds the **view toggle**:
   two icon buttons, list and tiles. `viewMode` is remembered in `localStorage["freeholdy_view"]`.
 - **The tile view** renders the same `entries` (so every sort, and the machine sort's headings)
-  as a CSS grid of `TILE_SIZE` squares: 360px, 150% of the 240px rail (`RAIL_W`). The template
-  is `repeat(auto-fill, minmax(min(100%, 360px), 360px))`, so the window width decides the column
+  as a CSS grid of `TILE_SIZE` squares: 308px, exactly 8 icon-only buttons wide
+  (`8 × TILE_BTN + 7 × TILE_GAP + 2 × TILE_PAD + 2px border`; a 9th action wraps). The
+  template is `repeat(auto-fill, minmax(min(100%, 308px), 308px))`, so the window width decides the column
   count and a phone gets one shrinking column. A machine heading is a grid item with
   `gridColumn: 1 / -1`.
   - **`ProjectCard view="tile"`** is the same component, with the same state, handlers and modals;
@@ -226,9 +227,21 @@ Things that require reading the whole file to understand:
     - the body has one `TileContainerLine` per container: status dot, service name, domain with an
       ellipsis and a full-name tooltip, and a **⋮** holding every container action, plus
       ssl/domain/status after a divider;
+    - under them, a VOLUMES block: one line per volume (label with an ellipsis, chips, size) with
+      its own ⋮. `volumeItems(v)` builds that menu for both the tile and the list's volume table;
     - the bottom row shows every project action as an icon-only button, never collapsed.
-  - **`BackupCard view="tile"`** shows the backups as a tile of their own, placed where the list
-    places the card.
+  - **`BackupCard view="tile"`** shows the backups as a tile of their own. Its body is a grid with
+    `gridAutoRows: max-content`: a flex column (or plain auto rows) squashes the `overflow:
+    hidden` ellipsis lines, whose automatic minimum height is 0.
+  - **Backup tiles have their own place in the manual order** (`project.backup_display_order`,
+    on `display_order`'s scale, null = right after the project). The manual order is a sequence
+    of keys, `project:{name}` / `backup:{name}`: `manualSeq` builds it from `projects`, and a
+    drag edits a copy in `dragSeq` (`moveInSeq`; mirrored in `dragSeqRef` for `endDrag`). The
+    tile view renders backups as entries of their own and gives them a ⠿. The list view
+    filters them out and keeps the card inside its project, so there a project and the backups
+    entry right after it move as one unit. `endDrag` writes the new indices into `projects` and
+    PUTs `/projects/order` with `{names, items: [{kind, name}]}`. An older UI that sends only
+    `names` resets every backups position on the server.
   - **Logs go under the grid.** In tile mode `visibleProjects` is empty, so every pane takes the
     free-standing orphan path (`id="fh-pane-{name}"`). A tile with a log shows a pulsing **● log**
     chip (`.fh-pulse`) that scrolls to it.

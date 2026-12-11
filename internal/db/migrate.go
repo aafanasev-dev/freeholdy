@@ -78,6 +78,7 @@ func Migrate(conn *sql.DB, log io.Writer) (bool, error) {
 	hasNodeID := c("projects", "node_id")
 	// projects.freeholdy_version: the freeholdy release a plugin was installed with.
 	hasFreeholdyVersion := c("projects", "freeholdy_version")
+	hasBackupDisplayOrder := c("projects", "backup_display_order")
 	// nodes is created whole by EnsureSchema; a table from 3.2.x lacks the agent
 	// self-update columns.
 	nodesDone := !t("nodes") || c("nodes", "self_update")
@@ -102,7 +103,7 @@ func Migrate(conn *sql.DB, log io.Writer) (bool, error) {
 
 	if bluegreenDone && composeDone && !versionsNotNull && hasEnvFiles && rolesDone &&
 		hasGitURL && hasGitBranch && hasBackups && hasBackupConfigs && hasDisplayOrder &&
-		proxyDone && hasSource && hasNodeID && nodesDone && backupsLocalDone && hasFreeholdyVersion {
+		proxyDone && hasSource && hasNodeID && nodesDone && backupsLocalDone && hasFreeholdyVersion && hasBackupDisplayOrder {
 		say("Database is already up to date — nothing to migrate.")
 		return false, nil
 	}
@@ -263,6 +264,11 @@ func Migrate(conn *sql.DB, log io.Writer) (bool, error) {
 		// version an existing plugin was installed with is not known.
 		say("  + projects.freeholdy_version")
 		add(`ALTER TABLE projects ADD COLUMN freeholdy_version VARCHAR`)
+	}
+	if !hasBackupDisplayOrder {
+		// NULL = the project's backups card sits right after the project (every existing row).
+		say("  + projects.backup_display_order")
+		add(`ALTER TABLE projects ADD COLUMN backup_display_order INTEGER`)
 	}
 	if !hasBackups {
 		say("  + backups table")

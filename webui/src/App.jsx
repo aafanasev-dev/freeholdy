@@ -208,9 +208,10 @@ const Btn = ({ children, onClick, v = "default", sm, disabled, busy, title, styl
 // (50) and the rail (60) but under Modal (9999), so a modal opened from it still covers it.
 const MENU_W = 210;
 const FLOAT_Z = 1000;
-// The tile view's square: 150% of the 240px nav rail.
-const RAIL_W = 240;
-const TILE_SIZE = RAIL_W * 1.5;
+// The tile view's square is exactly as wide as 8 icon-only buttons in its bottom row:
+// 8 × 30px + 7 × 6px gaps + 2 × 12px padding + 2 × 1px border = 308px.
+const TILE_BTN = 30, TILE_GAP = 6, TILE_PAD = 12;
+const TILE_SIZE = 8 * TILE_BTN + 7 * TILE_GAP + 2 * TILE_PAD + 2;
 
 // `outlined` gives the trigger a visible border at rest — used where it sits among
 // outlined buttons (the ProjectCard header's overflow menu).
@@ -2472,6 +2473,9 @@ const ACTION_ICON = {
   open:     "M9.5 2.5h4v4M13.5 2.5l-6 6M11.5 9.5V13h-9V4H6",
   list:     "M2 3.5h12M2 8h12M2 12.5h12",
   tiles:    "M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z",
+  download: "M8 2v8M4.5 6.5 8 10l3.5-3.5M2.5 11v2.5h11V11",
+  upload:   "M8 10V2M4.5 5.5 8 2l3.5 3.5M2.5 11v2.5h11V11",
+  volume:   "M2.5 4c0-1 2.5-1.8 5.5-1.8s5.5.8 5.5 1.8v8c0 1-2.5 1.8-5.5 1.8s-5.5-.8-5.5-1.8zM2.5 4c0 1 2.5 1.8 5.5 1.8s5.5-.8 5.5-1.8M2.5 8c0 1 2.5 1.8 5.5 1.8s5.5-.8 5.5-1.8",
 };
 ACTION_ICON.down = ACTION_ICON.stop;
 
@@ -2487,7 +2491,7 @@ const ActIcon = ({ k, size = 14 }) => (
 const renderAction = (a, measuring, iconOnly) => (
   <Btn key={a.key} sm v={a.v} onClick={a.onClick} busy={measuring ? false : a.busy} disabled={a.disabled}
        title={iconOnly ? `${a.label}${a.badge != null ? ` (${a.badge})` : ""} — ${a.title}` : a.title}
-       style={iconOnly ? { width: "30px", height: "28px", padding: 0, display: "inline-flex", alignItems: "center", justifyContent: "center" } : {}}>
+       style={iconOnly ? { width: `${TILE_BTN}px`, height: "28px", padding: 0, display: "inline-flex", alignItems: "center", justifyContent: "center" } : {}}>
     {iconOnly ? <ActIcon k={a.icon} size={15} /> : (
       <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
         <ActIcon k={a.icon} />
@@ -2967,6 +2971,15 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
     </th>
   );
 
+  // One volume's ⋮, shared by the list's volume table and the tile's volume lines.
+  const volumeItems = (v) => [
+    { key: "download", icon: <ActIcon k="download" />, label: "download", color: C.blue, disabled: !v.exists,
+      title: "Archive this volume as a tar and download it",
+      onClick: () => setVolModal({ kind: "download", volume: v }) },
+    isAdmin && { key: "upload", icon: <ActIcon k="upload" />, label: "upload", color: C.red, disabled: !v.exists,
+      title: "Replace this volume's contents with a tar archive",
+      onClick: () => setVolModal({ kind: "upload", volume: v }) },
+  ];
   const chipStyle = (color, fill, bd) => ({ color, background: fill, border: `1px solid ${bd}`, fontFamily: C.ff, fontSize: "11px", letterSpacing: "0.06em", padding: "1px 6px", borderRadius: "7px", whiteSpace: "nowrap", flexShrink: 0 });
 
   // ── Tile view: a 360px square — pictogram + name, one line per container (domain + ⋮),
@@ -3006,8 +3019,25 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
           <TileContainerLine label={project.name} project={project.name} info={project.container}
                              token={token} role={role} onOperation={onOperation} onRefresh={onRefresh} />
         ) : null}
+        {volumes.length > 0 && (
+          <div style={{ marginTop: "6px", paddingTop: "6px", borderTop: `1px solid ${C.bd}` }}>
+            <div style={{ color: C.dim, fontFamily: C.ff, fontSize: "11px", letterSpacing: "0.1em", padding: "2px 0" }}>VOLUMES</div>
+            {volumes.map(v => (
+              <div key={v.name} title={`${v.name} · ${fmtSize(v.size_bytes, v.size_status)}${(v.services || []).length ? ` · mounted by ${v.services.join(", ")}` : ""}`}
+                   style={{ display: "flex", alignItems: "center", gap: "7px", padding: "5px 0", borderBottom: `1px solid ${C.bd}`, minWidth: 0 }}>
+                <span style={{ color: C.purple, display: "inline-flex", flexShrink: 0 }}><ActIcon k="volume" size={13} /></span>
+                <span style={{ color: C.purple, fontFamily: C.ff, fontSize: "12px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>{v.label}</span>
+                {v.external && <span style={{ ...chipStyle(C.amber, C.amberFill, C.amberBd), fontSize: "10px" }}>external</span>}
+                {!v.exists && <span style={{ ...chipStyle(C.dim, C.s3, C.bd), fontSize: "10px" }}>not created</span>}
+                <span style={{ flex: 1 }} />
+                <span style={{ color: C.dim, fontFamily: C.ff, fontSize: "12px", whiteSpace: "nowrap", flexShrink: 0 }}>{fmtSize(v.size_bytes, v.size_status)}</span>
+                <ActionMenu label={v.label} outlined items={volumeItems(v)} />
+              </div>
+            ))}
+          </div>
+        )}
       </div>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", padding: "10px 12px", borderTop: `1px solid ${C.bd}`, background: C.s2 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: `${TILE_GAP}px`, padding: `10px ${TILE_PAD}px`, borderTop: `1px solid ${C.bd}`, background: C.s2 }}>
         {actions.map(a => renderAction(a, false, true))}
       </div>
     </div>
@@ -3117,14 +3147,7 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
                       <VolumeBackupCell backup={project.backup} />
                     </td>
                     <td style={{ padding: "8px 10px", width: "1px", textAlign: "center", whiteSpace: "nowrap" }}>
-                      <ActionMenu label={v.label} items={[
-                        { key: "download", icon: "↓", label: "download", color: C.blue, disabled: !v.exists,
-                          title: "Archive this volume as a tar and download it",
-                          onClick: () => setVolModal({ kind: "download", volume: v }) },
-                        isAdmin && { key: "upload", icon: "↑", label: "upload", color: C.red, disabled: !v.exists,
-                          title: "Replace this volume's contents with a tar archive",
-                          onClick: () => setVolModal({ kind: "upload", volume: v }) },
-                      ]} />
+                      <ActionMenu label={v.label} items={volumeItems(v)} />
                     </td>
                   </tr>
                 ))}
@@ -3221,6 +3244,25 @@ const nodeOfTarget = (t) => (t && t.startsWith("node:") ? t.slice(5) : null);
 // Which machine holds a project's backups: where the newest archive actually went, or — before
 // the first one — where the schedule is set to send them.
 const backupMachine = (b) => nodeOfTarget(b?.last_at ? b.last_target : b?.config?.target_name);
+// A manual-order entry's key: `project:{name}` or `backup:{name}`.
+const seqKey = (e) => `${e.kind}:${e.p.name}`;
+// Move key `from` before or after key `to` in a manual sequence; the same array back when
+// nothing changes. `units`: a project and the backups entry right after it move together
+// (the list view, where the backups card is drawn inside its project's).
+const moveInSeq = (seq, from, to, after, units) => {
+  const keys = seq.map(seqKey);
+  const pairs = (list, i) => units && list[i]?.kind === "project" && list[i + 1]?.kind === "backup" && list[i + 1].p.name === list[i].p.name;
+  const fi = keys.indexOf(from);
+  if (fi < 0) return seq;
+  const n = pairs(seq, fi) ? 2 : 1;
+  const moving = seq.slice(fi, fi + n);
+  const rest = seq.slice(0, fi).concat(seq.slice(fi + n));
+  let ti = rest.map(seqKey).indexOf(to);
+  if (ti < 0) return seq;
+  if (after) ti += pairs(rest, ti) ? 2 : 1;
+  const next = rest.slice(0, ti).concat(moving, rest.slice(ti));
+  return next.map(seqKey).join("\u0000") === keys.join("\u0000") ? seq : next;
+};
 const hasBackupCard = (p) => !!(p.backup?.last_at || autoBackupOn(p.backup?.config));
 const fmtWhen = (iso) => iso ? utcDate(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "";
 
@@ -3246,7 +3288,10 @@ const VolumeBackupCell = ({ backup }) => {
 
 // A project's backups, drawn as a card of their own right under the project's card.
 // `view="tile"` draws it as a 360px square for the tile view (same state and modal).
-const BackupCard = ({ project, token, role, onStream, onRefresh, view = "list" }) => {
+// In tiles, `onDragStart` (manual sort, admin) adds a ⠿ handle: a backups tile has its own
+// place in the manual order (`backup_display_order`).
+const BackupCard = ({ project, token, role, onStream, onRefresh, view = "list", dragging, onDragStart, onDragEnd }) => {
+  const tileRef = useRef(null);
   const b = project.backup || {};
   const cfg = b.config;
   const [rows, setRows] = useState(null);
@@ -3311,14 +3356,19 @@ const BackupCard = ({ project, token, role, onStream, onRefresh, view = "list" }
     const meta = { color: C.dim, fontFamily: C.ff, fontSize: "12px" };
     return (
       <>
-        <div style={{ width: "100%", height: TILE_SIZE, boxSizing: "border-box", background: C.s1, border: `1px solid ${C.bd}`, borderRadius: "14px", overflow: "hidden", boxShadow: C.shadow, display: "flex", flexDirection: "column" }}>
+        <div ref={tileRef} style={{ width: "100%", height: TILE_SIZE, boxSizing: "border-box", background: C.s1, border: `1px solid ${dragging ? C.money : C.bd}`, borderRadius: "14px", overflow: "hidden", boxShadow: C.shadow, opacity: dragging ? 0.6 : 1, display: "flex", flexDirection: "column" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "8px", padding: "10px 12px", background: C.s2, borderBottom: `1px solid ${C.bd}`, minWidth: 0 }}>
+            {onDragStart && (
+              <span draggable title="drag to reorder"
+                    onDragStart={e => onDragStart(e, tileRef.current)} onDragEnd={onDragEnd}
+                    style={{ color: C.dim, fontSize: "15px", lineHeight: 1, cursor: "grab", userSelect: "none", padding: "0 2px", flexShrink: 0 }}>⠿</span>
+            )}
             <Pictogram path={BACKUP_ICON} label="backups" color={C.money} />
             <span style={{ ...ell, color: C.txt, fontFamily: C.ff, fontSize: "16px", fontWeight: 600, minWidth: 0 }}>{project.name}</span>
             <span style={{ flex: 1 }} />
             {chip("backups", C.money, C.moneyFill, C.moneyBd)}
           </div>
-          <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "8px 12px", display: "flex", flexDirection: "column", gap: "5px" }}>
+          <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "8px 12px", display: "grid", alignContent: "start", gridAutoRows: "max-content", gap: "5px" }}>
             <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px" }}>
               <span style={meta}>{b.count || 0} archive{b.count === 1 ? "" : "s"}</span>
               {autoBackupOn(cfg) && (cfg.target_name?.startsWith("node:")
@@ -3343,7 +3393,7 @@ const BackupCard = ({ project, token, role, onStream, onRefresh, view = "list" }
               {more > 0 && <div style={{ ...meta, paddingTop: "4px" }}>+ {more} older</div>}
             </div>
           </div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", padding: "10px 12px", borderTop: `1px solid ${C.bd}`, background: C.s2 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: `${TILE_GAP}px`, padding: `10px ${TILE_PAD}px`, borderTop: `1px solid ${C.bd}`, background: C.s2 }}>
             {cardActions.map(a => renderAction(a, false, true))}
           </div>
         </div>
@@ -5089,7 +5139,9 @@ const Dashboard = ({ token, onLogout }) => {
   // { [project]: { wsPath, interactive } }. Each renders as an InstallPane attached under
   // that project's own card, so two simultaneous redeploys show two logs.
   const [streams, setStreams] = useState({});
-  const [dragName, setDragName] = useState(null);   // project being dragged, if any
+  const [dragName, setDragName] = useState(null);   // key being dragged (see startDrag), if any
+  const [dragSeq, setDragSeq] = useState(null);     // the live manual sequence during a drag
+  const dragSeqRef = useRef(null);
   // "manual" = the server's saved order (drag to change, saved on drop). The other modes are
   // a temporary client-side view: never saved, and dragging is off while one is active.
   const [sortMode, setSortMode] = useState("manual");
@@ -5312,54 +5364,62 @@ const Dashboard = ({ token, onLogout }) => {
 
   // ── Manual ordering (HTML5 drag & drop, persisted by PUT /projects/order) ──
   // The cards reorder live as you drag over them; the arrangement is saved once, on drop.
-  const persistOrder = async (names) => {
-    try { await client.put("/projects/order", { names }); setOrderErr(""); }
+  const persistOrder = async (names, items) => {
+    try { await client.put("/projects/order", { names, items }); setOrderErr(""); }
     catch (e) { setOrderErr(`could not save the order: ${e.message}`); fetchProjects(); }
   };
 
-  // `dragNameRef` is the source of truth during a drag (dragover can fire before React has
-  // re-rendered, and drop + dragend both land here); `dragName` state only drives the styling.
-  const startDrag = (name) => (e, node) => {
-    dragNameRef.current = name;
-    setDragName(name);
-    dragFromRef.current = projects.map(p => p.name).join("\u0000");
+  // The manual order is a sequence of keys — `project:{name}` and, for a project with a
+  // backups card, `backup:{name}` (the tile view drags those on their own). During a drag
+  // `dragSeq` holds the live sequence; `dragNameRef` is the source of truth for which key is
+  // dragged (dragover can fire before React has re-rendered, and drop + dragend both land
+  // here), `dragSeqRef` mirrors `dragSeq` for endDrag; `dragName` only drives the styling.
+  const startDrag = (key) => (e, node) => {
+    dragNameRef.current = key;
+    setDragName(key);
+    dragSeqRef.current = manualSeq;
+    setDragSeq(manualSeq);
+    dragFromRef.current = manualSeq.map(seqKey).join("\u0000");
     try {
       e.dataTransfer.effectAllowed = "move";
-      e.dataTransfer.setData("text/plain", name);   // Firefox ignores a drag with no payload
+      e.dataTransfer.setData("text/plain", key);    // Firefox ignores a drag with no payload
       if (node) e.dataTransfer.setDragImage(node, 24, 24);
     } catch { /* older browsers — the drag still works, it just looks plainer */ }
   };
 
-  const dragOverCard = (name) => (e) => {
+  const dragOverCard = (key) => (e) => {
     const dragged = dragNameRef.current;
     if (!dragged) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = "move";
-    if (dragged === name) return;
+    if (dragged === key) return;
     // Insert before or after the hovered card depending on which half the pointer is in —
     // a plain swap oscillates when the two cards have different heights. Tiles flow left
-    // to right, so there it is the horizontal half.
+    // to right, so there it is the horizontal half. The list draws a backups card inside its
+    // project's, so there a project and the backups entry right after it move as one.
     const rect = e.currentTarget.getBoundingClientRect();
     const after = tiles ? e.clientX > rect.left + rect.width / 2 : e.clientY > rect.top + rect.height / 2;
-    setProjects(ps => {
-      const from = ps.findIndex(p => p.name === dragged);
-      let to = ps.findIndex(p => p.name === name);
-      if (from < 0 || to < 0) return ps;
-      if (after) to += 1;
-      if (to > from) to -= 1;      // pulling the dragged card out shifts everything below it
-      if (to === from) return ps;
-      const next = ps.slice();
-      next.splice(to, 0, next.splice(from, 1)[0]);
-      return next;
-    });
+    const next = moveInSeq(dragSeqRef.current || manualSeq, dragged, key, after, !tiles);
+    if (next !== dragSeqRef.current) { dragSeqRef.current = next; setDragSeq(next); }
   };
 
   const endDrag = () => {
     if (!dragNameRef.current) return;
     dragNameRef.current = null;
     setDragName(null);
-    const names = projects.map(p => p.name);
-    if (names.join("\u0000") !== dragFromRef.current) persistOrder(names);
+    const seq = dragSeqRef.current;
+    dragSeqRef.current = null;
+    setDragSeq(null);
+    if (!seq || seq.map(seqKey).join("\u0000") === dragFromRef.current) return;
+    // Write the dropped positions into `projects`, so manualSeq is the dropped order at once.
+    const pos = {};
+    seq.forEach((e, i) => { pos[seqKey(e)] = i; });
+    setProjects(ps => ps
+      .map(p => ({ ...p, display_order: pos[`project:${p.name}`] ?? p.display_order,
+                   backup_display_order: pos[`backup:${p.name}`] ?? null }))
+      .sort((a, b) => a.display_order - b.display_order || a.name.localeCompare(b.name)));
+    persistOrder(seq.filter(e => e.kind === "project").map(e => e.p.name),
+                 seq.map(e => ({ kind: e.kind, name: e.p.name })));
   };
 
   // ── Sorting ───────────────────────────────────────────────────────────────
@@ -5381,7 +5441,31 @@ const Dashboard = ({ token, onLogout }) => {
   // What the list renders. Normally one entry per project, its backups card riding under it.
   // The machine sort instead groups by where things physically are: a project under the machine
   // that runs it, its backups card — a separate entry — under the machine that stores them.
+  // The manual sequence (see startDrag): projects in the server's order, and each backups
+  // card either right after its project (backup_display_order null) or at its own stored
+  // position on display_order's scale.
+  const manualSeq = useMemo(() => {
+    const seq = [];
+    const placed = [];
+    for (const p of projects) {
+      seq.push({ kind: "project", p, at: p.display_order ?? 0 });
+      if (!hasBackupCard(p)) continue;
+      if (p.backup_display_order == null) seq.push({ kind: "backup", p, at: p.display_order ?? 0 });
+      else placed.push({ kind: "backup", p, at: p.backup_display_order });
+    }
+    placed.sort((a, b) => a.at - b.at);
+    for (const b of placed) {
+      const i = seq.findIndex(e => e.at > b.at);
+      seq.splice(i < 0 ? seq.length : i, 0, b);
+    }
+    return seq;
+  }, [projects]);
   const entries = useMemo(() => {
+    if (sortMode === "manual") {
+      const seq = dragSeq || manualSeq;
+      // Tiles draw a backups card as an entry of its own; the list keeps it in its project's.
+      return tiles ? seq : seq.filter(e => e.kind === "project").map(e => ({ ...e, withBackup: true }));
+    }
     if (sortMode !== "machine")
       return displayed.map(p => ({ kind: "project", p, withBackup: true }));
     const list = [];
@@ -5394,7 +5478,7 @@ const Dashboard = ({ token, onLogout }) => {
       || (a.machine || "").localeCompare(b.machine || "")     // then node by node
       || a.p.name.localeCompare(b.p.name)
       || (a.kind === "project" ? -1 : 1));                    // a project before its backups
-  }, [displayed, projects, sortMode]);
+  }, [displayed, projects, sortMode, manualSeq, dragSeq, tiles]);
   const canDrag = isAdmin && sortMode === "manual";
   const chooseSort = (mode) => {
     setSortMode(mode);
@@ -5606,9 +5690,14 @@ const Dashboard = ({ token, onLogout }) => {
                       </div>
                     );
                     const backupTile = (
-                      <div key={`backup:${p.name}`} id={`fh-backup-${p.name}`} style={{ position: "relative" }}>
+                      <div key={`backup:${p.name}`} id={`fh-backup-${p.name}`} style={{ position: "relative" }}
+                           onDragOver={canDrag ? dragOverCard(`backup:${p.name}`) : undefined}
+                           onDrop={canDrag ? (ev) => { ev.preventDefault(); endDrag(); } : undefined}>
                         {glowFor("backup")}
                         <BackupCard view="tile" project={p} token={token} role={role}
+                                    dragging={dragName === `backup:${p.name}`}
+                                    onDragStart={canDrag ? startDrag(`backup:${p.name}`) : undefined}
+                                    onDragEnd={endDrag}
                                     onStream={handleDeployStream} onRefresh={fetchProjects} />
                       </div>
                     );
@@ -5617,12 +5706,12 @@ const Dashboard = ({ token, onLogout }) => {
                       <Fragment key={p.name}>
                         {heading}
                         <div id={`fh-project-${p.name}`} style={{ position: "relative" }}
-                             onDragOver={canDrag ? dragOverCard(p.name) : undefined}
+                             onDragOver={canDrag ? dragOverCard(`project:${p.name}`) : undefined}
                              onDrop={canDrag ? (ev) => { ev.preventDefault(); endDrag(); } : undefined}>
                           {glowFor("project")}
                           <ProjectCard view="tile" project={p} token={token} role={role} hasLog={hasLog(p.name)}
-                            dragging={dragName === p.name}
-                            onDragStart={canDrag ? startDrag(p.name) : undefined}
+                            dragging={dragName === `project:${p.name}`}
+                            onDragStart={canDrag ? startDrag(`project:${p.name}`) : undefined}
                             onDragEnd={endDrag}
                             onOperation={handleOperation}
                             onRefresh={fetchProjects}
@@ -5664,14 +5753,14 @@ const Dashboard = ({ token, onLogout }) => {
                 // The wrapper carries the drop target; `key` stays the project name so a
                 // reorder moves the DOM node instead of remounting it — which is what keeps
                 // an attached InstallPane's WebSocket alive while you drag.
-                <div key={p.name} onDragOver={canDrag ? dragOverCard(p.name) : undefined}
+                <div key={p.name} onDragOver={canDrag ? dragOverCard(`project:${p.name}`) : undefined}
                      onDrop={canDrag ? (ev) => { ev.preventDefault(); endDrag(); } : undefined}>
                   {heading}
                   <div id={`fh-project-${p.name}`} style={{ position: "relative" }}>
                     {glowFor("project")}
                     <ProjectCard project={p} token={token} role={role}
-                      dragging={dragName === p.name}
-                      onDragStart={canDrag ? startDrag(p.name) : undefined}
+                      dragging={dragName === `project:${p.name}`}
+                      onDragStart={canDrag ? startDrag(`project:${p.name}`) : undefined}
                       onDragEnd={endDrag}
                       pane={projectPane(p.name, true)}
                       onOperation={handleOperation}

@@ -90,9 +90,16 @@ func (s *Server) listProjects(ctx context.Context, _ *struct{}) (*body[[]Project
 	return ok(out)
 }
 
+// OrderItem is one entry of the full manual sequence: a project card or its backups card.
+type OrderItem struct {
+	Kind string `json:"kind" enum:"project,backup" doc:"project, or backup for the project's backups card"`
+	Name string `json:"name" doc:"The project's name"`
+}
+
 type reorderIn struct {
 	Body struct {
-		Names []string `json:"names" required:"true"`
+		Names []string    `json:"names" required:"true"`
+		Items []OrderItem `json:"items,omitempty" required:"false" doc:"The whole sequence, backups cards included. Its project entries must be names, in the same order. Omitted: every backups card goes back to right after its project."`
 	}
 }
 
@@ -125,6 +132,37 @@ func (s *Server) reorderProjects(ctx context.Context, in *reorderIn) (*body[Stat
 	if len(missing) > 0 {
 		return nil, Err(http.StatusNotFound, "Project(s) not found: "+strings.Join(missing, ", "))
 	}
+	// The sequence each name gets its position in: items when given, else just the names.
+	// A backups entry stores its position in backup_display_order; a project without one
+	// gets NULL there, i.e. its backups card follows it.
+	items := in.Body.Items
+	if len(items) > 0 {
+		var projectsInItems []string
+		seenBackup := map[string]bool{}
+		for _, it := range items {
+			switch it.Kind {
+			case "project":
+				projectsInItems = append(projectsInItems, it.Name)
+			case "backup":
+				if byName[it.Name] == nil {
+					return nil, Err(http.StatusNotFound, "Project not found: "+it.Name)
+				}
+				if seenBackup[it.Name] {
+					return nil, Err(http.StatusBadRequest, "duplicate backup entry in order: "+it.Name)
+				}
+				seenBackup[it.Name] = true
+			default:
+				return nil, Err(http.StatusBadRequest, "unknown order item kind: "+it.Kind)
+			}
+		}
+		if strings.Join(projectsInItems, "\x00") != strings.Join(names, "\x00") {
+			return nil, Err(http.StatusBadRequest, "items must list the projects of names, in the same order")
+		}
+	} else {
+		for _, n := range names {
+			items = append(items, OrderItem{Kind: "project", Name: n})
+		}
+	}
 	var rest []*models.Project
 	for _, p := range all {
 		if !named[p.Name] {
@@ -138,13 +176,20 @@ func (s *Server) reorderProjects(ctx context.Context, in *reorderIn) (*body[Stat
 		return rest[i].Name < rest[j].Name
 	})
 	err = models.InTx(ctx, s.DB, func(q *sql.Tx) error {
-		for i, n := range names {
-			if _, err := q.Exec(`UPDATE projects SET display_order = ? WHERE id = ?`, i, byName[n].ID); err != nil {
+		if _, err := q.Exec(`UPDATE projects SET backup_display_order = NULL`); err != nil {
+			return err
+		}
+		for i, it := range items {
+			col := "display_order"
+			if it.Kind == "backup" {
+				col = "backup_display_order"
+			}
+			if _, err := q.Exec(`UPDATE projects SET `+col+` = ? WHERE id = ?`, i, byName[it.Name].ID); err != nil {
 				return err
 			}
 		}
 		for i, p := range rest {
-			if _, err := q.Exec(`UPDATE projects SET display_order = ? WHERE id = ?`, len(names)+i, p.ID); err != nil {
+			if _, err := q.Exec(`UPDATE projects SET display_order = ? WHERE id = ?`, len(items)+i, p.ID); err != nil {
 				return err
 			}
 		}

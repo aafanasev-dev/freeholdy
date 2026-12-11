@@ -26,6 +26,7 @@ CREATE TABLE projects (
 	display_order INTEGER NOT NULL, 
 	node_id INTEGER,
 	freeholdy_version VARCHAR,
+	backup_display_order INTEGER,
 	PRIMARY KEY (id),
 	UNIQUE (local_port)
 )
