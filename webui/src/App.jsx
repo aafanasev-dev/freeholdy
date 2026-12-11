@@ -1,4 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from "react";
+import { createPortal } from "react-dom";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { zip as fflateZip } from "fflate";
@@ -200,11 +201,13 @@ const Btn = ({ children, onClick, v = "default", sm, disabled, busy, title, styl
 // button. `items` is a list of { key, label, icon, color, badge, disabled, busy,
 // title, onClick }; a null entry renders a divider.
 //
-// The panel is position:fixed against the trigger's viewport rect on purpose — the
-// rows live inside the card's `overflowX: auto` table wrapper, which would clip an
-// absolutely positioned popover once the table scrolls. No ancestor has a CSS
-// transform, so fixed resolves to the viewport as expected.
+// The panel is portaled to document.body and position:fixed against the trigger's
+// viewport rect. Inside the card it would be clipped by the table wrapper's overflow and
+// trapped by stacking contexts (the sticky ACTIONS cell, a dragging card's opacity, the
+// glow animation), which drew it under the next card. FLOAT_Z keeps it over the top bar
+// (50) and the rail (60) but under Modal (9999), so a modal opened from it still covers it.
 const MENU_W = 210;
+const FLOAT_Z = 1000;
 
 // `outlined` gives the trigger a visible border at rest — used where it sits among
 // outlined buttons (the ProjectCard header's overflow menu).
@@ -257,9 +260,9 @@ const ActionMenu = ({ items, label, outlined }) => {
           fontFamily: C.ff, cursor: "pointer", padding: 0,
         }}>⋮</button>
 
-      {rect && (
+      {rect && createPortal(
         <div ref={panelRef} role="menu" style={{
-          position: "fixed", top, left, width: MENU_W, zIndex: 200,
+          position: "fixed", top, left, width: MENU_W, zIndex: FLOAT_Z,
           background: C.s1, border: `1px solid ${C.bdB}`, borderRadius: "14px",
           padding: "6px", boxShadow: "0 18px 48px rgba(0,0,0,.55)",
         }}>
@@ -289,13 +292,14 @@ const ActionMenu = ({ items, label, outlined }) => {
               )}
             </button>
           ))}
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );
 };
 
-const Tag = ({ status }) => (
+const Tag =({ status }) => (
   <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", fontFamily: C.ff, fontSize: "13px", color: SC[status] || C.muted }}>
     <span style={{ fontSize: "9px" }}>●</span>{SI[status]} {status}
   </span>
@@ -602,12 +606,16 @@ const InstallPane = ({ token, wsPath, project, interactive, attached, onExit, on
 // nowrap actions <td> — which centered every line of the exec terminal (xterm rows inherit it).
 // `pad` lets a panel that draws its own header (BackupModal) sit flush; a modal taller than
 // the viewport scrolls inside itself instead of running off the screen.
-const Modal = ({ onClose, width = 460, pad = "22px", children }) => (
+// Portaled to document.body: modals are often rendered from inside a card row (the
+// sticky ACTIONS cell is a stacking context), where z-index 9999 would only beat that
+// cell's siblings and the cards below would paint over the dialog.
+const Modal = ({ onClose, width = 460, pad = "22px", children }) => createPortal(
   <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.6)", backdropFilter: "blur(2px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 9999 }} onClick={onClose}>
     <div style={{ background: C.s1, border: `1px solid ${C.bdB}`, borderRadius: "14px", padding: pad, width, maxWidth: "95vw", maxHeight: "94vh", overflowY: "auto", boxShadow: "0 24px 64px rgba(0,0,0,.6)", textAlign: "left", whiteSpace: "normal" }} onClick={e => e.stopPropagation()}>
       {children}
     </div>
-  </div>
+  </div>,
+  document.body,
 );
 
 const ModalHeader = ({ title, color = C.blue, onClose }) => (
@@ -2903,17 +2911,18 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
           </div>
         </div>
 
-        {/* The hidden meta text, on hover over the project name. Fixed like ActionMenu's
-            panel, because the card's overflow: hidden would clip it. */}
-        {nameRect && fit.metaHidden && (
+        {/* The hidden meta text, on hover over the project name. Portaled and fixed like
+            ActionMenu's panel, so neither the card's overflow nor a stacking context hides it. */}
+        {nameRect && fit.metaHidden && createPortal(
           <div style={{
-            position: "fixed", top: nameRect.bottom + 6, left: Math.max(8, nameRect.left), zIndex: 200,
+            position: "fixed", top: nameRect.bottom + 6, left: Math.max(8, nameRect.left), zIndex: FLOAT_Z,
             background: C.s2, border: `1px solid ${C.bdB}`, borderRadius: "10px", padding: "8px 11px",
             boxShadow: "0 18px 48px rgba(0,0,0,.55)", display: "flex", flexDirection: "column", gap: "4px",
             maxWidth: "360px", pointerEvents: "none",
           }}>
             {metaEls}
-          </div>
+          </div>,
+          document.body,
         )}
 
         {isPending ? (

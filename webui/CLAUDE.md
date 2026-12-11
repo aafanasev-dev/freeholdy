@@ -518,18 +518,22 @@ neither — `ProjectCard` shows an "awaiting upload" placeholder and a `pending`
 **Row and header buttons collapse into a `⋮` when they don't fit** (`FitActions`; see above), and
 volume rows keep a plain `⋮`. The menu is `ActionMenu`, defined next to `Btn`. It takes `items` — `{ key, label, icon, color, badge, disabled, busy, title, onClick }`,
 where a `null` entry is a divider and a `false` one is gated out — and renders them in a dropdown.
-The panel is **`position: fixed`**, measured from the trigger's `getBoundingClientRect()` and
-flipped above the button when it would overrun the viewport: the rows sit inside the card's
-`overflowX: auto` table wrapper and the card's own `overflow: hidden`, both of which would clip an
-absolutely positioned popover. `zIndex: 200` puts it over the sticky top bar (50) and the rail (60)
-but under `Modal` (9999), so a modal opened *from* the menu still covers it. It closes on outside
+The panel is **portaled to `document.body` (`createPortal`) and `position: fixed`**, measured from
+the trigger's `getBoundingClientRect()` and flipped above the button when it would overrun the
+viewport. Rendered inside the card, it would be clipped by the table wrapper's `overflowX: auto`
+and the card's `overflow: hidden`. It would also be trapped by stacking contexts: the sticky
+ACTIONS cell, a dragging card's opacity, the glow animation. That once drew it *under* the next
+card. `FLOAT_Z` (1000) puts it over the sticky top bar (50) and the rail (60) but under `Modal`
+(9999), so a modal opened *from* the menu still covers it. The project-name hover popover uses the
+same portal and `FLOAT_Z`; any new floating panel should too. It closes on outside
 mousedown, Escape and scroll, and **re-measures** (rather than closing) on resize. A gated-out
 action is omitted entirely — same role rules as before — while a merely unavailable one (`exec` /
 `stop` on a stopped container) stays visible and greyed, so the list doesn't reshuffle.
 
-Note both rows render their modals as `<div>`s directly under `<tbody>` (`ContainerRow`) — React
-logs a `validateDOMNesting` warning for that. It predates the env work (`DomainModal`,
-`VersionsModal` and `ExecTerminal` all do it); `EnvModal` follows the same placement.
+Both rows render their modals from inside the row, and that is fine because **`Modal` portals
+itself to `document.body`**. Rendered in place, a dialog opened from a row sat inside the sticky
+ACTIONS cell's stacking context, and the cards below painted over it despite `zIndex: 9999`. The
+portal also ends the old `validateDOMNesting` warning about `<div>`s under `<tbody>`.
 
 Operation flow (`Dashboard` + `ContainerRow`):
 - Control buttons (`stop`, compose `down`) call the endpoint, then push an `activeLog`, which
