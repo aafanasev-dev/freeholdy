@@ -169,6 +169,8 @@ case "$COMMAND" in
         echo "$OUT"
         ;;
     test)
+        # Tests also read the shipped plugin manifests (TestShippedPluginsHaveVersions).
+        SOURCE_PATHS+=(plugins)
         ensure_image; ensure_container; trap cleanup EXIT; copy_source
         [[ ${#EXTRA[@]} -gt 0 ]] || EXTRA=(./...)
         unformatted="$(in_container -- gofmt -l cmd internal)"

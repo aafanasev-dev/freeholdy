@@ -1,5 +1,6 @@
 {
   "name": "sftpgo",
+  "version": "1.0.0",
   "description": "SFTPGo file server — SFTP, WebDAV, and WebClient for all project files.",
   "category": "Others",
   "deploy_mode": "compose",

@@ -79,6 +79,10 @@ func Migrate(conn *sql.DB, log io.Writer) (bool, error) {
 	// projects.freeholdy_version: the freeholdy release a plugin was installed with.
 	hasFreeholdyVersion := c("projects", "freeholdy_version")
 	hasBackupDisplayOrder := c("projects", "backup_display_order")
+	// projects.plugin_name / plugin_staged_version and project_versions.plugin_version:
+	// which plugin a row came from and the plugin version each deployed version ran.
+	hasPluginName := c("projects", "plugin_name")
+	hasPluginStaged := c("projects", "plugin_staged_version")
 	// nodes is created whole by EnsureSchema; a table from 3.2.x lacks the agent
 	// self-update columns.
 	nodesDone := !t("nodes") || c("nodes", "self_update")
@@ -106,6 +110,9 @@ func Migrate(conn *sql.DB, log io.Writer) (bool, error) {
 		}
 		versionsNotNull = n > 0
 	}
+	// A project_versions table created or rebuilt below lacks plugin_version too, so its
+	// ADD COLUMN runs after those steps.
+	versionPluginDone := hasVersions && !versionsNotNull && c("project_versions", "plugin_version")
 	if firstErr != nil {
 		return false, firstErr
 	}
@@ -113,7 +120,7 @@ func Migrate(conn *sql.DB, log io.Writer) (bool, error) {
 	if bluegreenDone && composeDone && !versionsNotNull && hasEnvFiles && rolesDone &&
 		hasGitURL && hasGitBranch && hasBackups && hasBackupConfigs && hasDisplayOrder &&
 		proxyDone && hasSource && hasNodeID && nodesDone && backupsLocalDone && hasFreeholdyVersion && hasBackupDisplayOrder &&
-		!convertBackups && !convertConfigTargets {
+		hasPluginName && hasPluginStaged && versionPluginDone && !convertBackups && !convertConfigTargets {
 		say("Database is already up to date — nothing to migrate.")
 		return false, nil
 	}
@@ -207,6 +214,11 @@ func Migrate(conn *sql.DB, log io.Writer) (bool, error) {
 		add(`DROP TABLE project_versions`)
 		add(`ALTER TABLE project_versions_new RENAME TO project_versions`)
 	}
+	if !versionPluginDone {
+		// NULL for every existing version: the plugin version it ran is not known.
+		say("  + project_versions.plugin_version")
+		add(`ALTER TABLE project_versions ADD COLUMN plugin_version VARCHAR`)
+	}
 	if !hasEnvFiles {
 		say("  + project_env_files table")
 		add(`CREATE TABLE project_env_files (
@@ -279,6 +291,16 @@ func Migrate(conn *sql.DB, log io.Writer) (bool, error) {
 		// NULL = the project's backups card sits right after the project (every existing row).
 		say("  + projects.backup_display_order")
 		add(`ALTER TABLE projects ADD COLUMN backup_display_order INTEGER`)
+	}
+	if !hasPluginName {
+		// Filled for existing plugin rows by core.BackfillPluginNames at serve start, which
+		// needs the plugin catalog and the project files.
+		say("  + projects.plugin_name")
+		add(`ALTER TABLE projects ADD COLUMN plugin_name VARCHAR`)
+	}
+	if !hasPluginStaged {
+		say("  + projects.plugin_staged_version")
+		add(`ALTER TABLE projects ADD COLUMN plugin_staged_version VARCHAR`)
 	}
 	if !hasBackups {
 		say("  + backups table")

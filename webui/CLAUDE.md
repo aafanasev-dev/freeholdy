@@ -80,9 +80,14 @@ Things that require reading the whole file to understand:
   - **The STATUS cell of a dockerfile row is a button** (`Cells`' `onStatus`) that opens
     `StatusModal` with the last job's status and log.
 
-  A **plugin's versions button** reads `versions · v{freeholdy_version}`: the freeholdy release
-  the plugin was installed with (`ProjectResponse.freeholdy_version`, stamped by the server at
-  plugin add; null for older installs, which show plain "versions").
+  A **plugin project** gets a `plugin` action from `ProjectResponse.plugin` (admin only):
+  - **Up to date:** `plugin · v{version}` (`v?` when unknown), grey and disabled.
+  - **Update available** (`update_available`): an amber `update plugin → v{latest}` that opens
+    `PluginUpdateModal`. That modal POSTs `/projects/{n}/plugin-update` and hands the
+    `ws_path` to `onStream`, like redeploy.
+
+  The versions button is plain "versions". The freeholdy release a plugin was installed with
+  (`freeholdy_version`) is in its tooltip.
 - **Row buttons collapse like the header's** (`FitActions`, next to `fitButtons`,
   `renderAction`, `tintColor` and `overflowItems`). The ACTIONS `<td>` (`ACTIONS_TD`) is
   `width: 100%`, so it gets whatever the other columns leave. `FitActions`' box is

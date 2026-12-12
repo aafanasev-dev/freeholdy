@@ -777,6 +777,7 @@ def list_projects(as_json: bool):
         mode_chip = "  [green]· compose[/]" if is_compose else ""
         if project.get("node"):
             mode_chip += f"  [magenta]· node {project['node']}[/]"
+        mode_chip += _plugin_chip(project.get("plugin"))
         table = Table(
             box=box.ROUNDED,
             title=f"[bold cyan]{project['name']}[/]  [{type_style}]· {ptype}[/]{mode_chip}",
@@ -859,6 +860,7 @@ def list_plugins():
     )
     table.add_column("Group",       style="yellow")
     table.add_column("Plugin",      style="cyan", min_width=12)
+    table.add_column("Version")
     table.add_column("Part",        style="blue", min_width=14)
     table.add_column("install.sh",  justify="center")
     table.add_column("Type")
@@ -879,6 +881,7 @@ def list_plugins():
         table.add_row(
             group if group != previous else "",
             p["name"],
+            p.get("version") or "[dim]–[/]",
             part_text,
             install_icon,
             ptype_text,
@@ -1137,6 +1140,68 @@ def redeploy(project: str, follow: bool):
         console.print(f"\n[green]✓[/] Redeployed '{project}'")
     else:
         console.print(f"\n[red]✗[/] Redeploy failed (exit {code})")
+        sys.exit(1)
+
+
+def _plugin_chip(plugin: dict | None) -> str:
+    """'· plugin redis v1.0.0 (update → v1.1.0)' for the project list's title line."""
+    if not plugin:
+        return ""
+    ver = f"v{plugin['version']}" if plugin.get("version") else "v?"
+    chip = f"  [blue]· plugin {rich_escape(plugin['name'])} {ver}[/]"
+    if plugin.get("update_available"):
+        chip += f" [yellow](update → v{plugin.get('latest')}: fhcli plugin-update)[/]"
+    return chip
+
+
+@cli.command("plugin-update")
+@click.argument("project")
+@click.option("--yes", "-y", is_flag=True, default=False, help="Skip the confirmation prompt.")
+@click.option("--follow/--no-follow", default=True,
+              help="Stream the deploy log until it completes (default: on).")
+def plugin_update(project: str, yes: bool, follow: bool):
+    """Update a plugin PROJECT to the newer plugin version in the server's catalog.
+
+    The plugin's files (compose file, scripts, Dockerfile) are staged again over the
+    project — its .env, generated secrets and credentials stay — and a new blue/green
+    version is built (or pulled) and switched to, exactly like a redeploy. Volumes are
+    kept, so the data carries over. A plugin may ship an update.sh that migrates its
+    settings first; if it refuses, nothing is changed. Admin only.
+
+    \b
+    Examples:
+      fhcli plugin-update pg
+      fhcli plugin-update pg --yes --no-follow
+    """
+    proj = next((p for p in _get("/projects") if p["name"] == project), None)
+    if proj is None:
+        console.print(f"[bold red]Error:[/] no project '{project}'")
+        sys.exit(1)
+    info = proj.get("plugin")
+    if not info:
+        console.print(f"[bold red]Error:[/] '{project}' was not installed from a plugin")
+        sys.exit(1)
+    current = f"v{info['version']}" if info.get("version") else "an unknown version"
+    if not info.get("update_available"):
+        console.print(f"[green]✓[/] '{project}' runs plugin {info['name']} {current} — the latest version")
+        return
+    console.print(f"Plugin [cyan]{info['name']}[/]: {current} → [bold]v{info['latest']}[/]  "
+                  f"(volumes, env and secrets are kept; the current version serves until the new one runs)")
+    if not yes:
+        click.confirm(f"Update '{project}'?", abort=True)
+    data = _post(f"/projects/{project}/plugin-update")
+
+    ws_path = data.get("ws_path")
+    if not follow or not ws_path:
+        console.print(f"[green]✓[/] {data.get('message', 'Update launched')}")
+        hint = "compose-status" if proj.get("deploy_mode") == "compose" else "status"
+        console.print(f"  Watch with: [bold]fhcli {hint} {project}[/]")
+        return
+    code = asyncio.run(_install_ws(ws_path))
+    if code == 0:
+        console.print(f"\n[green]✓[/] Updated '{project}' to plugin v{info['latest']}")
+    else:
+        console.print(f"\n[red]✗[/] Update failed (exit {code}) — the previous version keeps running")
         sys.exit(1)
 
 

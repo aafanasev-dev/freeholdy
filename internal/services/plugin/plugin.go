@@ -12,7 +12,9 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/aafanasev-dev/freeholdy/internal/config"
@@ -21,7 +23,14 @@ import (
 
 // Plugin is a normalized manifest.
 type Plugin struct {
-	Name          string
+	// ID is the plugin's directory name: what Get takes and what projects.plugin_name
+	// records (Name may differ — it is the manifest's display name).
+	ID   string
+	Name string
+	// Version is plugin.json's "version" (major.minor.patch), "" when absent or invalid.
+	// Bump it whenever the plugin's files change: it is what offers installed projects an
+	// update.
+	Version       string
 	Description   string
 	About         string
 	DeployMode    string // dockerfile | compose
@@ -145,7 +154,15 @@ func load(dir, name string) *Plugin {
 	if !validTypes[p.Type] {
 		p.Type = "plugin"
 	}
+	p.ID = filepath.Base(dir)
 	p.Name = name
+	if v := getStr("version", ""); v != "" {
+		if ValidVersion(v) {
+			p.Version = v
+		} else {
+			log.Printf("Plugin %q has an invalid version %q (expected major.minor.patch) — ignored", name, v)
+		}
+	}
 	if v := m["name"]; pyfmt.Truthy(v) {
 		p.Name = pyfmt.Str(v)
 	}
@@ -185,6 +202,37 @@ func load(dir, name string) *Plugin {
 	}
 	p.Category = cat
 	return p
+}
+
+var versionRe = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
+
+// ValidVersion reports whether v is a plain major.minor.patch version.
+func ValidVersion(v string) bool { return versionRe.MatchString(v) }
+
+// CompareVersions compares two major.minor.patch versions numerically: -1, 0 or 1. An
+// invalid version sorts below every valid one (two invalid ones are equal).
+func CompareVersions(a, b string) int {
+	va, vb := ValidVersion(a), ValidVersion(b)
+	switch {
+	case !va && !vb:
+		return 0
+	case !va:
+		return -1
+	case !vb:
+		return 1
+	}
+	pa, pb := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < 3; i++ {
+		x, _ := strconv.Atoi(pa[i])
+		y, _ := strconv.Atoi(pb[i])
+		if x != y {
+			if x < y {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
 }
 
 // List returns every valid plugin, sorted by directory name.

@@ -2538,6 +2538,7 @@ const ACTION_ICON = {
   tiles:    "M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z",
   download: "M8 2v8M4.5 6.5 8 10l3.5-3.5M2.5 11v2.5h11V11",
   upload:   "M8 10V2M4.5 5.5 8 2l3.5 3.5M2.5 11v2.5h11V11",
+  plugin:   "M6 1.5v3M10 1.5v3M4 4.5h8v3a4 4 0 0 1-8 0zM8 11.5v3",
   volume:   "M2.5 4c0-1 2.5-1.8 5.5-1.8s5.5.8 5.5 1.8v8c0 1-2.5 1.8-5.5 1.8s-5.5-.8-5.5-1.8zM2.5 4c0 1 2.5 1.8 5.5 1.8s5.5-.8 5.5-1.8M2.5 8c0 1 2.5 1.8 5.5 1.8s5.5-.8 5.5-1.8",
 };
 ACTION_ICON.down = ACTION_ICON.stop;
@@ -2845,6 +2846,44 @@ const DataWarningChip = ({ warnings }) => {
   );
 };
 
+// Confirms and starts a plugin update (POST /projects/{n}/plugin-update), which re-stages the
+// plugin's files and runs an ordinary blue/green deploy; the log streams like a redeploy.
+const PluginUpdateModal = ({ token, project, onClose, onStarted }) => {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const pl = project.plugin;
+  const start = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const data = await mkApi(token).post(`/projects/${project.name}/plugin-update`);
+      onStarted(data.ws_path);
+    } catch (e) {
+      setError(e.message);
+      setBusy(false);
+    }
+  };
+  const line = { color: C.txt, fontFamily: C.ff, fontSize: "13px", lineHeight: "1.6" };
+  return (
+    <Modal onClose={busy ? () => {} : onClose}>
+      <ModalHeader title="UPDATE PLUGIN" color={C.amber} onClose={onClose} />
+      <div style={{ ...line, marginBottom: "12px" }}>
+        <b>{project.name}</b>: plugin <b>{pl.name}</b> {pl.version ? `v${pl.version}` : "(unknown version)"} → <b style={{ color: C.amber }}>v{pl.latest}</b>
+      </div>
+      <ul style={{ ...line, color: C.muted, fontSize: "12px", margin: "0 0 16px", paddingLeft: "18px" }}>
+        <li>the plugin's files are staged again; its .env, secrets and credentials are kept</li>
+        <li>a new version is built (images are pulled) while the current one keeps serving{project.deploy_mode === "compose" ? ", then the stack switches over in a few seconds" : ""}</li>
+        <li>volumes are kept, so the data carries over; the previous version stays available to roll back</li>
+      </ul>
+      {error && <div style={{ color: C.red, fontFamily: C.ff, fontSize: "12px", whiteSpace: "pre-wrap", marginBottom: "14px" }}>{error}</div>}
+      <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+        <Btn v="ghost" onClick={onClose} disabled={busy}>cancel</Btn>
+        <Btn v="green" onClick={start} busy={busy}>update to v{pl.latest}</Btn>
+      </div>
+    </Modal>
+  );
+};
+
 const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDragEnd,
                       onOperation, onRemoved, onRefresh, onDeploy, onStream, view = "list", hasLog }) => {
   const tile = view === "tile";
@@ -2856,6 +2895,7 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
   const [envModal, setEnvModal] = useState(false);
   const [backupModal, setBackupModal] = useState(false);
   const [cmdModal, setCmdModal] = useState(false);
+  const [pluginModal, setPluginModal] = useState(false);
   const [volModal, setVolModal] = useState(null);      // null | {kind: "download"|"upload", volume}
   const [dropVolumes, setDropVolumes] = useState(true); // delete's checkbox — matches the API default
   const [dropBackups, setDropBackups] = useState(false); // kept by default: they outlive the project as a backup set
@@ -2940,9 +2980,11 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
 
   // ── Header actions: project-level only (container actions live on the rows), one
   // ordered list drawn as buttons and, when they don't fit, collapsed from the right into
-  // a ⋮ menu (see the fit effect below). A plugin's versions button names the freeholdy
-  // release it was installed with.
+  // a ⋮ menu (see the fit effect below). A plugin project gets a plugin button: its plugin
+  // version, disabled while that is the catalog's latest, an update when it is not.
   const installedWith = project.source === "plugin" && project.freeholdy_version;
+  const plugin = project.plugin;
+  const pluginVer = plugin ? (plugin.version ? `v${plugin.version}` : "v?") : "";
   const actions = [
     hasCommands && { key: "manage", label: "manage", icon: "manage", v: "blue",
       title: "Manage what lives inside this plugin — users, databases, tokens, credentials (its /cmd.sh)",
@@ -2950,10 +2992,16 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
     gitUrl && { key: "redeploy", label: "redeploy", icon: "redeploy", v: "green", busy: busy.redeploy,
       title: `Re-clone ${gitUrl}${project.git_branch ? ` (${project.git_branch})` : ""} and deploy a new version`,
       onClick: redeploy },
+    isAdmin && plugin && !isPending && (plugin.update_available
+      ? { key: "plugin", label: `update plugin → v${plugin.latest}`, icon: "plugin", v: "amber",
+          title: `${plugin.name} ${pluginVer} → v${plugin.latest}: re-stage the plugin and deploy a new version (volumes, env and secrets are kept)`,
+          onClick: () => setPluginModal(true) }
+      : { key: "plugin", label: `plugin · ${pluginVer}`, icon: "plugin", v: "grey", disabled: true,
+          title: plugin.latest ? `${plugin.name} ${pluginVer} — the latest version` : `${plugin.name} ${pluginVer} — no longer in the plugin catalog` }),
     isAdmin && { key: "deploy", label: isPending ? "upload" : "deploy", icon: "deploy", v: "dkgreen",
       title: "Upload files, a folder or a docker image archive — auto-detects Dockerfile / docker-compose.yml, provisions, and deploys",
       onClick: () => setUploadModal(true) },
-    !isPending && { key: "versions", label: installedWith ? `versions · v${installedWith}` : "versions", icon: "versions", v: "magenta",
+    !isPending && { key: "versions", label: "versions", icon: "versions", v: "magenta",
       title: `View versions, roll back, set backup limit${installedWith ? ` — installed with freeholdy v${installedWith}` : ""}`,
       onClick: () => setVersionsModal(true) },
     !isPending && { key: "backup", label: "backup", icon: "backup", v: "yellow",
@@ -3270,6 +3318,10 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
       {volModal?.kind === "upload" && (
         <VolumeUploadModal token={token} project={project.name} volume={volModal.volume}
                            onClose={() => setVolModal(null)} onRestore={onVolumeRestore} />
+      )}
+      {pluginModal && (
+        <PluginUpdateModal token={token} project={project} onClose={() => setPluginModal(false)}
+                           onStarted={(wsPath) => { setPluginModal(false); onStream({ project: project.name, wsPath }); onRefresh?.(); }} />
       )}
       {confirm && (
         <ConfirmModal

@@ -1,5 +1,6 @@
 {
   "name": "clickhouse",
+  "version": "1.0.0",
   "description": "ClickHouse analytics database — install it several times, one server per project. The native protocol is at native.<project>.<domain> on the shared TLS port 5432 (clickhouse-client --secure, routed by hostname with the Let's Encrypt certificate); the HTTP interface and Play UI are at https://http.<project>.<domain>. Interactive install: admin user, password and memory limit. Data lives in a host folder named after the project. Open TCP 5432 in your firewall. Manage it from the web UI's ⚙ manage window (or fhcli cmd): create, list and remove one database + user per app (each user can reach only its own database) and read their stored credentials.",
   "category": "Databases",
   "deploy_mode": "compose",

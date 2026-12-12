@@ -5941,6 +5941,54 @@
      "backups"
     ]
    }
+  },
+  "/projects/{project_name}/plugin-update": {
+   "post": {
+    "description": "Bring a plugin project to the catalog's newer plugin version: the plugin's files are staged again\n(the project's .env, secrets and generated files are kept), an optional update.sh runs first, then a\nblue/green deploy; volumes are kept. Stream it over `WS /projects/{name}/deploy`. Admin only.",
+    "operationId": "plugin_update_projects__project_name__plugin_update_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_name",
+      "required": true,
+      "schema": {
+       "title": "Project Name",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PluginAddResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Update a plugin project to the catalog's newer plugin version (re-stage + blue/green redeploy; volumes and env are kept)",
+    "tags": [
+     "plugins"
+    ]
+   }
   }
  }
 }

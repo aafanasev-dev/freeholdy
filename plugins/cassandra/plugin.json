@@ -1,5 +1,6 @@
 {
   "name": "cassandra",
+  "version": "1.0.0",
   "description": "Apache Cassandra 5 (single node) at <project>.<domain> — install it several times, one server per project. Clients connect with CQL over TLS on the shared port 5432, routed by hostname (SNI) with the Let's Encrypt certificate. Interactive install: admin role, password and JVM heap (needs about 2 GB of RAM). Data lives in a host folder named after the project. Open TCP 5432 in your firewall. Manage it from the web UI's ⚙ manage window (or fhcli cmd): create, list and remove one keyspace + role per app (each role can reach only its own keyspace) and read their stored credentials.",
   "category": "Databases",
   "deploy_mode": "compose",

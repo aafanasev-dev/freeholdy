@@ -66,4 +66,12 @@ Databases are not HTTP. nginx routes them as raw TCP, so the connection details 
 - **The same URL works from the deployed app and from the developer's laptop.** Projects do not share a docker network, so an app reaches the database through its public hostname too.
 - **Firewall and DNS:** the server must allow TCP 5432 (and the public port, if any), and `<project>.<domain>` must resolve to it. If connections time out, mention this to the user.
 
+## Updating a plugin
+
+Each plugin has a version. `fhcli projects` marks a plugin project whose catalog has a newer one (`update → vX`), and `fhcli plugins` lists the catalog's versions.
+- `fhcli plugin-update NAME` stages the plugin's files again and runs a blue/green deploy. `.env`, generated secrets, credentials and volumes are kept, and the old version serves until the new one runs.
+- Ask first: it changes what runs. Then pass `-y`.
+- Upstream images are pulled during the update, so mention a possible major-version jump of the service if the plugin's About says so.
+- A refusal from the plugin's `update.sh` changes nothing; show its message to the user.
+
 Plugin specifics, such as kept data on re-install or admin credentials, are in the plugin's About text in the web UI.

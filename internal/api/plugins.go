@@ -1,9 +1,11 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -38,10 +40,132 @@ func (s *Server) registerPlugins() {
 	reg(s, http.MethodPost, "/plugins/{plugin_name}/install/{project_name}/answers",
 		"install_answers_plugins__plugin_name__install__project_name__answers_post",
 		"Install wizard: check and store the answers for the install run", pluginsTag, s.installAnswers)
+	reg(s, http.MethodPost, "/projects/{project_name}/plugin-update",
+		"plugin_update_projects__project_name__plugin_update_post",
+		"Update a plugin project to the catalog's newer plugin version (re-stage + blue/green redeploy; volumes and env are kept)",
+		pluginsTag, s.pluginUpdate)
+}
+
+// pluginUpdate: POST /projects/{n}/plugin-update — bring a plugin project to the catalog's
+// version. The plugin's files are staged again over the project dir (its .env, secrets and
+// everything install.sh generated stay), then the ordinary blue/green deploy runs: the old
+// version serves until the new one is up, named volumes carry the data over. install.sh's
+// pre/post phases never run again; an optional update.sh migrates what they generated.
+func (s *Server) pluginUpdate(ctx context.Context, in *projectPath) (*body[PluginAddResponse], error) {
+	if _, err := s.requireAdmin(ctx); err != nil {
+		return nil, err
+	}
+	p, err := s.getProject(in.ProjectName)
+	if err != nil {
+		return nil, err
+	}
+	st := core.PluginStateOf(p)
+	if st == nil {
+		return nil, Err(http.StatusNotFound, fmt.Sprintf("Project '%s' was not installed from a plugin", p.Name))
+	}
+	pl := plugin.Get(st.Name)
+	switch {
+	case pl == nil:
+		return nil, Err(http.StatusNotFound, fmt.Sprintf("Plugin '%s' is no longer in the catalog", st.Name))
+	case st.System:
+		return nil, Err(http.StatusBadRequest, fmt.Sprintf("'%s' is part of freeholdy itself — it is updated with freeholdy (update.sh)", p.Name))
+	case p.DeployMode == "pending":
+		return nil, Err(http.StatusBadRequest, fmt.Sprintf("Project '%s' has not been installed yet — finish its install first", p.Name))
+	case pl.DeployMode != p.DeployMode:
+		return nil, Err(http.StatusBadRequest, fmt.Sprintf("Plugin '%s' is now a %s plugin and '%s' runs in %s mode — reinstall it instead",
+			pl.ID, pl.DeployMode, p.Name, p.DeployMode))
+	case !st.UpdateAvailable:
+		return nil, Err(http.StatusConflict, fmt.Sprintf("'%s' already runs plugin '%s' v%s, the latest version", p.Name, pl.ID, st.Version))
+	case core.IsBusy(core.ProjectJobKey(p)):
+		return nil, Err(http.StatusConflict, fmt.Sprintf("Another operation is running on '%s' — wait for it to finish", p.Name))
+	}
+	dir := core.AbsProjectDir(p.Name)
+
+	// update.sh first: a refusal leaves everything as it was.
+	if script := filepath.Join(pl.Dir, "update.sh"); fileExistsAPI(script) {
+		env := append(installEnv(pl, p.Name, dir), "FROM_VERSION="+st.Version, "TO_VERSION="+pl.Version)
+		if code, out := runPluginScript(p.Name, script, dir, env); code != 0 {
+			return nil, Err(http.StatusBadRequest, fmt.Sprintf("update.sh refused the update (exit %d) — nothing was changed:\n%s",
+				code, strings.TrimSpace(out)))
+		}
+	}
+
+	if pl.DeployMode == "compose" {
+		_, err = plugin.StageCompose(pl, dir)
+	} else {
+		var path string
+		if path, err = plugin.StageDockerfile(pl, dir); err == nil {
+			p.DockerfilePath = &path
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	p.PluginStagedVersion = optStr(pl.Version)
+	p.FreeholdyVersion = optStr(core.FreeholdyVersion())
+	if err := p.Save(s.DB); err != nil {
+		return nil, err
+	}
+
+	var key string
+	if pl.DeployMode == "compose" {
+		text, err := os.ReadFile(filepath.Join(dir, "docker-compose.yml"))
+		if err != nil {
+			return nil, err
+		}
+		// New or changed services get their ports, subdomains and certificates; custom
+		// domains and earlier subdomains are kept.
+		if _, err := core.ProvisionCompose(p, string(text), resolvePrefix(pl, p.Name)); err != nil {
+			return nil, err
+		}
+		p.Reload(s.DB)
+		key, err = core.LaunchDeploy(p, "")
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		if data, err := os.ReadFile(models.Deref(p.DockerfilePath)); err == nil && scan.UsesWebsocket(string(data)) {
+			core.ApplyWebsocket(p, true)
+			p.Save(s.DB)
+		}
+		key, err = core.BluegreenDeploy(p.ID, pl.Install, pl.Dir, "")
+		if err != nil {
+			return nil, err
+		}
+	}
+	from := "an unknown version"
+	if st.Version != "" {
+		from = "v" + st.Version
+	}
+	wsPath := deployWSPath(p.Name)
+	return ok(PluginAddResponse{
+		Status:  "ok",
+		Message: fmt.Sprintf("Updating '%s' from plugin '%s' %s to v%s", p.Name, pl.ID, from, pl.Version),
+		Project: s.projectResponse(p),
+		Job:     jobStatus(key, fmt.Sprintf("Updating '%s' — stream %s", p.Name, wsPath)),
+		WSPath:  &wsPath,
+	})
+}
+
+// runPluginScript runs a plugin script (update.sh) on the project's host, synchronously,
+// and returns its exit code and combined output. On a node the project's files are synced
+// there first and what the script changed is brought back, like an install phase.
+func runPluginScript(name, script, dir string, env []string) (int, string) {
+	h := core.SyncedHost(name)
+	var out bytes.Buffer
+	proc, err := h.Start(host.StartCmd{Argv: []string{"bash", script}, Dir: dir, Env: env,
+		Stdout: io.MultiWriter(&out, os.Stdout), Stderr: io.MultiWriter(&out, os.Stderr)})
+	if err != nil {
+		return -1, err.Error()
+	}
+	code := proc.Wait()
+	core.PullProject(name)
+	return code, out.String()
 }
 
 type pluginOut struct {
 	Name          string `json:"name"`
+	Version       string `json:"version" doc:"The plugin's version (major.minor.patch); empty when it declares none."`
 	Description   string `json:"description"`
 	About         string `json:"about"`
 	DeployMode    string `json:"deploy_mode"`
@@ -59,7 +183,7 @@ func (s *Server) listPlugins(ctx context.Context, _ *struct{}) (*body[[]pluginOu
 	}
 	out := []pluginOut{}
 	for _, p := range plugin.List() {
-		out = append(out, pluginOut{p.Name, p.Description, p.About, p.DeployMode, p.ContainerPort, p.HasInstall, p.Interactive, p.Wizard, p.Type, p.Category})
+		out = append(out, pluginOut{p.Name, p.Version, p.Description, p.About, p.DeployMode, p.ContainerPort, p.HasInstall, p.Interactive, p.Wizard, p.Type, p.Category})
 	}
 	return ok(out)
 }
@@ -132,6 +256,13 @@ func (s *Server) assertNewProject(name string) error {
 
 func resolvePrefix(pl *plugin.Plugin, project string) *string { return pl.ResolveDomainPrefix(project) }
 
+// stampPlugin records which plugin, at which version, the project's files come from. The
+// version reaches project_versions.plugin_version when the deploy promotes.
+func stampPlugin(p *models.Project, pl *plugin.Plugin) {
+	p.PluginName = ptr(pl.ID)
+	p.PluginStagedVersion = optStr(pl.Version)
+}
+
 func (s *Server) createDockerfileProject(pl *plugin.Plugin, name string, nodeID *int64) (*models.Project, error) {
 	if err := s.assertNewProject(name); err != nil {
 		return nil, err
@@ -141,7 +272,8 @@ func (s *Server) createDockerfileProject(pl *plugin.Plugin, name string, nodeID 
 	p.Type = pl.Type
 	p.DisplayOrder = core.NextDisplayOrder()
 	p.Source = ptr("plugin")
-	p.FreeholdyVersion = optStr(core.FreeholdyVersion()) // stamped once, at install
+	p.FreeholdyVersion = optStr(core.FreeholdyVersion()) // stamped at install and at a plugin update
+	stampPlugin(p, pl)
 	if err := p.Insert(s.DB); err != nil {
 		return nil, err
 	}
@@ -223,7 +355,8 @@ func (s *Server) stageComposePlugin(pl *plugin.Plugin, name string, nodeID *int6
 	p.DeployMode = "compose"
 	p.DisplayOrder = core.NextDisplayOrder()
 	p.Source = ptr("plugin")
-	p.FreeholdyVersion = optStr(core.FreeholdyVersion()) // stamped once, at install
+	p.FreeholdyVersion = optStr(core.FreeholdyVersion()) // stamped at install and at a plugin update
+	stampPlugin(p, pl)
 	if err := p.Insert(s.DB); err != nil {
 		return nil, "", err
 	}

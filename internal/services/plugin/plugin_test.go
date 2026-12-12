@@ -66,3 +66,46 @@ func TestDiscovery(t *testing.T) {
 		t.Error("plugin.json staged")
 	}
 }
+
+func TestVersions(t *testing.T) {
+	config.Load(filepath.Join(t.TempDir(), "none.env"))
+	root := t.TempDir()
+	config.S.PluginsDir = root
+	write(t, root+"/a/plugin.json", `{"version": "1.2.3"}`)
+	write(t, root+"/a/Dockerfile", "FROM x")
+	write(t, root+"/b/plugin.json", `{"version": "v1"}`)
+	write(t, root+"/b/Dockerfile", "FROM x")
+	if a := Get("a"); a.Version != "1.2.3" || a.ID != "a" {
+		t.Fatalf("a = %+v", a)
+	}
+	if b := Get("b"); b == nil || b.Version != "" {
+		t.Fatalf("an invalid version must load as empty: %+v", b)
+	}
+	cases := []struct {
+		a, b string
+		want int
+	}{
+		{"1.0.0", "1.0.0", 0}, {"1.0.0", "1.0.1", -1}, {"1.10.0", "1.9.9", 1},
+		{"2.0.0", "10.0.0", -1}, {"", "1.0.0", -1}, {"1.0.0", "x", 1}, {"", "", 0},
+	}
+	for _, c := range cases {
+		if got := CompareVersions(c.a, c.b); got != c.want {
+			t.Errorf("CompareVersions(%q, %q) = %d, want %d", c.a, c.b, got, c.want)
+		}
+	}
+}
+
+// Every shipped plugin carries a version: it is what offers installed projects an update.
+func TestShippedPluginsHaveVersions(t *testing.T) {
+	config.Load(filepath.Join(t.TempDir(), "none.env"))
+	config.S.PluginsDir = filepath.Join("..", "..", "..", "plugins")
+	ps := List()
+	if len(ps) == 0 {
+		t.Skip("no plugins dir next to the source")
+	}
+	for _, p := range ps {
+		if !ValidVersion(p.Version) {
+			t.Errorf("plugins/%s/plugin.json: \"version\" must be major.minor.patch, got %q", p.ID, p.Version)
+		}
+	}
+}

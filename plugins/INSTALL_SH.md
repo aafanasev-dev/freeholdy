@@ -194,3 +194,47 @@ Try a script by hand in a staged copy:
 FH_WIZARD=1 bash install.sh questions | python3 -m json.tool
 FH_WIZARD=1 ANSWER_PORT=22 bash install.sh validate
 ```
+
+## Versions and updates: `update.sh`
+
+Every plugin declares a version in `plugin.json` (`"version": "1.2.0"`, major.minor.patch; a
+test fails without one). **Bump it whenever the plugin's files change**: an installed project
+whose active version runs an older plugin version is offered an update. The web UI shows an
+"update plugin → vX" button, `fhcli plugin-update PROJECT` runs it, and the route is
+`POST /projects/{name}/plugin-update`.
+
+An update does this, in order:
+
+1. Runs **`update.sh`**, if the new plugin version ships one (see below). If it refuses, nothing
+   is changed.
+2. Stages the plugin's files again over the project directory, exactly as the install did.
+   - **Kept:** the project's `.env`, `nginx-stream.json`, credentials files and anything else
+     the install generated.
+   - **Not removed:** a file the new version no longer ships stays in place.
+3. Runs a normal blue/green deploy. Compose plugins are re-provisioned first, so new services
+   get their ports and subdomains. Named volumes carry the data over, and the previous version
+   stays available to roll back to.
+
+`install.sh`'s `pre` and `post` phases **never run on an update**: they would ask the wizard's
+questions again and generate new passwords.
+
+**`update.sh`** is where a new version migrates what an install produced: add a variable the new
+compose file needs to `.env`, rewrite `nginx-stream.json`, move a file. Rules:
+
+- **No terminal.** It never prompts, and the install wizard is not available.
+- **Idempotent.** It may run against a project that is already half migrated.
+- **Version-aware.** `FROM_VERSION` (empty when the installed version is unknown) and
+  `TO_VERSION` tell it what to do.
+- **Exit codes.** Exit 0 to go ahead. Any other code stops the update, and its output is shown
+  to the user.
+- **Environment.** It gets the same variables as `install.sh` (`PROJECT_NAME`, `PROJECT_DIR`,
+  `DATA_DIR`, `BASE_DOMAIN`, `FH_INSTALL_LIB`, …), with `PROJECT_DIR` as the working directory.
+- **Nodes.** For a project on a node it runs there, against the synced project files.
+
+```bash
+#!/bin/bash
+# update.sh — 1.1.0 added REDIS_TIMEOUT to the compose file.
+set -euo pipefail
+cd "$PROJECT_DIR"
+grep -q '^REDIS_TIMEOUT=' .env || echo 'REDIS_TIMEOUT=0' >> .env
+```

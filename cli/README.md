@@ -95,6 +95,7 @@ sudo ln -s "$(pwd)/cli/fhcli.py" /usr/local/bin/fhcli   # from the repo root
 | `fhcli health` | Check API is reachable |
 | `fhcli projects [--json]` | List all projects (incl. `system`) with live container status + type. `--json` prints the raw API objects |
 | `fhcli plugins` | List available plugins in the catalog by group (incl. system plugins) |
+| `fhcli plugin-update PROJECT [-y] [--no-follow]` | Update a plugin project to the newer plugin version in the server's catalog: the plugin's files are staged again (`.env`, secrets and generated files kept), its optional `update.sh` runs, and a blue/green deploy follows; volumes are kept. `fhcli projects` marks projects with an update available |
 | `fhcli plugin-add PLUGIN PROJECT [--questions \| --answers FILE]` | Create a project from a plugin, then build + run it. A wizard plugin's questions are asked in the terminal; with no terminal, `--questions` stages the project and prints them as JSON, and `--answers FILE` (`-` = stdin, a JSON object) answers them instead of prompting |
 | `fhcli nodes` | List nodes: status, WireGuard address, CPU, free RAM / disk, project count |
 | `fhcli node-remove NODE [-y]` | Remove a node and its WireGuard peer (refused while projects run on it) |

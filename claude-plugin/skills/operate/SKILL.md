@@ -41,6 +41,7 @@ argument-hint: "[project-name]"
   - **archived**: the image is kept and the container is removed.
 - `fhcli rollback NAME VERSION` makes that version active again. It is destructive (it swaps the live release), so **ask first**. Volume data is **not** rolled back, and the current env is used. `--restore-data` also restores volumes and env from that version's newest backup: that overwrites current data, so confirm explicitly.
 - `fhcli set-backup-limit NAME N` sets how many archived versions to keep (default 5).
+- **Plugin projects** also have a plugin version. `fhcli plugin-update NAME` moves them to the catalog's newer one, keeping volumes and env. See `freeholdy:services`.
 
 ## Volumes
 

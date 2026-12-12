@@ -25,14 +25,17 @@ type ProjectVersion struct {
 	LocalPort     *int
 	Status        string
 	CreatedAt     db.Time
+	// PluginVersion is the plugin version this version was deployed from (nil for
+	// non-plugin projects and for versions from before plugin versions existed).
+	PluginVersion *string
 }
 
-const versionCols = `id, project_id, version, image_name, container_name, local_port, status, created_at`
+const versionCols = `id, project_id, version, image_name, container_name, local_port, status, created_at, plugin_version`
 
 func scanVersion(row interface{ Scan(...any) error }) (*ProjectVersion, error) {
 	var v ProjectVersion
 	if err := row.Scan(&v.ID, &v.ProjectID, &v.Version, &v.ImageName, &v.ContainerName, &v.LocalPort,
-		&v.Status, &v.CreatedAt); err != nil {
+		&v.Status, &v.CreatedAt, &v.PluginVersion); err != nil {
 		return nil, err
 	}
 	return &v, nil
@@ -90,8 +93,8 @@ func (v *ProjectVersion) Insert(q Querier) error {
 		v.CreatedAt = db.Now()
 	}
 	res, err := q.Exec(`INSERT INTO project_versions (project_id, version, image_name, container_name, local_port,
-		status, created_at) VALUES (?,?,?,?,?,?,?)`,
-		v.ProjectID, v.Version, v.ImageName, v.ContainerName, v.LocalPort, v.Status, v.CreatedAt)
+		status, created_at, plugin_version) VALUES (?,?,?,?,?,?,?,?)`,
+		v.ProjectID, v.Version, v.ImageName, v.ContainerName, v.LocalPort, v.Status, v.CreatedAt, v.PluginVersion)
 	if err != nil {
 		return err
 	}
@@ -102,8 +105,8 @@ func (v *ProjectVersion) Insert(q Querier) error {
 // Save writes every column back.
 func (v *ProjectVersion) Save(q Querier) error {
 	_, err := q.Exec(`UPDATE project_versions SET project_id=?, version=?, image_name=?, container_name=?,
-		local_port=?, status=?, created_at=? WHERE id=?`,
-		v.ProjectID, v.Version, v.ImageName, v.ContainerName, v.LocalPort, v.Status, v.CreatedAt, v.ID)
+		local_port=?, status=?, created_at=?, plugin_version=? WHERE id=?`,
+		v.ProjectID, v.Version, v.ImageName, v.ContainerName, v.LocalPort, v.Status, v.CreatedAt, v.PluginVersion, v.ID)
 	return err
 }
 

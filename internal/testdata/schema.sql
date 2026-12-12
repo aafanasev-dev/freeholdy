@@ -99,6 +99,7 @@ CREATE TABLE project_versions (
 	local_port INTEGER, 
 	status VARCHAR NOT NULL, 
 	created_at DATETIME, 
+	plugin_version VARCHAR,
 	PRIMARY KEY (id), 
 	FOREIGN KEY(project_id) REFERENCES projects (id)
 );
@@ -128,6 +129,8 @@ CREATE TABLE projects (
 	node_id INTEGER,
 	freeholdy_version VARCHAR,
 	backup_display_order INTEGER,
+	plugin_name VARCHAR,
+	plugin_staged_version VARCHAR,
 	PRIMARY KEY (id),
 	UNIQUE (local_port)
 );

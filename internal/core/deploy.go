@@ -380,7 +380,8 @@ func BluegreenDeploy(projectID int64, installScript, pluginDir, imageArchive str
 			return err
 		}
 		v := &models.ProjectVersion{ProjectID: p2.ID, Version: n, ImageName: strPtr(img),
-			ContainerName: strPtr(container), LocalPort: green, Status: models.VersionActive}
+			ContainerName: strPtr(container), LocalPort: green, Status: models.VersionActive,
+			PluginVersion: p2.PluginStagedVersion}
 		if err := v.Insert(DB); err != nil {
 			return err
 		}

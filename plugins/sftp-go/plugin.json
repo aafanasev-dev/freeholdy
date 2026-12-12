@@ -1,5 +1,6 @@
 {
   "name": "sftp-go",
+  "version": "1.0.0",
   "description": "Personal SFTPGo file server — SFTP, WebDAV & WebClient over your own folder.",
   "category": "Storage",
   "deploy_mode": "compose",

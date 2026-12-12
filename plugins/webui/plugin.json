@@ -1,5 +1,6 @@
 {
   "name": "webui",
+  "version": "1.0.0",
   "description": "freeholdy control panel — React UI served at ui.{domain}.",
   "category": "Others",
   "deploy_mode": "dockerfile",

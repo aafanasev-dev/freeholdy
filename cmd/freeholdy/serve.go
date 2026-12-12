@@ -45,6 +45,9 @@ func runServe(args []string) error {
 	if n := core.BackfillComposeVersions(); n > 0 {
 		log.Printf("Backfilled %d compose project(s) as active v1", n)
 	}
+	if n := core.BackfillPluginNames(); n > 0 {
+		log.Printf("Attributed %d plugin project(s) to their plugin", n)
+	}
 	core.MoveLegacyArchives()
 	if config.S.Debug {
 		log.Print("DEBUG mode: bearer-token auth is DISABLED — do not run like this in production")

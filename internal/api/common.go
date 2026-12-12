@@ -60,25 +60,34 @@ type ServiceInfo struct {
 	PublicPort      *int    `json:"public_port"`
 }
 
+// PluginVersionInfo is a plugin project's version standing (core.PluginState).
+type PluginVersionInfo struct {
+	Name            string  `json:"name" doc:"The plugin (its catalog name) the project was installed from."`
+	Version         *string `json:"version" doc:"The plugin version the active version runs; null = unknown (installed before plugin versions existed)."`
+	Latest          *string `json:"latest" doc:"The catalog's version of the plugin; null when the plugin is gone."`
+	UpdateAvailable bool    `json:"update_available" doc:"POST /projects/{name}/plugin-update would install a newer version."`
+}
+
 // ProjectResponse is the API view of a project.
 type ProjectResponse struct {
-	Name               string            `json:"name"`
-	Type               string            `json:"type"`
-	DeployMode         string            `json:"deploy_mode"`
-	CreatedAt          db.Time           `json:"created_at"`
-	GitURL             *string           `json:"git_url"`
-	GitBranch          *string           `json:"git_branch"`
-	DisplayOrder       int               `json:"display_order"`
-	Source             *string           `json:"source"`
-	Node               *string           `json:"node" doc:"The node the project runs on; null = the main machine."`
-	FreeholdyVersion   *string           `json:"freeholdy_version" doc:"The freeholdy version a plugin was installed with; null for other projects and for plugins installed before it was recorded."`
-	BackupDisplayOrder *int              `json:"backup_display_order" doc:"Where the project's backups card sits in the manual order, on display_order's scale; null = right after the project."`
-	LastDeployedAt     *db.Time          `json:"last_deployed_at"`
-	Container          *ContainerInfo    `json:"container"`
-	Services           []ServiceInfo     `json:"services"`
-	Volumes            []core.VolumeInfo `json:"volumes"`
-	Backup             *BackupSummary    `json:"backup" doc:"The project's backups at a glance; config is null for a guest token."`
-	Warnings           []core.Warning    `json:"warnings" doc:"Where the project's data is at risk: writable_layer (no volume, lost on redeploy, not backed up), not_backed_up (external volumes and host paths)."`
+	Name               string             `json:"name"`
+	Type               string             `json:"type"`
+	DeployMode         string             `json:"deploy_mode"`
+	CreatedAt          db.Time            `json:"created_at"`
+	GitURL             *string            `json:"git_url"`
+	GitBranch          *string            `json:"git_branch"`
+	DisplayOrder       int                `json:"display_order"`
+	Source             *string            `json:"source"`
+	Node               *string            `json:"node" doc:"The node the project runs on; null = the main machine."`
+	FreeholdyVersion   *string            `json:"freeholdy_version" doc:"The freeholdy version a plugin was installed with; null for other projects and for plugins installed before it was recorded."`
+	BackupDisplayOrder *int               `json:"backup_display_order" doc:"Where the project's backups card sits in the manual order, on display_order's scale; null = right after the project."`
+	LastDeployedAt     *db.Time           `json:"last_deployed_at"`
+	Plugin             *PluginVersionInfo `json:"plugin" doc:"The plugin the project was installed from and its version standing; null for other projects."`
+	Container          *ContainerInfo     `json:"container"`
+	Services           []ServiceInfo      `json:"services"`
+	Volumes            []core.VolumeInfo  `json:"volumes"`
+	Backup             *BackupSummary     `json:"backup" doc:"The project's backups at a glance; config is null for a guest token."`
+	Warnings           []core.Warning     `json:"warnings" doc:"Where the project's data is at risk: writable_layer (no volume, lost on redeploy, not backed up), not_backed_up (external volumes and host paths)."`
 }
 
 // BackupSummary is what the web UI's project card and volume table show about backups,
@@ -194,6 +203,10 @@ func (s *Server) projectResponseFor(p *models.Project, withConfig bool) ProjectR
 	}
 	if t, err := models.LastDeployedAt(s.DB, p.ID); err == nil && t.Valid() {
 		out.LastDeployedAt = &t
+	}
+	if st := core.PluginStateOf(p); st != nil {
+		out.Plugin = &PluginVersionInfo{Name: st.Name, Version: optStr(st.Version), Latest: optStr(st.Latest),
+			UpdateAvailable: st.UpdateAvailable}
 	}
 	switch p.DeployMode {
 	case "dockerfile":

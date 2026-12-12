@@ -259,7 +259,8 @@ func composePromote(p *models.Project, n int, projectDir string, log func(string
 		return err
 	}
 	logf(log, "── snapshot saved to %s ──", snap)
-	v := &models.ProjectVersion{ProjectID: p.ID, Version: n, Status: models.VersionActive}
+	v := &models.ProjectVersion{ProjectID: p.ID, Version: n, Status: models.VersionActive,
+		PluginVersion: p.PluginStagedVersion}
 	if err := v.Insert(DB); err != nil {
 		return err
 	}
