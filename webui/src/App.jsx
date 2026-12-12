@@ -684,7 +684,7 @@ const GitKeyModal = ({ token, onClose }) => {
 
 // ── AI client install (rail: ACCESS → AI Client) ──────────────────────────────
 // The same one-liner install.sh's `client_link` step prints: client_install.sh puts fhcli
-// and the Claude Code deploy skills into ~/.freeholdy on a workstation (no sudo). The
+// and the freeholdy Claude Code plugin into ~/.freeholdy on a workstation (no sudo). The
 // command embeds a fresh admin token, minted only when the user clicks generate, so just
 // opening the window never piles up tokens. The ref is `main`, like the node invite: the
 // web UI does not know the server's full commit sha.
@@ -717,7 +717,7 @@ const ClientInstallModal = ({ token, onClose }) => {
       <ModalHeader title="AI CLIENT" color={C.blue} onClose={onClose} />
       <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
         <div style={text}>
-          Installs <span style={{ color: C.txt }}>fhcli</span> and the Claude Code deploy skills on your own
+          Installs <span style={{ color: C.txt }}>fhcli</span> and the freeholdy Claude Code plugin on your own
           computer, into <code style={{ fontFamily: C.mono, color: C.txt }}>~/.freeholdy</code> — no sudo, only
           curl and python3 are needed. It ends by checking the connection with <code style={{ fontFamily: C.mono, color: C.txt }}>fhcli whoami</code>.
         </div>
@@ -6151,7 +6151,7 @@ const Dashboard = ({ token, onLogout }) => {
                 title="Get the server's GitHub SSH public key to add to GitHub for cloning private repos"
                 onClick={() => { setShowGitKey(true); setRailOpen(false); }} />
               <NavItem icon="✦" label="AI Client"
-                title="Install fhcli and the Claude Code deploy skills on your own computer — the same one-liner the server install printed"
+                title="Install fhcli and the freeholdy Claude Code plugin on your own computer — the same one-liner the server install printed"
                 onClick={() => { setShowClient(true); setRailOpen(false); }} />
             </NavGroup>
           </>)}

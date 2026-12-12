@@ -116,7 +116,7 @@ Regardless of mode, every change is additive and surgical — see [Coexistence s
 7. Runs `configure.sh` to build the venv of the `fhcli` CLI and links it into `/usr/local/bin`, then builds the server binary `bin/freeholdy` with `build.sh` (inside a build container — no Go toolchain on the host) and migrates an existing database
 8. Adds an nginx vhost for `api.<domain>` (validating the whole config and reverting on failure), obtains the SSL certificate, and installs a nightly renewal cron
 9. Installs + starts the `freeholdy` systemd service
-10. Prints your first API token (shown once), the web UI's one-click login link, and a one-liner that installs `fhcli` on your own computer (`client_install.sh`, see [cli/README.md](cli/README.md#client-only-install-your-own-computer))
+10. Prints your first API token (shown once), the web UI's one-click login link, and a one-liner that installs `fhcli` and the freeholdy Claude Code plugin on your own computer (`client_install.sh`, see [cli/README.md](cli/README.md#client-only-install-your-own-computer))
 
 Options: `-u USER` sets the service user; `-y` assumes yes to all confirmations; `-r` wipes `install.log` and redoes every step. Progress is tracked in `install.log`, so re-running is idempotent — it skips completed steps, pulls the latest code, and is also how you enable SSL once DNS has propagated.
 

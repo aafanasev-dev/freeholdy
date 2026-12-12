@@ -1,0 +1,12 @@
+{
+  "name": "freeholdy",
+  "owner": { "name": "freeholdy" },
+  "description": "Claude Code plugin for freeholdy, the self-hosted Docker PaaS",
+  "plugins": [
+    {
+      "name": "freeholdy",
+      "source": "./claude-plugin",
+      "description": "Teaches Claude Code to deploy and run apps on your freeholdy server through fhcli: deploys, logs, env, databases from plugins, backups, administration."
+    }
+  ]
+}

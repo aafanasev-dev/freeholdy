@@ -3,10 +3,11 @@
 # client_install.sh — install the freeholdy CLI (fhcli) on your own computer.
 #
 # A lightweight alternative to cloning the whole repository: it downloads only
-# cli/ and skills/ (plus requirements.txt and configure.sh, which build the CLI's
-# venv) from GitHub, creates the venv, writes cli/.env with your server's base
-# domain and an API token, links `fhcli` into ~/.local/bin and registers the
-# Claude Code skills in ~/.claude/skills. No sudo, no git.
+# cli/ and the Claude Code plugin (plus requirements.txt and configure.sh, which
+# build the CLI's venv) from GitHub, creates the venv, writes cli/.env with your
+# server's base domain and an API token, links `fhcli` into ~/.local/bin and, when
+# the `claude` command is present, installs the freeholdy Claude Code plugin from
+# that copy (a local marketplace, so it matches the CLI's version). No sudo, no git.
 #
 # The server's install.sh prints this command with the domain and a token filled in:
 #
@@ -18,12 +19,13 @@
 #   --token T      an API token (fhcli token-create / the web UI's Tokens tab) [or FREEHOLDY_TOKEN]
 #   --ref R        branch, tag or commit to install from (default: main)
 #   --dir DIR      install directory (default: ~/.freeholdy)
-#   --no-skills    do not link the Claude Code skills into ~/.claude/skills
+#   --no-claude    do not install the Claude Code plugin (--no-skills: the same)
 #   -h, --help     show this help
 #
 # Re-running updates the CLI in place. Without --domain/--token an existing
-# cli/.env is kept. Uninstall: rm -rf ~/.freeholdy ~/.local/bin/fhcli
-# ~/.claude/skills/fhdeploy
+# cli/.env is kept. Uninstall:
+#   claude plugin uninstall freeholdy@freeholdy; claude plugin marketplace remove freeholdy
+#   rm -rf ~/.freeholdy ~/.local/bin/fhcli
 # =============================================================================
 
 set -euo pipefail
@@ -33,7 +35,7 @@ DOMAIN="${FREEHOLDY_DOMAIN:-}"
 TOKEN="${FREEHOLDY_TOKEN:-}"
 REF="main"
 DIR="${HOME}/.freeholdy"
-SKILLS=1
+CLAUDE_PLUGIN=1
 # For tests: install from a local tarball (as GitHub's codeload serves it) instead.
 TARBALL="${FH_CLIENT_TARBALL:-}"
 
@@ -43,7 +45,7 @@ warn() { echo -e "  ${YELLOW}⚠${NC}  $*"; }
 info() { echo -e "  ${CYAN}→${NC}  $*"; }
 die()  { echo -e "  ${RED}✗${NC}  $*" >&2; exit 1; }
 
-usage() { sed -n '2,28p' "${BASH_SOURCE[0]}" 2>/dev/null | sed 's/^# \{0,1\}//' || true; }
+usage() { sed -n '2,30p' "${BASH_SOURCE[0]}" 2>/dev/null | sed 's/^# \{0,1\}//' || true; }
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -55,7 +57,7 @@ while [[ $# -gt 0 ]]; do
         --ref=*) REF="${1#*=}"; shift ;;
         --dir) DIR="${2:?--dir needs a value}"; shift 2 ;;
         --dir=*) DIR="${1#*=}"; shift ;;
-        --no-skills) SKILLS=0; shift ;;
+        --no-claude|--no-skills) CLAUDE_PLUGIN=0; shift ;;
         --tarball) TARBALL="${2:?--tarball needs a value}"; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) die "Unknown option: $1 (see --help)" ;;
@@ -94,7 +96,7 @@ if [[ "$WRITE_ENV" -eq 1 ]]; then
     [[ -n "$TOKEN" ]] || die "No API token — pass --token <TOKEN>"
 fi
 
-# ── Download cli/ and skills/ ───────────────────────────────────────────────────
+# ── Download cli/ and the Claude Code plugin ────────────────────────────────────────────────
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 if [[ -n "$TARBALL" ]]; then
@@ -108,7 +110,7 @@ fi
 mkdir -p "$TMP/src"
 # Only what the CLI needs. GNU tar matches member names with --wildcards; bsdtar (macOS)
 # matches patterns by default. Either way, fall back to the whole archive.
-MEMBERS=('*/cli/*' '*/skills/*' '*/requirements.txt' '*/configure.sh')
+MEMBERS=('*/cli/*' '*/claude-plugin/*' '*/.claude-plugin/*' '*/requirements.txt' '*/configure.sh')
 tar -xzf "$TMP/src.tar.gz" -C "$TMP/src" --strip-components=1 --wildcards "${MEMBERS[@]}" 2>/dev/null \
     || tar -xzf "$TMP/src.tar.gz" -C "$TMP/src" --strip-components=1 "${MEMBERS[@]}" 2>/dev/null \
     || tar -xzf "$TMP/src.tar.gz" -C "$TMP/src" --strip-components=1 \
@@ -120,9 +122,13 @@ done
 # ── Install into DIR ─────────────────────────────────────────────────────────────
 SAVED_ENV=""
 [[ -f "$ENV_FILE" ]] && SAVED_ENV="$(cat "$ENV_FILE")"
-rm -rf "${DIR}/cli" "${DIR}/skills"
+# skills/ is what releases before the plugin shipped; it goes on a re-run.
+rm -rf "${DIR}/cli" "${DIR}/skills" "${DIR}/claude-plugin" "${DIR}/.claude-plugin"
 cp -R "$TMP/src/cli" "${DIR}/cli"
-[[ -d "$TMP/src/skills" ]] && cp -R "$TMP/src/skills" "${DIR}/skills"
+if [[ -d "$TMP/src/claude-plugin" && -f "$TMP/src/.claude-plugin/marketplace.json" ]]; then
+    cp -R "$TMP/src/claude-plugin" "${DIR}/claude-plugin"
+    cp -R "$TMP/src/.claude-plugin" "${DIR}/.claude-plugin"
+fi
 cp "$TMP/src/requirements.txt" "$TMP/src/configure.sh" "$DIR/"
 rm -rf "${DIR}/cli/__pycache__"
 chmod +x "${DIR}/cli/fhcli.py"
@@ -152,24 +158,55 @@ case ":${PATH}:" in
        echo -e "        ${CYAN}export PATH=\"\$HOME/.local/bin:\$PATH\"${NC}" ;;
 esac
 
-# ── Claude Code skills ───────────────────────────────────────────────────────────
-LINKED=()
-if [[ "$SKILLS" -eq 1 && -d "${DIR}/skills" ]]; then
-    for src in "${DIR}"/skills/*/skill.md "${DIR}"/skills/*/SKILL.md; do
-        [[ -f "$src" ]] || continue
-        name="$(basename "$(dirname "$src")")"
-        dest="${HOME}/.claude/skills/${name}"
-        # Leave a skill of the same name alone unless it is one of ours.
-        if [[ -e "${dest}/SKILL.md" && ! -L "${dest}/SKILL.md" ]] \
-                || { [[ -L "${dest}/SKILL.md" ]] && [[ "$(readlink "${dest}/SKILL.md")" != "${DIR}/"* ]]; }; then
-            warn "~/.claude/skills/${name} already exists and is not from freeholdy — left alone"
-            continue
+# ── Claude Code plugin ───────────────────────────────────────────────────────────
+# Releases before the plugin linked ~/.claude/skills/fhdeploy/SKILL.md into DIR. Take
+# that link away (only ours: a link into DIR), and the folder if nothing else is in it.
+OLD_LINK="${HOME}/.claude/skills/fhdeploy/SKILL.md"
+if [[ -L "$OLD_LINK" && "$(readlink "$OLD_LINK")" == "${DIR}/"* ]]; then
+    rm -f "$OLD_LINK"
+    rmdir "${HOME}/.claude/skills/fhdeploy" 2>/dev/null || true
+    ok "Removed the old /fhdeploy skill link (replaced by the plugin)"
+fi
+
+PLUGIN_STATE=""   # installed | updated | manual | failed
+if [[ "$CLAUDE_PLUGIN" -eq 1 && -f "${DIR}/.claude-plugin/marketplace.json" ]]; then
+    # `claude plugin update` acts on a version change only, and plugin.json carries no
+    # version in the repo (a GitHub marketplace then uses the commit), so stamp this
+    # copy with a hash of the plugin's files: a changed skill is a new version.
+    "${DIR}/venv/bin/python" - "${DIR}/claude-plugin" <<'PY' || warn "Could not stamp the plugin version"
+import hashlib, json, pathlib, sys
+root = pathlib.Path(sys.argv[1]); manifest = root / ".claude-plugin" / "plugin.json"
+h = hashlib.sha256()
+for f in sorted(p for p in root.rglob("*") if p.is_file() and p != manifest):
+    h.update(str(f.relative_to(root)).encode() + b"\0" + f.read_bytes())
+data = json.loads(manifest.read_text())
+data["version"] = "0.0.0+" + h.hexdigest()[:12]
+manifest.write_text(json.dumps(data, indent=2) + "\n")
+PY
+    if command -v claude &>/dev/null; then
+        if claude plugin marketplace list --json 2>/dev/null | grep -q '"name": *"freeholdy"'; then
+            claude plugin marketplace update freeholdy >/dev/null 2>&1 \
+                || warn "Could not refresh the 'freeholdy' Claude Code marketplace"
+        else
+            claude plugin marketplace add "$DIR" >/dev/null 2>&1 \
+                || warn "Could not add ${DIR} as a Claude Code marketplace"
         fi
-        mkdir -p "$dest"
-        ln -sfn "$src" "${dest}/SKILL.md"   # Claude Code reads SKILL.md
-        LINKED+=("$name")
-    done
-    [[ ${#LINKED[@]} -gt 0 ]] && ok "Claude Code skills: ${LINKED[*]}  (~/.claude/skills)"
+        if claude plugin list --json 2>/dev/null | grep -q '"freeholdy@freeholdy"'; then
+            if claude plugin update freeholdy@freeholdy >/dev/null 2>&1; then PLUGIN_STATE=updated
+            else PLUGIN_STATE=failed; fi
+        elif claude plugin install freeholdy@freeholdy >/dev/null 2>&1; then PLUGIN_STATE=installed
+        else PLUGIN_STATE=failed; fi
+    else
+        PLUGIN_STATE=manual
+    fi
+    case "$PLUGIN_STATE" in
+        installed) ok "Installed the freeholdy Claude Code plugin (restart Claude Code to load it)" ;;
+        updated)   ok "Updated the freeholdy Claude Code plugin (restart Claude Code to load it)" ;;
+        failed)    warn "Could not install the Claude Code plugin. Run it yourself:"
+                   echo -e "        ${CYAN}claude plugin marketplace add ${DIR} && claude plugin install freeholdy@freeholdy${NC}" ;;
+        manual)    info "Claude Code is not installed here. Once it is, add the plugin with:"
+                   echo -e "        ${CYAN}claude plugin marketplace add ${DIR} && claude plugin install freeholdy@freeholdy${NC}" ;;
+    esac
 fi
 
 # ── Check the connection ─────────────────────────────────────────────────────────
@@ -185,6 +222,7 @@ echo -e "\n${BOLD}${GREEN}━━━  fhcli installed  ━━━${NC}"
 echo -e "  Directory : ${CYAN}${DIR}${NC}"
 echo -e "  Config    : ${CYAN}${ENV_FILE}${NC}  (keep it private — it holds the token)"
 echo -e "  Try       : ${CYAN}fhcli health${NC}, ${CYAN}fhcli projects${NC}, ${CYAN}fhcli --help${NC}"
-[[ ${#LINKED[@]} -gt 0 ]] && echo -e "  Skills    : ${CYAN}/${LINKED[*]}${NC} in Claude Code"
+[[ "$PLUGIN_STATE" == installed || "$PLUGIN_STATE" == updated ]] \
+    && echo -e "  Claude    : the ${CYAN}freeholdy${NC} plugin (ask Claude Code to deploy this app, add a database, …)"
 echo -e "  Update    : re-run this command (add --ref <tag|sha> for a specific version)"
 echo ""

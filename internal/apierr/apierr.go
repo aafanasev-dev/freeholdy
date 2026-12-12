@@ -13,7 +13,7 @@ import (
 )
 
 // Error is FastAPI's HTTPException body. Every client (fhcli, the web UI,
-// ci/redeploy.sh, the fhdeploy skill) reads `detail`.
+// ci/redeploy.sh) reads `detail`.
 type Error struct {
 	Status  int               `json:"-"`
 	Detail  string            `json:"detail"`

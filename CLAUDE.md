@@ -11,15 +11,22 @@ A second binary, **`bin/freeholdy-node`** (`cmd/freeholdy-node`), is the **Freeh
 A standalone Python CLI (`cli/fhcli.py`) wraps the HTTP API; it keeps its own `.env`, and it is the only Python in the repo apart from plugin scripts. It uses the venv `configure.sh` builds at `<repo>/venv` (`requirements.txt` lists only its packages) and re-execs itself under `<repo>/venv/bin/python`, so it runs unactivated and through a symlink.
 
 **`client_install.sh`** (repo root) is the lightweight client install for a workstation: no git and no sudo.
-- **What it fetches:** the codeload tarball of `--ref` (default `main`), and from it only `cli/`, `skills/`, `requirements.txt` and `configure.sh`.
+- **What it fetches:** the codeload tarball of `--ref` (default `main`), and from it only `cli/`, `claude-plugin/`, `.claude-plugin/`, `requirements.txt` and `configure.sh`.
 - **Where it installs:** `~/.freeholdy` (`--dir`). The venv is built by that copy of `configure.sh -d DIR` at `DIR/venv`, exactly where `fhcli.py`'s re-exec looks.
 - **Config and links:**
   - writes `cli/.env` (`TOKEN`, `BASE_DOMAIN`; mode 600; an existing one is kept on a re-run without `--domain`/`--token`);
   - links `~/.local/bin/fhcli`;
-  - links each `skills/<name>/skill.md` as `~/.claude/skills/<name>/SKILL.md` (`--no-skills` skips this).
+  - installs the Claude Code plugin when `claude` is on PATH: `claude plugin marketplace add DIR` (or `marketplace update freeholdy`), then `plugin install|update freeholdy@freeholdy`. Without `claude` it prints those commands; `--no-claude` (alias `--no-skills`) skips it. It first stamps DIR's `plugin.json` with `0.0.0+<hash of the plugin files>`, because `plugin update` acts only on a version change and the repo's `plugin.json` carries no version (a GitHub marketplace then uses the commit);
+  - removes the old `~/.claude/skills/fhdeploy/SKILL.md` link, but only when it points into DIR.
 - **Check:** it ends with `fhcli whoami`.
 - **The link:** `install.sh` step 15 (`client_link`) mints a dedicated `client-cli` token and prints the ready one-liner with `--domain`, `--token` and `--ref <the checkout's commit>`. A resumed run does not mint again; it prints a `--token <TOKEN>` template instead.
 - **Tests:** `--tarball FILE` / `FH_CLIENT_TARBALL` installs from a local archive.
+
+**The Claude Code plugin** (`claude-plugin/`, listed by `.claude-plugin/marketplace.json` at the repo root) lets Claude Code work with freeholdy while someone develops an app. It drives `fhcli` only, with no raw API calls and no token handling.
+- `hooks/session-start.sh` prints a short note into every session: the base domain read from the `cli/.env` next to `fhcli`'s real path, the capabilities, the skill map and the safety rules. It is offline and never prints the token.
+- `skills/<name>/SKILL.md` are loaded on demand: `freeholdy` (concepts), `deploy`, `operate`, `services` (plugins as backing services, `cmd`), `backup`, `admin`.
+- Claude's Bash has no TTY, so the skills depend on fhcli's non-interactive paths: `projects --json`, `cmd --json`, `plugin-add --questions` / `--answers FILE|-` for wizard plugins, and `-y` on confirmations.
+- **When an fhcli command, flag or user-visible behaviour changes, update the skill that documents it** (and the hook's one-line capability list if a feature is added). `claude plugin validate claude-plugin` checks the manifest and skills.
 
 **The Go core was a drop-in rewrite of a former FastAPI/SQLAlchemy core (2.x).** Routes, JSON shapes (including FastAPI's `{"detail": …}` errors and the 422 `[{loc,msg,type}]` list), WebSocket frames and close codes, the SQLite schema (`internal/db/schema.sql`), datetimes in SQLAlchemy's naive format, and the on-disk layout are all identical. `internal/testdata/openapi.json` is the spec the Python server published, and `internal/api/openapi_test.go` asserts that the Go server serves exactly those path + method + operationId triples. Keep both in step when adding a route. Shell text (docker/compose command lines, the blue/green bash job scripts, generated YAML) was ported verbatim, and order and flags matter. Go comments citing `app/…py` name the 2.x Python source a file was ported from; it lives in git history (any revision before the rewrite).
 

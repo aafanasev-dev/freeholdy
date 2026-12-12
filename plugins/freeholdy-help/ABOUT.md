@@ -8,8 +8,8 @@ sync), running projects on other machines (nodes), compose stacks, custom domain
 plugin catalog and writing your own plugin, versions & rollback, backups (manual, automatic,
 off-server destinations including nodes, and restoring the freeholdy database), environment variables,
 container logs & shell access, volumes, how projects run, the REST API, token
-roles (including guest tokens for CI/CD), the `fhcli` command reference, and the `fhdeploy`
-Claude Code AI integration.
+roles (including guest tokens for CI/CD), the `fhcli` command reference, and the freeholdy
+Claude Code plugin.
 No build step, no dependencies, nothing to configure — it also doubles as a smoke test that
 provisioning, nginx, and SSL all work.
 

@@ -1,7 +1,7 @@
 // Package api is freeholdy's HTTP and WebSocket API: the Go port of app/main.py and
 // app/routers/*. Routes, request and response bodies, status codes and error shapes match
-// the Python server exactly, so fhcli, the web UI, ci/redeploy.sh and the fhdeploy skill
-// work against either.
+// the Python server exactly, so fhcli, the web UI, ci/redeploy.sh and the Claude Code plugin
+// (through fhcli) work against either.
 //
 // Typed JSON routes are registered through huma, which also generates the OpenAPI
 // document served at /openapi.json and the explorer at /docs (FastAPI's equivalents).

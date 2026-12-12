@@ -1198,7 +1198,7 @@ else
 fi
 
 # ── 15. CLI for your own computer (client_install.sh) ────────────────────────────
-# A ready-to-paste one-liner that installs fhcli (cli/ + skills/ only, with its own venv)
+# A ready-to-paste one-liner that installs fhcli (cli/ + the Claude Code plugin, with its own venv)
 # on a workstation, with this server's domain and a dedicated token filled in. The
 # token is its own ("client-cli"), so revoking it never logs the web UI out. The ref
 # is this checkout's commit, so the client's CLI matches the server's API.
@@ -1220,7 +1220,7 @@ else
         warn "and run client_install.sh with --domain ${DOMAIN} --token <TOKEN>."
     else
         CLIENT_CMD="curl -fsSL https://raw.githubusercontent.com/aafanasev-dev/freeholdy/${CLIENT_REF}/client_install.sh | bash -s -- --domain ${DOMAIN} --token ${CLIENT_TOKEN} --ref ${CLIENT_REF}"
-        info "Run this on your own computer to install fhcli (and the Claude Code deploy skill):"
+        info "Run this on your own computer to install fhcli (and the freeholdy Claude Code plugin):"
         echo -e "      ${CYAN}${CLIENT_CMD}${NC}"
         warn "It embeds a full-access token (\"client-cli\") — treat it like a password."
         step_mark_done client_link

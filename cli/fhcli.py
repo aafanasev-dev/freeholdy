@@ -362,9 +362,7 @@ def _wizard_ask(f: dict):
         console.print(f"  [red]✗ {rich_escape(label)} {rich_escape(problem)}[/]")
 
 
-def _run_install_wizard(ws_path: str) -> None:
-    """Ask the questions, submit them until the server accepts them (re-asking only what
-    it refused), then return: the caller connects ws_path to run the install."""
+def _wizard_questions(ws_path: str) -> dict:
     try:
         r = requests.get(_url(f"{ws_path}/questions"), headers=_headers(), timeout=180)
         r.raise_for_status()
@@ -374,7 +372,37 @@ def _run_install_wizard(ws_path: str) -> None:
     except requests.exceptions.HTTPError as e:
         _print_http_error(e.response)
         sys.exit(1)
-    q = r.json()
+    return r.json()
+
+
+def _submit_wizard_answers(ws_path: str, answers: dict) -> None:
+    """Non-interactive wizard (--answers): one submission, every refusal printed per field."""
+    with console.status("Checking the answers on the server…"):
+        try:
+            r = requests.post(_url(f"{ws_path}/answers"), headers=_headers(),
+                              json={"answers": answers}, timeout=180)
+        except requests.exceptions.ConnectionError:
+            console.print(f"[bold red]Connection error:[/] cannot reach {BASE_URL}")
+            sys.exit(1)
+    if r.ok:
+        return
+    detail = r.json().get("detail") if r.status_code == 422 else None
+    if not isinstance(detail, list):
+        _print_http_error(r)
+        sys.exit(1)
+    for d in detail:
+        loc = d.get("loc") or []
+        field = loc[2] if len(loc) > 2 else "answers"
+        msg = str(d.get("msg", "")).removeprefix("Value error, ")
+        console.print(f"[red]✗ {rich_escape(str(field))}: {rich_escape(msg)}[/]")
+    console.print("[dim]Fix the answers and run the same command again: the staged project is kept.[/]")
+    sys.exit(1)
+
+
+def _run_install_wizard(ws_path: str) -> None:
+    """Ask the questions, submit them until the server accepts them (re-asking only what
+    it refused), then return: the caller connects ws_path to run the install."""
+    q = _wizard_questions(ws_path)
     fields = q.get("fields") or []
     console.print(f"\n[bold]{rich_escape(q.get('title') or 'Install')}[/]")
     if q.get("intro"):
@@ -729,9 +757,14 @@ def version():
 # ── projects ───────────────────────────────────────────────────────────────────
 
 @cli.command("projects")
-def list_projects():
+@click.option("--json", "as_json", is_flag=True, default=False,
+              help="Print the raw project list (the API's ProjectResponse objects) as JSON.")
+def list_projects(as_json: bool):
     """List all projects with container/service status."""
     data = _get("/projects")
+    if as_json:
+        print(json.dumps(data, indent=2))
+        return
 
     if not data:
         console.print("[dim]No projects yet. Use [bold]fhcli deploy NAME PATH-OR-GIT-URL[/] to add one.[/]")
@@ -869,7 +902,14 @@ def list_plugins():
 )
 @click.option("--node", "node", default=None, metavar="NODE",
               help="Install it on this FreeholdyNode instead of the main server.")
-def plugin_add(plugin: str, project: str, follow: bool, node: str | None):
+@click.option("--questions", "questions_only", is_flag=True, default=False,
+              help="Wizard plugins: stage the project, print the install questions as JSON and "
+                   "stop. Answer them with --answers (the staged project is resumed).")
+@click.option("--answers", "answers_file", default=None, metavar="FILE",
+              help="Wizard plugins: a JSON object {field: value} used instead of the prompts "
+                   "('-' reads stdin). Absent fields take their defaults.")
+def plugin_add(plugin: str, project: str, follow: bool, node: str | None,
+               questions_only: bool, answers_file: str | None):
     """Create a new project from a plugin, then build + run its container.
 
     Runs the plugin's install.sh (if any), builds the image, and starts the
@@ -880,8 +920,23 @@ def plugin_add(plugin: str, project: str, follow: bool, node: str | None):
       fhcli plugin-add freeholdy-help mysite
       fhcli plugin-add freeholdy-help mysite --no-follow
       fhcli plugin-add postgresql pg --node box1
+      fhcli plugin-add postgresql pg --questions          # no terminal: see what it asks…
+      echo '{"mode": "sni"}' | fhcli plugin-add postgresql pg --answers -     # …then answer
     """
     _validate_project_name(project)
+    if questions_only:
+        console.file = sys.stderr   # stdout carries only the questions' JSON
+    answers = None
+    if answers_file is not None:
+        try:
+            raw = sys.stdin.read() if answers_file == "-" else Path(answers_file).read_text()
+            answers = json.loads(raw)
+        except (OSError, ValueError) as e:
+            console.print(f"[bold red]Error:[/] cannot read the answers: {rich_escape(str(e))}")
+            sys.exit(1)
+        if not isinstance(answers, dict):
+            console.print("[bold red]Error:[/] --answers must be a JSON object {field: value}")
+            sys.exit(1)
     console.print(f"Installing plugin [cyan]{plugin}[/] as project [bold cyan]{project}[/]…")
     with console.status("Creating project (certbot runs during creation)…"):
         body = {"project_name": project}
@@ -933,9 +988,24 @@ def plugin_add(plugin: str, project: str, follow: bool, node: str | None):
     if interactive and data.get("wizard"):
         # The questions are answered here; the install socket then runs install.sh with
         # the stored answers and only streams, like a non-interactive install.
-        _run_install_wizard(ws_path)
+        if questions_only:
+            print(json.dumps(_wizard_questions(ws_path), indent=2))
+            print(f"Staged '{project}'. Answer with: fhcli plugin-add {plugin} {project} --answers FILE"
+                  f"   (or drop it: fhcli remove {project} -y)", file=sys.stderr)
+            return
+        if answers is not None:
+            _submit_wizard_answers(ws_path, answers)
+        else:
+            _run_install_wizard(ws_path)
         interactive = False
         follow = True
+    elif questions_only or answers is not None:
+        if interactive:
+            console.print("[bold red]Error:[/] this plugin asks its questions in a terminal session "
+                          "(not a wizard) — run plugin-add in a terminal")
+            sys.exit(1)
+        if questions_only:
+            console.print("[yellow]This plugin asks no questions — the install has started.[/]")
 
     # Interactive plugins must run install.sh over the WebSocket now (it needs a user on
     # stdin); the build streams over the same socket afterwards. Non-interactive plugins

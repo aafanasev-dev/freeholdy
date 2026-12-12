@@ -5,8 +5,8 @@ Command-line wrapper for the freeholdy API.
 ## Client-only install (your own computer)
 
 You don't need the whole repository to use `fhcli` from a laptop. `client_install.sh`
-downloads only `cli/` and `skills/` (plus `requirements.txt` and `configure.sh`, which build
-the venv), with no git and no sudo:
+downloads only `cli/` and the Claude Code plugin (plus `requirements.txt` and `configure.sh`,
+which build the venv), with no git and no sudo:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/aafanasev-dev/freeholdy/main/client_install.sh \
@@ -20,20 +20,41 @@ What it installs:
 
 | Where | What |
 |---|---|
-| `~/.freeholdy/` | `cli/`, `skills/` and `venv/` |
+| `~/.freeholdy/` | `cli/`, `claude-plugin/` (+ its `.claude-plugin/marketplace.json`) and `venv/` |
 | `~/.freeholdy/cli/.env` | `TOKEN` and `BASE_DOMAIN`, mode 600 |
 | `~/.local/bin/fhcli` | a link to the CLI (add `~/.local/bin` to `PATH` if it isn't) |
-| `~/.claude/skills/<name>/SKILL.md` | each skill, so Claude Code offers `/fhdeploy` |
+| Claude Code | the `freeholdy` plugin, installed from `~/.freeholdy` as a local marketplace when the `claude` command is present (see [Claude Code plugin](#claude-code-plugin)) |
 
 Options:
 - `--ref TAG|SHA|BRANCH` picks the version.
 - `--dir DIR` installs somewhere else.
-- `--no-skills` leaves `~/.claude` alone.
+- `--no-claude` (or the older `--no-skills`) leaves Claude Code alone.
 - `FREEHOLDY_DOMAIN` / `FREEHOLDY_TOKEN` are alternatives to the two flags.
 
 It finishes by running `fhcli whoami` to check the token. Re-running updates the files and
 keeps the existing `.env` unless you pass new values. To uninstall:
-`rm -rf ~/.freeholdy ~/.local/bin/fhcli ~/.claude/skills/fhdeploy`.
+
+```bash
+claude plugin uninstall freeholdy@freeholdy; claude plugin marketplace remove freeholdy
+rm -rf ~/.freeholdy ~/.local/bin/fhcli
+```
+
+### Claude Code plugin
+
+`claude-plugin/` in the repo is a Claude Code plugin, and `.claude-plugin/marketplace.json` at the
+repo root lists it. It teaches Claude Code to work with freeholdy while you develop an app, always
+through `fhcli`:
+
+- A **SessionStart hook** adds a short note to every session: which server `fhcli` is connected to
+  (the base domain only, never the token), what freeholdy can do, and which skill covers what.
+- **Skills**, loaded on demand: `freeholdy:freeholdy` (concepts), `freeholdy:deploy`,
+  `freeholdy:operate`, `freeholdy:services` (databases and other plugins), `freeholdy:backup`,
+  `freeholdy:admin`.
+
+`client_install.sh` installs it from its own copy, so the plugin always matches the CLI. Before
+installing, it stamps that copy's `plugin.json` with a hash of the plugin's files, so a re-run
+picks up every skill change. From a clone of the repo, `/plugin marketplace add <repo dir>`
+(or `aafanasev-dev/freeholdy`) followed by `/plugin install freeholdy@freeholdy` does the same.
 
 ## Setup
 
@@ -72,9 +93,9 @@ sudo ln -s "$(pwd)/cli/fhcli.py" /usr/local/bin/fhcli   # from the repo root
 | Command | Description |
 |---|---|
 | `fhcli health` | Check API is reachable |
-| `fhcli projects` | List all projects (incl. `system`) with live container status + type |
+| `fhcli projects [--json]` | List all projects (incl. `system`) with live container status + type. `--json` prints the raw API objects |
 | `fhcli plugins` | List available plugins in the catalog by group (incl. system plugins) |
-| `fhcli plugin-add PLUGIN PROJECT` | Create a project from a plugin, then build + run it |
+| `fhcli plugin-add PLUGIN PROJECT [--questions \| --answers FILE]` | Create a project from a plugin, then build + run it. A wizard plugin's questions are asked in the terminal; with no terminal, `--questions` stages the project and prints them as JSON, and `--answers FILE` (`-` = stdin, a JSON object) answers them instead of prompting |
 | `fhcli nodes` | List nodes: status, WireGuard address, CPU, free RAM / disk, project count |
 | `fhcli node-remove NODE [-y]` | Remove a node and its WireGuard peer (refused while projects run on it) |
 | `fhcli deploy NAME SOURCE [--branch B] [--dest DIR] [--env FILE] [--no-follow]` | **Deploy a project** — auto-creates it if new, redeploys if it exists. `SOURCE` is a local file/folder (zipped + streamed in 1 MiB chunks) **or** a git clone URL (cloned server-side). Either way the server auto-detects Dockerfile/compose, provisions nginx + SSL, then builds + runs it (deploy log streams live). `--branch` is git-only; `--dest` is local-upload-only; `--env FILE` stores variables **before the first container start**. |

@@ -1516,7 +1516,7 @@ fhcli volume-upload myapp db-data db-data.tar        # REPLACE its contents with
       <section id="api">
         <h1>API</h1>
         <p class="lead">
-          The CLI, the web UI, and the <code>fhdeploy</code> skill are all thin clients over one
+          The CLI, the web UI, and the Claude Code plugin are all thin clients over one
           REST API at <code>https://api.&lt;your-domain&gt;</code>. Anything they can do is
           scriptable — from CI, a cron job, or your own dashboard.
         </p>
@@ -2014,24 +2014,33 @@ fhcli token-projects 4                           # scope it to nothing</code></p
       <section id="ai-integration">
         <h1>AI integration</h1>
         <p>
-          freeholdy ships a <strong>Claude Code skill</strong>, <code>fhdeploy</code>, that lets
-          Claude deploy to your server for you — no <code>fhcli</code> required. It talks to the
-          REST API directly: uploads a folder (or points the server at a git URL), follows the
-          build, and reports the live endpoints.
+          freeholdy ships a <strong>Claude Code plugin</strong> that lets Claude work with your
+          server while you develop an app: deploy it, read its logs, change its environment, add
+          a PostgreSQL or Redis instance and wire the credentials in, take a backup before a
+          risky migration, or hand a CI pipeline a guest token. It drives <code>fhcli</code>, so
+          it can do exactly what your token allows and nothing more.
         </p>
         <h2>Setup</h2>
         <ol>
-          <li>Copy <code>skills/fhdeploy/</code> from the freeholdy repo into your Claude Code skills directory (e.g. <code>~/.claude/skills/</code>).</li>
-          <li>Run it from any Claude Code session:
-            <pre><code>/fhdeploy myapp ./myapp
-/fhdeploy mysite https://github.com/owner/repo.git</code></pre>
+          <li>Run the client install one-liner (web UI → <strong>Access → AI Client</strong>, or the
+            one <code>install.sh</code> printed). It installs <code>fhcli</code> and, when the
+            <code>claude</code> command is present, the <code>freeholdy</code> plugin. Without
+            Claude Code it prints the two commands to run later:
+            <pre><code>claude plugin marketplace add ~/.freeholdy
+claude plugin install freeholdy@freeholdy</code></pre>
           </li>
-          <li>On first use it asks for your API <strong>token</strong> (printed by the installer) and <strong>base domain</strong>, and remembers them in Claude Code memory for next time.</li>
+          <li>Restart Claude Code. Every session now starts knowing which server it is connected
+            to and what freeholdy can do. It loads the detailed skills when a task needs them:
+            <code>freeholdy:deploy</code>, <code>freeholdy:operate</code>,
+            <code>freeholdy:services</code>, <code>freeholdy:backup</code>,
+            <code>freeholdy:admin</code>.</li>
+          <li>Just ask: <em>"deploy this app"</em>, <em>"why is it returning 502?"</em>,
+            <em>"give it a Postgres database"</em>, <em>"back it up before the migration"</em>.</li>
         </ol>
         <p>
-          Beyond deploys, the skill knows the versioning API — it can list a project's versions
-          and roll back — and the git deploy-key flow for private repos. In practice: tell
-          Claude to build something, then tell it to ship it.
+          The plugin never reads or prints your token, and asks before anything destructive
+          (remove, rollback, restore). Re-running the one-liner updates the CLI and the plugin
+          together.
         </p>
       </section>
 

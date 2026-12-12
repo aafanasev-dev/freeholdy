@@ -156,7 +156,7 @@ Things that require reading the whole file to understand:
     `SOURCE` pictograms through `NavIcon`, so they match the install-way icon on the cards.
   - **ACCESS**: **Tokens**, **Git key**, which opens `GitKeyModal`, and **AI Client**, which
     opens `ClientInstallModal`: the same `client_install.sh` one-liner as install.sh's
-    `client_link` step (fhcli + the Claude Code skills on a workstation). Its **generate** button
+    `client_link` step (fhcli + the freeholdy Claude Code plugin on a workstation). Its **generate** button
     mints a fresh admin token named `client-cli <date>` via `POST /tokens`. The token is minted on
     that click, not when the modal opens, and it is shown once. The command pins `main`, like the
     node invite, because the UI does not know the server's full sha.
