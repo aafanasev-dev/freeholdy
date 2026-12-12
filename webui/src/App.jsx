@@ -2126,7 +2126,7 @@ const VersionsModal = ({ token, project, role, onClose, onStream, onRefresh }) =
                   <td style={td}><VersionBadge status={v.status} /></td>
                   <td style={{ ...td, textAlign: "right" }}>{v.local_port ?? "—"}</td>
                   <td style={td}><Tag status={v.container_status} /></td>
-                  <td style={{ ...td, color: C.dim }}>{v.created_at ? new Date(v.created_at).toLocaleString() : "—"}</td>
+                  <td style={{ ...td, color: C.dim }}>{v.created_at ? utcDate(v.created_at).toLocaleString() : "—"}</td>
                   <td style={{ ...td, textAlign: "center" }}>
                     {v.backup_count > 0
                       ? <span title={`${v.backup_count} backup archive(s) capture this version — its data can be restored with it`}>💾</span>
@@ -3026,7 +3026,7 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
     <>
       <span style={metaStyle}>{typeText}</span>
       {project.created_at && (
-        <span style={metaStyle}>created {new Date(project.created_at).toLocaleDateString()}</span>
+        <span style={metaStyle}>created {utcDate(project.created_at).toLocaleDateString()}</span>
       )}
       {project.last_deployed_at && (
         <span title={utcDate(project.last_deployed_at).toLocaleString()} style={metaStyle}>
@@ -3990,7 +3990,7 @@ const NODE_STATUS = {
 
 const ago = (iso) => {
   if (!iso) return "never";
-  const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  const s = Math.max(0, Math.round((Date.now() - utcDate(iso).getTime()) / 1000));
   if (s < 60) return `${s}s ago`;
   if (s < 3600) return `${Math.round(s / 60)}m ago`;
   if (s < 86400) return `${Math.round(s / 3600)}h ago`;
@@ -4462,7 +4462,7 @@ const TokensPanel = ({ token, projects, me, onCancel }) => {
                           style={{ background: "transparent", border: "none", color: C.blue, cursor: "pointer", fontFamily: C.ff, fontSize: "12px", marginLeft: "8px" }}>edit</button>
                       )}
                     </td>
-                    <td style={{ ...td, color: C.dim }}>{t.created_at ? new Date(t.created_at).toLocaleString() : "—"}</td>
+                    <td style={{ ...td, color: C.dim }}>{t.created_at ? utcDate(t.created_at).toLocaleString() : "—"}</td>
                     <td style={{ ...td, textAlign: "right" }}>
                       {!t.active
                         ? <span style={{ color: C.dim, fontSize: "12px" }}>revoked</span>

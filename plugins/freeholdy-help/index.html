@@ -59,7 +59,7 @@
       /* The width/height attributes reserve layout space before the image loads;
          `height: auto` keeps the aspect ratio once CSS takes over the width.
          max-width (not width) so a screenshot narrower than the 760px column renders
-         at its own size instead of being stretched — five of them are. */
+         at its own size instead of being stretched — many of them are. */
       max-width: 100%;
       height: auto;
       border: 1px solid var(--border);
@@ -85,6 +85,8 @@
       font: inherit;
       color: inherit;
     }
+    /* A figure with two screenshots (a card button, then its dialog) stacks them. */
+    .zoom-trigger + .zoom-trigger { margin-top: 0.6rem; }
     .zoom-trigger:focus-visible {
       outline: 2px solid var(--accent);
       outline-offset: 3px;
@@ -326,8 +328,10 @@
 
   <nav id="sidebar">
     <a href="#what-is-freeholdy">What is freeholdy</a>
+    <a href="#webui-tour" class="sub">The web UI</a>
     <a href="#installation">Installation</a>
     <a href="#updating">Updating freeholdy</a>
+    <a href="#update-webui" class="sub">From the web UI</a>
     <a href="#update-versions" class="sub">Picking a version</a>
     <a href="#update-steps" class="sub">What it does</a>
     <a href="#update-survives" class="sub">What survives</a>
@@ -345,11 +349,14 @@
     <a href="#nginx-extra" class="sub">Custom nginx directives</a>
     <a href="#deploy-nodes" class="sub">On another machine (nodes)</a>
     <a href="#plugin-catalog">Plugin catalog</a>
+    <a href="#plugin-manage" class="sub">Managing a plugin</a>
+    <a href="#plugin-updates" class="sub">Updating a plugin</a>
     <a href="#plugin-authoring" class="sub">Writing your own plugin</a>
     <a href="#versions-rollback">Versions &amp; rollback</a>
     <a href="#backups">Backups</a>
     <a href="#backup-targets" class="sub">Backup destinations</a>
     <a href="#backup-nodes" class="sub">Nodes as backup destinations</a>
+    <a href="#deploy-from-backup" class="sub">Deploy from a backup</a>
     <a href="#restore-db" class="sub">Restoring the database</a>
     <a href="#env-vars">Environment variables</a>
     <a href="#env-scopes" class="sub">Scopes</a>
@@ -398,26 +405,59 @@
           <li><strong>REST API</strong> — everything above is a thin client over <a href="#api">the API</a> at <code>api.&lt;your-domain&gt;</code>, authenticated with a bearer token.</li>
         </ul>
 
+        <h2 id="webui-tour">The web UI</h2>
+        <p>
+          The sidebar on the left is the whole menu. <strong>Projects</strong> and
+          <strong>Nodes</strong> are the two main views. <strong>Deploy</strong> has one entry per
+          way of shipping code: <em>From folder</em>, <em>From git</em>, <em>From image</em>,
+          <em>From backup</em> and <em>Plugins</em>. <strong>Access</strong> holds
+          <em>Tokens</em>, the server's <em>Git key</em> and the <em>AI Client</em> installer. The
+          top bar shows the API's health and the base domain, and an <strong>update</strong>
+          button when a newer freeholdy is available.
+        </p>
+
         <figure>
-          <img src="assets/webui-projects.jpg" width="1568" height="480"
-               alt="The web UI project list: one card per project, each showing its subdomain, loopback port, SSL state, container status, and per-project action buttons.">
+          <img src="assets/webui-projects.jpg" width="1568" height="860"
+               alt="The web UI project list: a sidebar with Projects, Nodes, the deploy entries and the access entries; on the right, cards for a redis plugin project offering a plugin update, a compose stack with three services and a volume, and that stack's backups card listing two archives.">
           <figcaption>
-            The web UI's project list. Each card is one project — a
-            <code>dockerfile</code> project has a single container row; a <code>compose</code>
-            project lists every service, with the internal ones marked
-            <code>unproxied</code> (no subdomain, no port of their own). A pictogram in front of
-            the name shows how the project was last deployed: from a folder, from git, from an
-            image archive, or as a plugin. Next to it are the creation and last-deploy dates.
+            The project list. Each card is one project: a <code>dockerfile</code> project has a
+            single container row, and a <code>compose</code> project lists every service, with
+            the internal ones marked <code>unproxied</code> (no subdomain, no port of their own).
+            Under the services are the project's volumes and where each was last backed up. A
+            project that has backups gets a <strong>backups card</strong> right below it. The
+            pictogram in front of a name shows how the project was last deployed: from a folder,
+            from git, from an image archive, from a backup, or as a plugin.
           </figcaption>
         </figure>
-        <p>
-          The sort bar above the list offers <strong>manual</strong>, <strong>A–Z</strong>,
-          <strong>last deploy</strong> and <strong>install way</strong>. <em>manual</em> is the
-          order saved on the server: admins drag a card by its <code>⠿</code> handle, and every
-          browser sees the same arrangement. The other three only rearrange your current view.
-          They are never saved, and dragging is off while one of them is active. Clicking
-          <em>manual</em> loads the saved order again.
-        </p>
+        <ul>
+          <li><strong>Chips next to the name.</strong> <code>compose</code> marks a stack, a
+              node's name marks a project that runs on a <a href="#deploy-nodes">node</a>, and an
+              amber <strong>⚠ data</strong> chip warns that some of the project's data is not
+              protected (see <a href="#volumes">Volumes &amp; data</a>).</li>
+          <li><strong>Plugin projects</strong> carry a <code>plugin · v1.0.0</code> button, which
+              turns into <strong>update plugin → v1.1.0</strong> when the catalog has a newer
+              version (see <a href="#plugin-updates">Updating a plugin</a>), and a
+              <strong>⚙ manage</strong> button for the commands the plugin offers.</li>
+          <li><strong>Sorting.</strong> The sort bar offers <strong>manual</strong>,
+              <strong>A–Z</strong>, <strong>last deploy</strong>, <strong>install way</strong>
+              and <strong>machine</strong>. <em>manual</em> is the order saved on the server:
+              admins drag a card by its <code>⠿</code> handle, and every browser sees the same
+              arrangement. The other sorts only rearrange your current view. They are never
+              saved, and dragging is off while one of them is active.</li>
+          <li><strong>List or tiles.</strong> The two buttons at the right of the sort bar switch
+              between the full cards above and a grid of compact tiles. Your choice is kept in the
+              browser.</li>
+        </ul>
+
+        <figure>
+          <img src="assets/webui-tiles.jpg" width="1568" height="770"
+               alt="The tile view: the same projects as square tiles in a grid, each listing its containers and volumes, with a row of icon-only action buttons at the bottom; backups cards are tiles of their own.">
+          <figcaption>
+            The tile view. Every action is still there as an icon, and the <code>⋮</code> menu
+            next to a container or volume holds its own actions. In this view a backups card is
+            a tile of its own, and can be dragged separately from its project.
+          </figcaption>
+        </figure>
       </section>
 
       <section id="installation">
@@ -472,12 +512,17 @@ cp cli/.env.example cli/.env   # set TOKEN and BASE_DOMAIN</code></pre>
           <code>/usr/local/bin</code>, so you can just run <code>fhcli health</code>.
         </p>
         <p>
+          You do not need a clone on a workstation that only drives the server: the
+          <a href="#cli">one-line client install</a> sets up <code>fhcli</code> (and the
+          <a href="#ai-integration">Claude Code plugin</a>) without git or sudo.
+        </p>
+        <p>
           The same token logs you into the web UI at <code>ui.&lt;your-domain&gt;</code> — it is
           stored in the browser and sent as a bearer token on every request.
         </p>
 
         <figure>
-          <img src="assets/webui-login.jpg" width="700" height="420"
+          <img src="assets/webui-login.jpg" width="574" height="530"
                alt="The web UI login screen: a single API token field and a connect button.">
           <figcaption>
             The web UI asks for the same API token. It is validated against
@@ -495,6 +540,29 @@ cp cli/.env.example cli/.env   # set TOKEN and BASE_DOMAIN</code></pre>
           revision.
         </p>
         <pre><code>sudo bash update.sh</code></pre>
+
+        <h2 id="update-webui">From the web UI</h2>
+        <p>
+          Admins can run the same update from the browser. When the server's checkout is behind
+          <code>origin/main</code>, or a newer release tag exists, the top bar shows an
+          <strong>update</strong> button. <strong>check updates</strong> asks the server to fetch
+          from GitHub right away; otherwise the server checks at most every 15 minutes.
+        </p>
+        <figure>
+          <img src="assets/webui-update.jpg" width="768" height="348"
+               alt="The update freeholdy dialog: the server's current version, one candidate (main, v3.7.3, two commits ahead) with a show changes link, a note on what update.sh does, and an update to main button.">
+          <figcaption>
+            The update dialog lists what you can move to, with the commits each one adds.
+            Confirming runs <code>update.sh</code> on the server.
+          </figcaption>
+        </figure>
+        <p>
+          The update runs as a separate system job, so stopping the freeholdy service does not
+          stop it, and only one can run at a time. The API and the web UI are unavailable while
+          it works, usually for a few minutes, and your projects keep running. The dialog follows
+          the log and offers <strong>reload page</strong> once the new version answers. Everything
+          below applies to it unchanged.
+        </p>
 
         <h2 id="update-versions">Picking a version</h2>
         <p>
@@ -533,7 +601,9 @@ cp cli/.env.example cli/.env   # set TOKEN and BASE_DOMAIN</code></pre>
           <li>Runs <a href="#the-venv"><code>configure.sh</code></a> to bring the CLI's Python environment up to date.</li>
           <li>Backs up <code>data/freeholdy.db</code>, then migrates it with <code>bin/freeholdy migrate</code>.</li>
           <li>Starts the service again and waits for <code>/health</code> to answer.</li>
-          <li>Re-adds the plugins it removed, waiting for each container build to finish.</li>
+          <li>Re-adds the plugins it removed, waiting for each container build to finish. A
+            plugin that had HTTPS before gets its certificate requested again if it comes back
+            without one.</li>
         </ol>
         <div class="table-wrap">
           <table>
@@ -715,11 +785,12 @@ fhcli base-domain new-domain.com --reassign-custom-domains # also drop custom do
         <pre><code>fhcli deploy mybot ./mybot     # Dockerfile without EXPOSE → headless</code></pre>
 
         <figure>
-          <img src="assets/webui-deploy-folder.jpg" width="1568" height="420"
-               alt="The web UI deploy form on the files / folder tab, with a project name typed in and the subdomain it will be served at shown below the field.">
+          <img src="assets/webui-deploy-folder.jpg" width="1568" height="542"
+               alt="The deploy from files / folder form: a project name with the URL it will be served at below it, a Run on picker, buttons to select files or a folder, two files selected, an optional environment variables section and a deploy button.">
           <figcaption>
-            The same deploy from the browser: <strong>Deploy</strong> → <em>files / folder</em>.
-            The form shows the subdomain the project will land on before you upload anything.
+            The same deploy from the browser: <strong>From folder</strong> in the sidebar. The
+            form shows the URL the project will land on before you upload anything.
+            <strong>Run on</strong> appears once you have <a href="#deploy-nodes">nodes</a>.
           </figcaption>
         </figure>
         <p>
@@ -749,12 +820,13 @@ fhcli deploy mysite git@github.com:owner/repo.git --branch dev</code></pre>
         </p>
 
         <figure>
-          <img src="assets/webui-deploy-git.jpg" width="1568" height="430"
-               alt="The web UI deploy form on the git URL tab, with a repository URL filled in and an optional branch field below it.">
+          <img src="assets/webui-deploy-git.jpg" width="1568" height="590"
+               alt="The deploy from git form, with a project name, a repository URL and a branch filled in.">
           <figcaption>
-            The <em>git URL</em> tab of the same form. The branch is optional — leave it blank
-            for the repository's default branch. The <strong>Git key</strong> button in the
-            sidebar prints the server's public key for private repos.
+            <strong>From git</strong> in the sidebar. The branch is optional: leave it blank for
+            the repository's default branch. Repositories you deployed before are offered as
+            one-click chips. <strong>Git key</strong> in the sidebar shows the server's public
+            key for private repos.
           </figcaption>
         </figure>
 
@@ -788,34 +860,53 @@ fhcli deploy mybot --image mybot:latest --headless    # a worker with no URL</co
               A later folder or git deploy simply builds again.</li>
         </ul>
         <p>
-          In the web UI, use the <em>image archive</em> tab of <strong>Deploy</strong>. Upload
-          the file, then pick one of the exposed ports, another port, or <em>none</em>
-          (headless), and deploy.
+          In the web UI, use <strong>From image</strong> in the sidebar. Upload the file, then
+          pick one of the exposed ports, another port, or <em>none</em> (headless), and
+          deploy.
         </p>
 
         <h2 id="deploy-plugins">From plugins</h2>
         <pre><code>fhcli plugins                       # list available plugins
 fhcli plugin-add nextcloud mycloud  # install one as project "mycloud"</code></pre>
         <p>
-          Plugins are pre-packaged apps that deploy through the same pipeline. Some are
-          <strong>interactive</strong>: the install prompts you right in the terminal (e.g. to
-          choose an admin account) before the build starts. If your terminal disconnects
-          mid-install, re-running <code>plugin-add</code> resumes it.
+          Plugins are pre-packaged apps that deploy through the same pipeline. Most ask a few
+          questions first, such as an admin password, a memory limit or a connection mode. This
+          is the <strong>install wizard</strong>: the web UI shows the questions as a form, and
+          <code>fhcli plugin-add</code> asks them in the terminal. The server checks the answers
+          before anything is built, so a bad value is reported next to its field and nothing is
+          started. If the connection drops during the build, re-running <code>plugin-add</code>
+          (or reopening the page) re-attaches to it.
+        </p>
+        <pre><code>fhcli plugin-add redis cache --questions > q.json       # the questions, as JSON
+fhcli plugin-add redis cache --answers answers.json     # answer them without prompts</code></pre>
+        <p>
+          The second form is for scripts and AI agents, which have no terminal to type into. A
+          question you leave out takes its default.
         </p>
 
         <figure>
-          <img src="assets/webui-plugins.jpg" width="1568" height="747"
-               alt="The web UI plugin catalog: a list of plugin names on the left, and the selected plugin's long-form description on the right with an install button.">
+          <img src="assets/webui-plugins.jpg" width="1568" height="820"
+               alt="The plugin catalog: plugins listed under the groups Communication, Storage and Databases on the left; on the right the selected mongodb plugin with its chips (Databases, compose, install.sh, install wizard), its long description and an install button.">
           <figcaption>
-            The plugin catalog in the browser. Each entry shows its deploy mode and whether it
-            ships an <code>install.sh</code> or is <strong>interactive</strong>; the panel is the
-            plugin's own <code>ABOUT.md</code>.
+            <strong>Plugins</strong> in the sidebar. The catalog is grouped by category, and the
+            panel on the right is the plugin's own <code>ABOUT.md</code>. The chips say how it
+            deploys and whether it asks questions at install.
           </figcaption>
         </figure>
 
         <figure>
-          <img src="assets/webui-install-log.jpg" width="1568" height="747"
-               alt="The project list with a newly installed plugin project at the top, and a panel below it streaming the docker build log, ending with the line that the first version is now active.">
+          <img src="assets/webui-install-wizard.jpg" width="608" height="586"
+               alt="The install redis dialog for project cache: what the plugin will serve, then an admin password field, a required memory limit and a persistence mode picker, with an install button.">
+          <figcaption>
+            The install wizard. Each field explains its rule; a <code>*</code> marks a required
+            one. Passwords left blank are generated. Questions can depend on each other, so the
+            form changes as you answer.
+          </figcaption>
+        </figure>
+
+        <figure>
+          <img src="assets/webui-install-log.jpg" width="1568" height="660"
+               alt="The project list with the newly installed cache project at the top, and under its card the install log, ending with the containers starting, the version snapshot and the line that v1 is now active.">
           <figcaption>
             Whichever route you take, the build log streams live over a WebSocket and ends by
             naming the version that went active. The build keeps running server-side if you
@@ -937,14 +1028,24 @@ fhcli deploy myapp ./myapp --node box1
 fhcli plugin-add postgresql pg --node box1</code></pre>
         <p>
           A project stays on the machine of its first deploy. Redeploys, rollbacks, env, logs,
-          the shell, volumes and backups all work the same. Backup archives are kept on this
-          server unless you send them elsewhere — and any node can be that place, see
-          <a href="#backup-nodes">Nodes as backup destinations</a>. The node needs no inbound
-          port, and its agent updates itself to this server's version. The Nodes tab shows each node's CPU, free RAM and disk, and whether its tunnel is
-          up. If a node's IP changes it reconnects by itself. Ports a plugin publishes directly,
+          the shell, volumes and backups all work the same. A node project's backups are built
+          and kept on the node itself by default, so its images and data never cross the tunnel;
+          see <a href="#backup-nodes">Nodes as backup destinations</a>. The node needs no inbound
+          port, and its agent updates itself to this server's version. The Nodes tab shows each
+          node's CPU, free RAM and disk, and whether its tunnel is up. If a node's IP changes it reconnects by itself. Ports a plugin publishes directly,
           such as mail or a VPN, open on the node's own address, so a node behind NAT needs them
           forwarded on its router.
         </p>
+        <figure>
+          <img src="assets/webui-nodes.jpg" width="1568" height="385"
+               alt="The Nodes tab: a card for the main server with RAM and disk gauges, system details and the list of its projects, and a card for the node box1, connected, with its own gauges, WireGuard address and an agent marked up to date.">
+          <figcaption>
+            The Nodes tab. The first card is always this server; it lists its projects and
+            holds the freeholdy database backups. Each node card shows the machine, its tunnel
+            and agent state, and the projects that run there. Click a project to jump to its
+            card.
+          </figcaption>
+        </figure>
       </section>
 
       <section id="plugin-catalog">
@@ -960,63 +1061,63 @@ fhcli plugin-add postgresql pg --node box1</code></pre>
         </p>
 
         <div class="card">
-          <h3>☁️ nextcloud <span class="badge">interactive</span></h3>
+          <h3>☁️ nextcloud <span class="badge">wizard</span></h3>
           <p>Nextcloud file sync &amp; share at <code>nextcloud.&lt;domain&gt;</code> (app, postgres, redis, cron). The install prompts for the admin account.</p>
         </div>
 
         <div class="card">
-          <h3>📮 mailserver <span class="badge">interactive</span></h3>
+          <h3>📮 mailserver <span class="badge">wizard</span></h3>
           <p>Full e-mail server (docker-mailserver) — SMTP, IMAP, and DKIM at <code>mail.&lt;domain&gt;</code>. Choose addons and the first mailbox during install.</p>
         </div>
 
         <div class="card">
-          <h3>✉️ snappymail <span class="badge">interactive</span></h3>
+          <h3>✉️ snappymail <span class="badge">wizard</span></h3>
           <p>SnappyMail webmail — a web UI for your mail server at <code>mailui.&lt;domain&gt;</code>. Pairs with the mailserver plugin.</p>
         </div>
 
         <div class="card">
-          <h3>🎥 jitsi-meet <span class="badge">interactive · UDP 10000</span></h3>
+          <h3>🎥 jitsi-meet <span class="badge">wizard · UDP 10000</span></h3>
           <p>Jitsi Meet video conferencing at <code>meet.&lt;domain&gt;</code>. Choose the moderator account during install; UDP 10000 must be reachable from the internet.</p>
         </div>
 
         <div class="card">
-          <h3>🐘 postgresql <span class="badge">interactive · TCP 5432 / own port</span></h3>
+          <h3>🐘 postgresql <span class="badge">wizard · TCP 5432 / own port</span></h3>
           <p>A PostgreSQL 17 server at <code>&lt;project&gt;.&lt;domain&gt;</code>. Add it as many times as you like: each project is its own server with its own data folder (<code>data/postgresql/&lt;project&gt;</code>, kept when the project is deleted). The install asks for the database, user, password and connection mode. <b>sni</b> uses the shared port 5432 with Let's Encrypt TLS and needs psql/libpq 17+ with <code>sslnegotiation=direct</code>. <b>port</b> gives the server a dedicated public port and works with any client (<code>sslmode=require</code>). <b>both</b> enables both. Open the port(s) in your firewall.</p>
           <p>One server can hold the databases of many apps. Open <strong>⚙ manage</strong> on the project card (or run <code>fhcli cmd &lt;project&gt; databases.create name=shop</code>) to create a database and a user, both named <code>shop</code>, with a random password. The user can connect only to its own database. The credentials and ready-to-use connection URLs are saved to <code>/home/projects/shop.json</code>, which is kept on the host in <code>data/postgresql-projects/&lt;project&gt;</code>. The <em>databases</em> tab lists them, shows their credentials, and removes one (the data is gone for good).</p>
         </div>
 
         <div class="card">
-          <h3>🍃 mongodb <span class="badge">interactive · TCP 5432</span></h3>
+          <h3>🍃 mongodb <span class="badge">wizard · TCP 5432</span></h3>
           <p>A MongoDB 8 server at <code>&lt;project&gt;.&lt;domain&gt;:5432</code>. Connect with <code>mongodb://user:pass@&lt;project&gt;.&lt;domain&gt;:5432/?tls=true&amp;directConnection=true</code>. The install asks for the admin user, its password and the cache size. Data: <code>data/mongodb/&lt;project&gt;</code>.</p>
           <p><strong>⚙ manage</strong> (or <code>fhcli cmd &lt;project&gt; databases.create name=shop</code>) creates a user <code>shop</code> with <code>readWrite</code> and <code>dbAdmin</code> on the database <code>shop</code> only. The credentials and a ready-to-use URL are saved to <code>/home/projects/shop.json</code> (<code>data/mongodb-projects/&lt;project&gt;</code> on the host).</p>
         </div>
 
         <div class="card">
-          <h3>👁️ cassandra <span class="badge">interactive · TCP 5432</span></h3>
+          <h3>👁️ cassandra <span class="badge">wizard · TCP 5432</span></h3>
           <p>A single-node Apache Cassandra 5 at <code>&lt;project&gt;.&lt;domain&gt;:5432</code>, CQL over TLS. The driver must send the hostname as the TLS server name; the plugin's description shows the Python and Java driver settings. The install asks for the admin role, its password and the JVM heap; the node needs about 2 GB of RAM. Data: <code>data/cassandra/&lt;project&gt;</code>.</p>
           <p><strong>⚙ manage</strong> (or <code>fhcli cmd &lt;project&gt; databases.create name=shop</code>) creates a keyspace <code>shop</code> and a login role with every permission on it only. Names use letters, digits and <code>_</code>.</p>
         </div>
 
         <div class="card">
-          <h3>📊 clickhouse <span class="badge">interactive · TCP 5432 · HTTPS</span></h3>
+          <h3>📊 clickhouse <span class="badge">wizard · TCP 5432 · HTTPS</span></h3>
           <p>A ClickHouse server: the native protocol at <code>native.&lt;project&gt;.&lt;domain&gt;:5432</code> (<code>clickhouse-client --secure</code>) and the HTTP interface with the Play UI at <code>https://http.&lt;project&gt;.&lt;domain&gt;</code>. The install asks for the admin user, its password and a memory limit. Data: <code>data/clickhouse/&lt;project&gt;</code>.</p>
           <p><strong>⚙ manage</strong> (or <code>fhcli cmd &lt;project&gt; databases.create name=shop</code>) creates a database <code>shop</code> and a user with every right on it only.</p>
         </div>
 
         <div class="card">
-          <h3>📨 kafka <span class="badge">interactive · TCP 5432</span></h3>
+          <h3>📨 kafka <span class="badge">wizard · TCP 5432</span></h3>
           <p>An Apache Kafka 4 broker (single node, KRaft) at <code>&lt;project&gt;.&lt;domain&gt;:5432</code>. Add it as many times as you like: each project is its own broker with its own data folder (<code>data/kafka/&lt;project&gt;</code>, kept when the project is deleted). Clients connect with <code>SASL_SSL</code> and <code>SCRAM-SHA-512</code> on the shared TLS port. nginx routes them by hostname and terminates TLS with the Let's Encrypt certificate, so no truststore is needed. The install asks for the admin user, its password and the JVM heap. Open TCP 5432 in your firewall.</p>
           <p><strong>⚙ manage</strong> on the project card (or <code>fhcli cmd &lt;project&gt; users.add name=shop</code>) creates a user <code>shop</code> with a random password. It may use only topics, consumer groups and transactional ids that start with <code>shop.</code>. The credentials and a ready-to-use client config are saved to <code>/home/projects/shop.json</code>, which is kept on the host in <code>data/kafka-projects/&lt;project&gt;</code>. The <em>users</em> tab lists them, shows their client settings, and removes one (tick <em>delete_topics</em> to delete its topics too).</p>
         </div>
 
         <div class="card">
-          <h3>🐇 rabbitmq <span class="badge">interactive · TCP 5432 · HTTPS</span></h3>
+          <h3>🐇 rabbitmq <span class="badge">wizard · TCP 5432 · HTTPS</span></h3>
           <p>A RabbitMQ 4 broker: AMQPS at <code>amqp.&lt;project&gt;.&lt;domain&gt;:5432</code> and the management UI at <code>https://ui.&lt;project&gt;.&lt;domain&gt;</code>. The install asks for the admin user, its password and a memory limit. Data: <code>data/rabbitmq/&lt;project&gt;</code>.</p>
           <p><strong>⚙ manage</strong> (or <code>fhcli cmd &lt;project&gt; users.add name=shop</code>) creates a virtual host <code>shop</code> and a user with full rights on it only, who can also log in to the UI. Removing the user keeps the vhost unless you tick <em>delete_vhost</em>.</p>
         </div>
 
         <div class="card">
-          <h3>🧱 redis <span class="badge">interactive · TCP 5432</span></h3>
+          <h3>🧱 redis <span class="badge">wizard · TCP 5432</span></h3>
           <p>A Redis 8 server at <code>rediss://&lt;project&gt;.&lt;domain&gt;:5432</code>. The install asks for the admin (<code>default</code> user) password, a memory limit and the persistence mode (AOF or RDB snapshots). Data: <code>data/redis/&lt;project&gt;</code>.</p>
           <p><strong>⚙ manage</strong> (or <code>fhcli cmd &lt;project&gt; users.add name=shop</code>) creates an ACL user limited to keys and channels that start with <code>shop:</code>, without admin or dangerous commands. Removing it keeps its keys unless you tick <em>delete_keys</em>.</p>
         </div>
@@ -1027,17 +1128,17 @@ fhcli plugin-add postgresql pg --node box1</code></pre>
         </div>
 
         <div class="card">
-          <h3>📂 sftp-go <span class="badge">interactive</span></h3>
+          <h3>📂 sftp-go <span class="badge">wizard</span></h3>
           <p>Personal SFTPGo file server — SFTP, WebDAV &amp; WebClient over your own folder.</p>
         </div>
 
         <div class="card">
-          <h3>🛡️ amneziavpn <span class="badge">interactive · UDP port</span></h3>
+          <h3>🛡️ amneziavpn <span class="badge">wizard · UDP port</span></h3>
           <p>AmneziaWG (DPI-resistant WireGuard) VPN server on a raw UDP port — no subdomain, no SSL. Pick the port, client DNS, and first client during install; your firewall must allow the UDP port in.</p>
         </div>
 
         <div class="card">
-          <h3>🔑 outline <span class="badge">interactive · 2 ports</span></h3>
+          <h3>🔑 outline <span class="badge">wizard · 2 ports</span></h3>
           <p>Outline Server (Shadowbox) — self-hosted Shadowsocks VPN managed from the Outline Manager desktop app. Pick the API and access-key ports during install; your firewall must allow both in.</p>
         </div>
 
@@ -1045,6 +1146,66 @@ fhcli plugin-add postgresql pg --node box1</code></pre>
           <h3>📖 freeholdy-help</h3>
           <p>This guide — a static page that also doubles as a smoke test for a fresh install.</p>
         </div>
+
+        <h2 id="plugin-manage">Managing a plugin (⚙ manage)</h2>
+        <p>
+          What lives <em>inside</em> a plugin, such as its users, databases and credentials, is
+          managed from the <strong>⚙ manage</strong> button on the project card. The window is
+          generated from the commands the plugin declares, so every plugin gets the same kind of
+          tabs, forms and tables. Passwords and connection URLs are masked until you reveal them.
+        </p>
+        <figure>
+          <img src="assets/webui-manage.jpg" width="928" height="365"
+               alt="The manage window of the PostgreSQL project pg: a databases tab listing the databases blog and shop with their owners and credential files, each with credentials and remove actions, and buttons to create a database, get credentials and remove a database.">
+          <figcaption>
+            ⚙ manage for a PostgreSQL project: one database and one user per app, each with
+            its own random password.
+          </figcaption>
+        </figure>
+        <pre><code>fhcli commands pg                          # what the plugin offers
+fhcli cmd pg databases.create name=shop    # run one
+fhcli cmd pg databases.list --json         # machine-readable output</code></pre>
+        <p>
+          Commands are admin only, because they hand out credentials. A project of your own can
+          offer commands too: see <code>cmd.sh</code> under
+          <a href="#plugin-authoring">Writing your own plugin</a>.
+        </p>
+
+        <h2 id="plugin-updates">Updating a plugin</h2>
+        <p>
+          Every plugin has a version, and every plugin project remembers which version it runs.
+          The project card shows it as <code>plugin · v1.0.0</code>, greyed out while it is the
+          latest. When freeholdy itself is updated and brings a newer version of the plugin, the
+          button turns into <strong>update plugin → v1.1.0</strong>.
+        </p>
+        <figure>
+          <img src="assets/webui-plugin-update.jpg" width="1286" height="48"
+               alt="The header of the cache project card with an amber update plugin → v1.1.0 button between manage and deploy.">
+          <img src="assets/webui-plugin-update-modal.jpg" width="508" height="335"
+               alt="The update plugin dialog: cache, plugin redis v1.0.0 → v1.1.0, with three points on what is kept, and an update to v1.1.0 button.">
+          <figcaption>
+            An update is offered on the card and confirmed in a dialog.
+          </figcaption>
+        </figure>
+        <pre><code>fhcli plugin-update cache          # asks, then streams the deploy log
+fhcli plugin-update cache -y       # no question</code></pre>
+        <p>
+          An update works like a redeploy. The plugin's files are copied into the project again,
+          while its <code>.env</code>, generated secrets and credentials stay. Then a new
+          <a href="#versions-rollback">version</a> is built and started, and the volumes carry
+          over. The install questions are not asked again. If the new build fails, the old
+          version keeps running, and a rollback takes you back to the previous plugin version,
+          which then offers the update again.
+        </p>
+        <ul>
+          <li>The images are pulled again, so a tag such as <code>redis:8</code> may bring a newer
+              release of the app itself.</li>
+          <li>A project installed before plugins had versions shows <code>plugin · v?</code>, and
+              the update is offered until it has run.</li>
+          <li>Uploading your own files over a plugin project makes it your project: it no longer
+              gets plugin updates.</li>
+          <li>The web UI and this guide are updated together with freeholdy, never this way.</li>
+        </ul>
 
         <h2 id="plugin-authoring">Writing your own plugin</h2>
         <p>
@@ -1056,12 +1217,14 @@ fhcli plugin-add postgresql pg --node box1</code></pre>
   Dockerfile            # dockerfile plugins …
   docker-compose.yml    # … or compose plugins
   install.sh            # optional: setup before (and after) the first start
+  update.sh             # optional: migrations when the plugin is updated
   cmd.sh                # required for new plugins: the ⚙ manage commands
   ABOUT.md              # optional: the long description in the web UI
   nginx-extra.conf      # optional: see Custom nginx directives
   nginx-stream.json     # optional: see Raw TCP endpoints</code></pre>
         <pre><code>{
   "name": "myplugin",
+  "version": "1.0.0",
   "description": "One line for the catalog",
   "category": "Databases",
   "deploy_mode": "dockerfile",
@@ -1071,6 +1234,9 @@ fhcli plugin-add postgresql pg --node box1</code></pre>
   "interactive": false
 }</code></pre>
         <ul>
+          <li><code>version</code> is required, as <code>major.minor.patch</code>. Raise it
+              whenever you change the plugin's files: that is what offers the update to the
+              projects already installed from it.</li>
           <li><code>category</code> is the group the catalog lists the plugin under:
               <code>Communication</code>, <code>Storage</code>, <code>Databases</code>,
               <code>Message Brokers</code> or <code>Others</code> (the default).</li>
@@ -1102,6 +1268,15 @@ fhcli plugin-add postgresql pg --node box1</code></pre>
           <code>PROJECT_NAME</code>, <code>BASE_DOMAIN</code> and <code>DATA_DIR</code>, and the
           <code>post</code> phase gets <code>SERVICE_&lt;NAME&gt;_LOCAL_PORT</code> for each
           exposed service. Only the <code>pre</code> phase can be interactive.
+        </p>
+        <p>
+          <strong><code>update.sh</code></strong> runs only on a
+          <a href="#plugin-updates">plugin update</a>, before the new files are copied in, with
+          <code>FROM_VERSION</code> and <code>TO_VERSION</code> set (<code>FROM_VERSION</code>
+          is empty when the old version is unknown). Use it for migrations, for example to add a
+          variable the new version needs to the project's <code>.env</code>. If it exits non-zero
+          the update stops and nothing is changed. The pre and post phases of
+          <code>install.sh</code> never run again on an update.
         </p>
         <p>
           <strong><code>cmd.sh</code></strong> is how a plugin is managed after it is installed:
@@ -1168,11 +1343,12 @@ fhcli set-backup-limit myapp 3  # keep at most 3 archived versions</code></pre>
         </ul>
 
         <figure>
-          <img src="assets/webui-versions.jpg" width="740" height="400"
+          <img src="assets/webui-versions.jpg" width="708" height="495"
                alt="The versions dialog for a project: three rows, v3 active and running, v2 inactive and exited, v1 archived, each older version offering a rollback button, plus an editable backup limit.">
           <figcaption>
             The versions dialog. The backup limit is editable here and prunes immediately;
-            every version that is not the current one offers a one-click rollback.
+            every version that is not the current one offers a one-click rollback. A 💾 marks a
+            version with a backup, whose data the checkbox below can restore along with it.
           </figcaption>
         </figure>
 
@@ -1223,23 +1399,44 @@ fhcli rollback myapp 7 --restore-data     # activate it, data and all</code></pr
           environment back at the same time.
         </p>
 
+        <p>
+          In the web UI a project with archives has a <strong>backups card</strong> under its
+          own card. <strong>back up now</strong> takes one, <strong>save</strong> downloads one,
+          and <strong>open</strong> brings up the full dialog.
+        </p>
         <figure>
-          <img src="assets/webui-backups.jpg" width="1568" height="818"
-               alt="The Backups panel: a project picker with a back up now button, a table of two archives showing when each was taken, its kind, size, and chips for the image, env and files it contains, and below it the automatic backups block with a daily 03:00 cron schedule, a back up after every deploy checkbox, a destination picker and retention counts.">
+          <img src="assets/webui-backups.jpg" width="1028" height="817"
+               alt="The backups dialog of the shop project: version and destination pickers with back up now and upload backup buttons, a table of two archives with their contents chips and where they are stored, and below it the automatic backups settings: enabled, a daily 03:00 cron schedule, back up after every deploy, include volumes, copies to a node, and how many archives to keep here and at each copy.">
           <figcaption>
-            The web UI's <strong>Backups</strong> panel. Each archive lists what it actually
-            contains; the lower half is the automatic schedule for that project, and the same
-            panel backs up the freeholdy database itself.
+            The backups dialog. Each archive lists what it actually contains and where its
+            copies are. The lower half is the project's automatic schedule. The freeholdy
+            database has the same dialog, on the main server's card in the Nodes tab.
           </figcaption>
         </figure>
+        <p>
+          <strong>A backup stops the project for a moment.</strong> The image, environment and
+          files are archived while it runs. Then its containers are stopped, the volumes are
+          archived, and the containers are started again, so a database is never copied in the
+          middle of a write. The archive records how long the project was down. A backup is
+          refused while a deploy, restart or restore of the same project runs.
+        </p>
+        <p>
+          Before it starts, freeholdy checks that there is room for the archive, and stops with
+          an error naming what it needs and what is free. The same check guards imports,
+          restores and image deploys. The Nodes tab marks a machine with less than 10&nbsp;% free
+          disk.
+        </p>
 
         <h2>Automatic backups</h2>
         <p>
           Two independent triggers per project, set with <code>fhcli backup-config</code> or in the
           panel above: a <strong>cron schedule</strong> (armed when you save it; a window missed
           while the server was down is caught up once on the next boot) and
-          <strong>after every successful deploy</strong>. Retention is a count — how many archives
-          to keep here, and how many at the destination. Destinations themselves
+          <strong>after every successful deploy</strong>. Each archive is built at its
+          <strong>home</strong> (this server, or the project's node for a project that runs on
+          one) and then copied to every location you list: a node, a destination from the
+          server's <code>.env</code>, or this server. Retention is a count: how many archives
+          to keep at home, and how many at each copy. Destinations themselves
           (<code>rsync</code> over ssh, or FTP/FTPS) are declared as <code>BACKUP_TARGET_*</code>
           blocks in the <strong>server's own</strong> <code>.env</code>, so their credentials never
           reach the database, the API or this page — only the destination's name does. The
@@ -1287,7 +1484,14 @@ fhcli backup-target-test offsite   # try a connection</code></pre>
         </p>
         <pre><code>fhcli backup myapp --target node:box1                 # one archive, to box1
 fhcli backup-config myapp --enable --cron '0 3 * * *' \
-      --target node:box1 --keep 3 --keep-remote 14    # 3 here, 14 on box1</code></pre>
+      --target node:box1 --keep 3 --keep-remote 14    # 3 here, 14 on box1
+fhcli backup-config nodeapp --target main --target node:box2   # a node project: 2 more copies
+fhcli backup-config nodeapp --home main               # build its archives here instead</code></pre>
+        <p>
+          A project that runs on a node keeps its archives on that node by default: its images
+          and volumes are packed there and never cross the tunnel. Add <code>main</code> as a
+          target to keep a copy here as well.
+        </p>
         <p>
           An archive the node still holds <strong>survives local retention</strong>: when it is
           pruned here, the list shows it as held only by the node. Restoring it
@@ -1295,6 +1499,43 @@ fhcli backup-config myapp --enable --cron '0 3 * * *' \
           with <code>--restore-data</code>) fetches it back and verifies it first; downloading it
           is refused until then. A node that a backup schedule still points at cannot be removed.
         </p>
+
+        <h2 id="deploy-from-backup">Deploy from a backup</h2>
+        <p>
+          Restoring into the same project is a rollback, as above. To bring an archive back as a
+          <strong>new project</strong> (a copy for testing, a project you deleted, a move to
+          another server), deploy from it:
+        </p>
+        <pre><code>fhcli deploy shop-copy --from-backup 12                 # an archive id on this server
+fhcli deploy shop-copy --from-backup ./shop.fhbak.tar   # an archive file
+fhcli deploy shop-copy --from-backup 12 --edit-env      # review the env files first</code></pre>
+        <p>
+          freeholdy first shows a plan, and nothing is created until you confirm it. The plan
+          lists the volumes under their new names (<code>shop_pgdata</code> →
+          <code>shop-copy_pgdata</code>) and every environment file, in which the old project
+          name and domain are replaced by the new ones. Each changed line is shown. Then the
+          project is created from the archive's images, volumes, environment and files, and
+          started as version 1. The new name must be free. A plugin's subdomain scheme is kept
+          under the new name. Settings an app saved inside its own data, such as a URL in its
+          database, are not rewritten.
+        </p>
+        <figure>
+          <img src="assets/webui-deploy-backup.jpg" width="1568" height="292"
+               alt="The deploy from a backup form after review: legacy v1 becomes the new project legacy-restored, with a warning that the image declares no volume, a note that settings inside the app's data are not rewritten, and a deploy legacy-restored button.">
+          <figcaption>
+            <strong>From backup</strong> in the sidebar: pick a stored archive or upload a
+            <code>.fhbak.tar</code>, name the new project, and review the plan before deploying.
+          </figcaption>
+        </figure>
+        <p>
+          <strong>Backups of deleted projects stay.</strong> Removing a project keeps its
+          archives unless you ask otherwise (<code>fhcli remove NAME --delete-backups</code>).
+          They are listed under <em>Backups of deleted projects</em> at the bottom of the
+          project list, and each archive there has a <strong>deploy</strong> button that opens
+          the form above. A new project with the same name starts a set of archives of its own.
+        </p>
+        <pre><code>fhcli backup-sets --orphaned     # the deleted projects' archives
+fhcli backup-set-remove 7        # delete one set, here and at its destinations</code></pre>
 
         <h2 id="restore-db">Restoring the database</h2>
         <p>
@@ -1370,7 +1611,7 @@ fhcli env-clear myapp                  # delete it</code></pre>
         </p>
 
         <figure>
-          <img src="assets/webui-env.jpg" width="740" height="600"
+          <img src="assets/webui-env.jpg" width="708" height="661"
                alt="The environment dialog for a project: a dotenv text area holding commented KEY=value lines, and an amber banner reading that the file is saved but the running container still has the old values, with a restart now button.">
           <figcaption>
             The environment dialog, showing the saved-but-not-applied state. The banner's
@@ -1395,7 +1636,7 @@ cat .env | fhcli deploy myapp ./myapp --env -</code></pre>
         </p>
 
         <figure>
-          <img src="assets/webui-deploy-env.jpg" width="1568" height="600"
+          <img src="assets/webui-deploy-env.jpg" width="1568" height="842"
                alt="The deploy form with its optional environment variables section expanded, holding a few KEY=value lines that will be stored before the first container start.">
           <figcaption>
             The deploy form's optional <em>environment variables</em> box. What you put here is
@@ -1430,8 +1671,8 @@ fhcli logs myapp | grep -i error</code></pre>
         </p>
 
         <figure>
-          <img src="assets/webui-logs.jpg" width="830" height="620"
-               alt="The logs dialog for a project, showing recent nginx access-log lines and a field for how many trailing lines to fetch.">
+          <img src="assets/webui-logs.jpg" width="808" height="701"
+               alt="The logs dialog for a project, showing the request lines its container printed and a field for how many trailing lines to fetch.">
           <figcaption>
             The same snapshot in the browser — set how many trailing lines you want and fetch.
             There is no follow mode in either client; fetch again for more.
@@ -1448,7 +1689,7 @@ fhcli exec mystack -s api               # one compose service</code></pre>
         </p>
 
         <figure>
-          <img src="assets/webui-exec.jpg" width="844" height="590"
+          <img src="assets/webui-exec.jpg" width="828" height="604"
                alt="The exec shell dialog: a terminal inside the browser running a few shell commands against the project's container.">
           <figcaption>
             The exec shell in the browser. For a compose project each service gets its own
@@ -1472,11 +1713,28 @@ fhcli volume-upload myapp db-data db-data.tar        # REPLACE its contents with
           <li><strong>Upload replaces</strong> what is in the volume. It runs as a job: stop the
               containers, wipe and extract, start them again. Follow it like a deploy. It never
               runs at the same time as a deploy of the same project.</li>
-          <li><strong>Redeploys keep your data.</strong> Every new version, rollback and restart
-              inherits the previous container's volumes, including the anonymous ones an image's
-              <code>VOLUME</code> instruction creates.</li>
+          <li><strong>Redeploys keep your data.</strong> Every place an app stores data is a
+              named volume, <code>{project}_{key}</code>: each <code>VOLUME</code> of a
+              Dockerfile image, and in a compose file the anonymous volumes, the image's
+              <code>VOLUME</code>s and relative writable bind folders such as
+              <code>./data</code>. Every new version, rollback and restart mounts the same volumes
+              by name. Projects from before this are converted once, on their next deploy, restart or rollback: the
+              data is copied into the named volume and the old one is left in place.</li>
           <li>Guest tokens may list, download and upload the volumes of the projects in their
               scope.</li>
+        </ul>
+        <p>
+          <strong>The ⚠ data chip.</strong> A project card shows it when some data is not
+          protected, and <code>fhcli projects</code> prints the same warning:
+        </p>
+        <ul>
+          <li>a Dockerfile image with no <code>VOLUME</code>, or a compose service with no
+              volume. Whatever it writes lives in the container and is lost on every redeploy,
+              restart and rollback, and is in no backup. Add a <code>VOLUME</code> for the paths
+              it stores data in. A service that keeps nothing on purpose, such as a proxy, can
+              carry the label <code>freeholdy.stateless: "true"</code> to silence it;</li>
+          <li>volumes that freeholdy cannot back up: <code>external: true</code> volumes and
+              absolute host paths.</li>
         </ul>
         <div class="note">
           <code>fhcli remove</code> deletes the project's volumes <strong>by default</strong>.
@@ -1563,6 +1821,9 @@ curl "$BASE/projects/myapp/status" -H "Authorization: Bearer $TOKEN"</code></pre
               <tr><td class="method">GET</td><td class="path"><code>/system/domain</code></td><td>The server's base domain. Admin only.</td></tr>
               <tr><td class="method">POST</td><td class="path"><code>/system/domain</code></td><td><code>{"domain","reconfigure_projects"?,"reassign_custom_domains"?}</code> — start the <a href="#base-domain">base-domain change</a> job. Admin only.</td></tr>
               <tr><td class="method">GET</td><td class="path"><code>/system/domain/status</code></td><td>Progress and log of that job. Admin only.</td></tr>
+              <tr><td class="method">GET</td><td class="path"><code>/system/update</code></td><td>The revisions the server can <a href="#update-webui">update to</a>, and the state of a running update (<code>?refresh=1</code> fetches first). Admin only.</td></tr>
+              <tr><td class="method">POST</td><td class="path"><code>/system/update</code></td><td><code>{"ref":"main"}</code> — run <code>update.sh</code> for that revision. Admin only.</td></tr>
+              <tr><td class="method">GET</td><td class="path"><code>/system/host</code></td><td>This server's hardware, version and project count, as on the Nodes tab. Admin only.</td></tr>
 
               <tr class="group"><td colspan="3">Projects &amp; deploys</td></tr>
               <tr><td class="method">GET</td><td class="path"><code>/projects/</code></td><td>Every project with its container / service status, plus <code>source</code> (how it was last deployed: <code>folder</code>, <code>git</code>, <code>image</code> or <code>plugin</code>) and <code>last_deployed_at</code>.</td></tr>
@@ -1601,6 +1862,7 @@ curl "$BASE/projects/myapp/status" -H "Authorization: Bearer $TOKEN"</code></pre
               <tr><td class="method">POST</td><td class="path"><code>/projects/{name}/backups</code></td><td>Archive it now; returns a <code>ws_path</code> (<code>WS /projects/{name}/backup</code>).</td></tr>
               <tr><td class="method">GET</td><td class="path"><code>/projects/{name}/backups/{id}/download</code></td><td>Raw <code>[offset, offset+length)</code> pieces of one archive.</td></tr>
               <tr><td class="method">DELETE</td><td class="path"><code>/projects/{name}/backups/{id}</code></td><td>Delete an archive (<code>?remote=true</code> also at the destination).</td></tr>
+              <tr><td class="method">POST</td><td class="path"><code>/projects/{name}/backups/{id}/restore</code></td><td><code>{"restore_env"?}</code> — put the archive's volumes (and env) back; returns a <code>ws_path</code>.</td></tr>
               <tr><td class="method">POST</td><td class="path"><code>/projects/{name}/backups/upload/chunk</code></td><td>One raw piece of an archive to import (<code>?upload_id=&amp;offset=</code>). Admin only.</td></tr>
               <tr><td class="method">POST</td><td class="path"><code>/projects/{name}/backups/upload/complete</code></td><td>Import it as a new archived version; returns a <code>ws_path</code>. Admin only.</td></tr>
               <tr><td class="method">GET</td><td class="path"><code>/projects/{name}/backup-config</code></td><td>The automatic schedule, destination and retention. <code>PUT</code> changes it. Admin only.</td></tr>
@@ -1609,6 +1871,10 @@ curl "$BASE/projects/myapp/status" -H "Authorization: Bearer $TOKEN"</code></pre
               <tr><td class="method">GET</td><td class="path"><code>/backups/database/config</code></td><td>The database's automatic schedule; <code>PUT</code> changes it. Admin only.</td></tr>
               <tr><td class="method">GET</td><td class="path"><code>/backups/targets</code></td><td>The destinations declared in the server's <code>.env</code> — names, types, hosts, never the secrets. Admin only.</td></tr>
               <tr><td class="method">POST</td><td class="path"><code>/backups/targets/{name}/test</code></td><td>Try connecting to one destination. Admin only.</td></tr>
+              <tr><td class="method">GET</td><td class="path"><code>/backup-sets</code></td><td>Every scope's set of archives, the deleted projects' included. <code>GET</code> / <code>DELETE /backup-sets/{id}</code> for one set. Admin only.</td></tr>
+              <tr><td class="method">GET</td><td class="path"><code>/backup-sets/{id}/backups/{bid}/download</code></td><td>Raw pieces of one archive of any set. <code>DELETE</code> on <code>/backup-sets/{id}/backups/{bid}</code> removes it. Admin only.</td></tr>
+              <tr><td class="method">POST</td><td class="path"><code>/projects/{name}/deploy-from-backup/prepare</code></td><td><code>{"backup_id" | "upload_id", "node"?}</code> — the plan for a <a href="#deploy-from-backup">new project from an archive</a>: renamed volumes and rewritten env files. Admin only.</td></tr>
+              <tr><td class="method">POST</td><td class="path"><code>/projects/{name}/deploy-from-backup</code></td><td><code>{"restore_id","env"?}</code> — create and start it; returns a <code>ws_path</code>. Admin only.</td></tr>
 
               <tr class="group"><td colspan="3">Environment variables</td></tr>
               <tr><td class="method">GET</td><td class="path"><code>/projects/{name}/env</code></td><td>The stored file: <code>content</code>, the <code>keys</code> in it, and <code>applied</code> (false → restart to apply).</td></tr>
@@ -1639,7 +1905,17 @@ curl "$BASE/projects/myapp/status" -H "Authorization: Bearer $TOKEN"</code></pre
 
               <tr class="group"><td colspan="3">Plugins</td></tr>
               <tr><td class="method">GET</td><td class="path"><code>/plugins/</code></td><td>The plugin catalog, with descriptions and deploy modes.</td></tr>
-              <tr><td class="method">POST</td><td class="path"><code>/plugins/{plugin}/add</code></td><td><code>{"project_name":"mycloud"}</code> — install it; returns a <code>ws_path</code>.</td></tr>
+              <tr><td class="method">POST</td><td class="path"><code>/plugins/{plugin}/add</code></td><td><code>{"project_name":"mycloud"}</code> — install it; returns a <code>ws_path</code>. A wizard plugin stops here with <code>"wizard": true</code> until it is answered.</td></tr>
+              <tr><td class="method">GET</td><td class="path"><code>/plugins/{plugin}/install/{name}/questions</code></td><td>The install wizard's questions. Admin only.</td></tr>
+              <tr><td class="method">POST</td><td class="path"><code>/plugins/{plugin}/install/{name}/answers</code></td><td><code>{"answers":{…}}</code> — checked on the server; a refusal is a 422 naming each field. Admin only.</td></tr>
+              <tr><td class="method">POST</td><td class="path"><code>/projects/{name}/plugin-update</code></td><td>Update a plugin project to the catalog's newer version; returns a <code>ws_path</code>. Admin only.</td></tr>
+              <tr><td class="method">GET</td><td class="path"><code>/projects/{name}/commands</code></td><td>The ⚙ manage commands each container declares. Admin only.</td></tr>
+              <tr><td class="method">POST</td><td class="path"><code>/projects/{name}/commands/{command}</code></td><td><code>{"service"?,"params":{…}}</code> — run one; answers <code>{ok, message, data, secret}</code>. Admin only.</td></tr>
+
+              <tr class="group"><td colspan="3">Nodes</td></tr>
+              <tr><td class="method">GET</td><td class="path"><code>/nodes</code></td><td>Every node with its status, hardware and agent state. <code>GET</code> / <code>DELETE /nodes/{name}</code> for one. Admin only.</td></tr>
+              <tr><td class="method">POST</td><td class="path"><code>/nodes/{name}/ping</code></td><td>Check the agent answers through the tunnel. Admin only.</td></tr>
+              <tr><td class="method">POST</td><td class="path"><code>/nodes/register</code></td><td>Used by the node agent with a <code>node</code> token, together with its heartbeat and binary download routes. Not for clients.</td></tr>
             </tbody>
           </table>
         </div>
@@ -1936,9 +2212,10 @@ fhcli token-projects 4                           # scope it to nothing</code></p
         <pre><code>curl -fsSL https://raw.githubusercontent.com/aafanasev-dev/freeholdy/main/client_install.sh \
   | bash -s -- --domain your_domain.com --token &lt;TOKEN&gt;</code></pre>
         <p>
-          It installs only the CLI (and the Claude Code deploy skill) into
-          <code>~/.freeholdy</code> and links <code>~/.local/bin/fhcli</code>. No sudo is needed,
-          and re-running it updates the CLI.
+          It installs only the CLI (and the <a href="#ai-integration">Claude Code plugin</a>)
+          into <code>~/.freeholdy</code> and links <code>~/.local/bin/fhcli</code>. No sudo is
+          needed, and re-running it updates both. The web UI's <strong>AI Client</strong> item
+          mints a token and gives you this line ready to paste.
         </p>
         <div class="table-wrap">
           <table>
@@ -1949,15 +2226,19 @@ fhcli token-projects 4                           # scope it to nothing</code></p
               <tr class="group"><td colspan="2">Getting around</td></tr>
               <tr><td class="path"><code>health</code></td><td>Check the server is up and the token works.</td></tr>
               <tr><td class="path"><code>version</code></td><td>The server's version and release stage.</td></tr>
-              <tr><td class="path"><code>projects</code></td><td>List every project with its status and endpoints.</td></tr>
+              <tr><td class="path"><code>projects</code></td><td>List every project with its status, endpoints, plugin version and data warnings. <code>--json</code> for scripts.</td></tr>
               <tr><td class="path"><code>status PROJECT</code></td><td>Container state plus the log of the last freeholdy operation.</td></tr>
 
               <tr class="group"><td colspan="2">Deploying</td></tr>
               <tr><td class="path"><code>deploy NAME SOURCE</code></td><td>Deploy a folder or a git URL. Creates the project if new, redeploys if not. <code>--env</code>, <code>--branch</code>, <code>--dest</code>. Admin only.</td></tr>
               <tr><td class="path"><code>deploy NAME ARCHIVE</code></td><td>Deploy a <a href="#deploy-image">prebuilt image</a>: a <code>docker save</code> archive, or <code>--image REF</code> to save a local one. Needs <code>--port N</code> or <code>--headless</code>; without either it only lists the exposed ports. <code>--websocket/--no-websocket</code>. Admin only.</td></tr>
+              <tr><td class="path"><code>deploy NAME --from-backup ID|FILE</code></td><td><a href="#deploy-from-backup">A new project from a backup</a>: shows the plan, then deploys. <code>--edit-env</code>, <code>-y</code>. Admin only.</td></tr>
               <tr><td class="path"><code>redeploy PROJECT</code></td><td>Rebuild from the git origin the project already records — no source needed. The deploy a guest token gets.</td></tr>
-              <tr><td class="path"><code>plugins</code></td><td>List the plugin catalog.</td></tr>
-              <tr><td class="path"><code>plugin-add PLUGIN PROJECT</code></td><td>Install a plugin as a project; interactive plugins prompt right here.</td></tr>
+              <tr><td class="path"><code>plugins</code></td><td>List the plugin catalog, with each plugin's group and version.</td></tr>
+              <tr><td class="path"><code>plugin-add PLUGIN PROJECT</code></td><td>Install a plugin as a project; the install wizard asks its questions right here. <code>--questions</code> prints them as JSON, <code>--answers FILE</code> answers without prompts. <code>--node</code>.</td></tr>
+              <tr><td class="path"><code>plugin-update PROJECT</code></td><td><a href="#plugin-updates">Update a plugin project</a> to the newer plugin version. <code>-y</code>, <code>--no-follow</code>. Admin only.</td></tr>
+              <tr><td class="path"><code>commands PROJECT</code></td><td>What the project's <a href="#plugin-manage">⚙ manage</a> offers. Admin only.</td></tr>
+              <tr><td class="path"><code>cmd PROJECT COMMAND key=value…</code></td><td>Run one of them, e.g. <code>cmd pg databases.create name=shop</code>. <code>--json</code>, <code>-y</code>. Admin only.</td></tr>
               <tr><td class="path"><code>get-git-key</code></td><td>Print the server's SSH public key, for cloning private repos.</td></tr>
 
               <tr class="group"><td colspan="2">Running</td></tr>
@@ -1988,16 +2269,21 @@ fhcli token-projects 4                           # scope it to nothing</code></p
               <tr><td class="path"><code>backup PROJECT</code></td><td>Archive it now — image(s), volumes, env and files in one tar. <code>--version N</code>, <code>--no-volumes</code>.</td></tr>
               <tr><td class="path"><code>backups PROJECT</code></td><td>List the archives, newest first, with size and what each contains.</td></tr>
               <tr><td class="path"><code>backup-download PROJECT ID</code></td><td>Fetch one archive in chunks. <code>-o FILE</code>.</td></tr>
+              <tr><td class="path"><code>backup-restore PROJECT ID</code></td><td>Put an archive's volumes and environment back into the running project (<code>--no-env</code> keeps today's env).</td></tr>
               <tr><td class="path"><code>backup-upload PROJECT ARCHIVE</code></td><td>Import an archive as a new archived version — activate it with <code>rollback</code>. Admin only.</td></tr>
               <tr><td class="path"><code>backup-delete PROJECT ID</code></td><td>Delete an archive; <code>--remote</code> also removes it at the destination.</td></tr>
-              <tr><td class="path"><code>backup-config PROJECT</code></td><td>Show or change the automatic schedule, destination and retention. Admin only.</td></tr>
+              <tr><td class="path"><code>backup-config PROJECT</code></td><td>Show or change the automatic schedule, copy locations (<code>--target</code>, repeatable), <code>--home</code> and retention. Admin only.</td></tr>
+              <tr><td class="path"><code>backup-sets</code></td><td>Every project's set of archives, the deleted projects' included (<code>--orphaned</code>); <code>backup-set-remove ID</code> deletes one. Admin only.</td></tr>
               <tr><td class="path"><code>backup-targets</code></td><td>List the destinations the server can see, and <code>backup-target-test NAME</code> checks one. Admin only.</td></tr>
               <tr><td class="path"><code>db-backup</code></td><td>The same for the freeholdy database itself — plus <code>db-backups</code>, <code>db-backup-download</code>, <code>db-backup-delete</code>, <code>db-backup-config</code>. Admin only.</td></tr>
 
+              <tr class="group"><td colspan="2">Nodes</td></tr>
+              <tr><td class="path"><code>nodes</code></td><td>The <a href="#deploy-nodes">nodes</a>: status, address, hardware, agent version. Admin only.</td></tr>
+              <tr><td class="path"><code>node-remove NAME</code></td><td>Remove a node. Refused while projects run on it or it holds an archive's only copy. Admin only.</td></tr>
               <tr class="group"><td colspan="2">Tokens</td></tr>
               <tr><td class="path"><code>whoami</code></td><td>What the configured token is allowed to do (role, and the projects a guest token covers).</td></tr>
               <tr><td class="path"><code>tokens</code></td><td>List every API token. Admin only.</td></tr>
-              <tr><td class="path"><code>token-create NAME</code></td><td>Mint a token, shown once. <code>--role guest -P a -P b</code> scopes it to those projects.</td></tr>
+              <tr><td class="path"><code>token-create NAME</code></td><td>Mint a token, shown once. <code>--role guest -P a -P b</code> scopes it to those projects; <code>--role node</code> is for registering a node.</td></tr>
               <tr><td class="path"><code>token-projects ID</code></td><td>Replace which projects a guest token may act on. The token itself is unchanged.</td></tr>
               <tr><td class="path"><code>token-revoke ID</code></td><td>Revoke a token immediately. Admin only.</td></tr>
 
@@ -2005,7 +2291,7 @@ fhcli token-projects 4                           # scope it to nothing</code></p
               <tr><td class="path"><code>ssl PROJECT</code></td><td>Re-run certbot for the project's domains.</td></tr>
               <tr><td class="path"><code>domain PROJECT [DOMAIN]</code></td><td>Point a <a href="#custom-domains">custom domain</a> at it; <code>-s SERVICE</code> for one compose service, <code>--clear</code> reverts to the subdomain.</td></tr>
               <tr><td class="path"><code>base-domain [DOMAIN]</code></td><td>Show the base domain, or <a href="#base-domain">move the server</a> to a new one. <code>--no-reconfigure</code>, <code>--reassign-custom-domains</code>. Admin only.</td></tr>
-              <tr><td class="path"><code>remove NAME</code></td><td>Full teardown — containers, images, versions, nginx config, files, <strong>and volumes</strong>. <code>--keep-volumes</code> leaves the data on disk.</td></tr>
+              <tr><td class="path"><code>remove NAME</code></td><td>Full teardown — containers, images, versions, nginx config, files, <strong>and volumes</strong>. <code>--keep-volumes</code> leaves the data on disk. Backups are kept unless you pass <code>--delete-backups</code> (without a flag you are asked).</td></tr>
             </tbody>
           </table>
         </div>
@@ -2023,7 +2309,8 @@ fhcli token-projects 4                           # scope it to nothing</code></p
         <h2>Setup</h2>
         <ol>
           <li>Run the client install one-liner (web UI → <strong>Access → AI Client</strong>, or the
-            one <code>install.sh</code> printed). It installs <code>fhcli</code> and, when the
+            one <code>install.sh</code> printed). <strong>generate install command</strong> mints a
+            token for it and shows the line to paste on your own computer. It installs <code>fhcli</code> and, when the
             <code>claude</code> command is present, the <code>freeholdy</code> plugin. Without
             Claude Code it prints the two commands to run later:
             <pre><code>claude plugin marketplace add ~/.freeholdy
@@ -2042,6 +2329,14 @@ claude plugin install freeholdy@freeholdy</code></pre>
           (remove, rollback, restore). Re-running the one-liner updates the CLI and the plugin
           together.
         </p>
+        <figure>
+          <img src="assets/webui-ai-client.jpg" width="688" height="248"
+               alt="The AI Client dialog: it installs fhcli and the freeholdy Claude Code plugin into ~/.freeholdy without sudo, and a generate install command button that mints a token named client-cli.">
+          <figcaption>
+            <strong>AI Client</strong> in the sidebar. The token it mints has full access, so
+            treat the line like a password.
+          </figcaption>
+        </figure>
       </section>
 
       <footer>
@@ -2080,7 +2375,7 @@ claude plugin install freeholdy@freeholdy</code></pre>
        Every figure image is already the full-resolution file (the 760px column just
        scales it down with CSS), so the overlay reuses the loaded image and issues no
        new request. Each <img> is wrapped in a real <button> here rather than in the
-       markup: that keeps the 11 figures plain, and gives keyboard activation and a
+       markup: that keeps the figures plain, and gives keyboard activation and a
        focus ring without any extra handlers. */
     const lightbox = document.getElementById('lightbox');
     const lightboxImg = document.getElementById('lightbox-img');

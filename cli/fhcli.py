@@ -1219,7 +1219,7 @@ def _print_token_table(tokens: list):
     table.add_column("Active",  min_width=6)
     table.add_column("Created", style="dim", min_width=19)
     for t in tokens:
-        role = "[magenta]guest[/]" if t.get("role") == "guest" else "[green]admin[/]"
+        role = {"guest": "[magenta]guest[/]", "node": "[blue]node[/]"}.get(t.get("role"), "[green]admin[/]")
         table.add_row(
             str(t.get("id", "?")),
             t.get("name", "—"),
@@ -1295,7 +1295,7 @@ def token_create(name: str, role: str, project: tuple):
     data = _post("/tokens", json=body)
 
     scope = (f"guest token for [bold]{', '.join(data.get('projects') or [])}[/]"
-             if role == "guest" else "admin token")
+             if role == "guest" else f"{role} token")
     console.print(f"[green]✓[/] Created {scope} '[bold cyan]{name}[/]' (id {data.get('id')})\n")
     console.print(Panel(data.get("token", ""), title="[bold]token — shown only once[/]",
                         border_style="yellow"))
