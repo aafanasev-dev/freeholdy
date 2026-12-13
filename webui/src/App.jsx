@@ -208,10 +208,12 @@ const Btn = ({ children, onClick, v = "default", sm, disabled, busy, title, styl
 // (50) and the rail (60) but under Modal (9999), so a modal opened from it still covers it.
 const MENU_W = 210;
 const FLOAT_Z = 1000;
-// The tile view's square is exactly as wide as 8 icon-only buttons in its bottom row:
-// 8 × 30px + 7 × 6px gaps + 2 × 12px padding + 2 × 1px border = 308px.
-const TILE_BTN = 30, TILE_GAP = 6, TILE_PAD = 12;
-const TILE_SIZE = 8 * TILE_BTN + 7 * TILE_GAP + 2 * TILE_PAD + 2;
+// The tile view's square is exactly as wide as TILE_BTNS icon-only buttons in its bottom
+// row: 9 × 30px + 8 × 6px gaps + 2 × 12px padding + 2 × 1px border = 344px. Nine is the
+// most a project card shows (a compose plugin project: manage, plugin, deploy, versions,
+// backup, env, restart all, down all, remove).
+const TILE_BTNS = 9, TILE_BTN = 30, TILE_GAP = 6, TILE_PAD = 12;
+const TILE_SIZE = TILE_BTNS * TILE_BTN + (TILE_BTNS - 1) * TILE_GAP + 2 * TILE_PAD + 2;
 
 // `outlined` gives the trigger a visible border at rest — used where it sits among
 // outlined buttons (the ProjectCard header's overflow menu).
@@ -2832,7 +2834,7 @@ const BACKUP_ICON = "M1.8 3h12.4v3H1.8zM2.8 6v6.5A1.5 1.5 0 0 0 4.3 14h7.4a1.5 1
 
 // `onDragStart` (admin only) turns the header's ⠿ into a drag handle for manual ordering;
 // Dashboard owns the reordering itself, the card only reports the grab.
-// `view="tile"` draws the same card as a 360px square for the tile view: same state,
+// `view="tile"` draws the same card as a TILE_SIZE square for the tile view: same state,
 // handlers and modals, only the layout differs (see the tile branch of the return).
 // `hasLog` (tile view) marks a project whose log pane is drawn under the grid.
 // An amber "⚠ data" chip when the server reports data at risk (ProjectResponse.warnings:
@@ -3107,7 +3109,7 @@ const ProjectCard = ({ project, token, role, pane, dragging, onDragStart, onDrag
   ];
   const chipStyle = (color, fill, bd) => ({ color, background: fill, border: `1px solid ${bd}`, fontFamily: C.ff, fontSize: "11px", letterSpacing: "0.06em", padding: "1px 6px", borderRadius: "7px", whiteSpace: "nowrap", flexShrink: 0 });
 
-  // ── Tile view: a 360px square — pictogram + name, one line per container (domain + ⋮),
+  // ── Tile view: a TILE_SIZE square — pictogram + name, one line per container (domain + ⋮),
   // and every project action as a colored icon at the bottom. Nothing collapses here.
   const tileCard = tile && (
     <div ref={cardRef} style={{ width: "100%", height: TILE_SIZE, boxSizing: "border-box", background: C.s1, border: `1px solid ${dragging ? C.money : C.bd}`, borderRadius: "14px", overflow: "hidden", boxShadow: C.shadow, opacity: dragging ? 0.6 : 1, display: "flex", flexDirection: "column" }}>
@@ -3444,7 +3446,7 @@ const VolumeBackupCell = ({ backup }) => {
 };
 
 // A project's backups, drawn as a card of their own right under the project's card.
-// `view="tile"` draws it as a 360px square for the tile view (same state and modal).
+// `view="tile"` draws it as a TILE_SIZE square for the tile view (same state and modal).
 // In tiles, `onDragStart` (manual sort, admin) adds a ⠿ handle: a backups tile has its own
 // place in the manual order (`backup_display_order`).
 const BackupCard = ({ project, token, role, onStream, onRefresh, view = "list", dragging, onDragStart, onDragEnd }) => {
@@ -3528,7 +3530,7 @@ const BackupCard = ({ project, token, role, onStream, onRefresh, view = "list", 
       onClick: () => setModal(true) },
   ];
 
-  // ── Tile view: the same summary in a 360px square, the newest archives as compact
+  // ── Tile view: the same summary in a TILE_SIZE square, the newest archives as compact
   // lines, and the two actions as icons.
   if (view === "tile") {
     const ell = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
@@ -3888,8 +3890,11 @@ const PluginPanel = ({ token, onInstalled, onCancel }) => {
           {/* Left: plugin name list (~25%) */}
           <div style={{ width: "25%", minWidth: "170px", maxWidth: "260px", flexShrink: 0, borderRight: `1px solid ${C.bd}`, background: C.s2, padding: "8px" }}>
             {groupPlugins(plugins).map(({ group, plugins: inGroup }, gi) => (
-              <div key={group} style={{ marginTop: gi ? "10px" : 0 }}>
-                <div style={{ color: C.dim, fontFamily: C.ff, fontSize: "11px", letterSpacing: "0.1em", fontWeight: 600, textTransform: "uppercase", padding: "6px 11px 4px" }}>{group}</div>
+              <div key={group} style={{ marginTop: gi ? "8px" : 0, border: `1px solid ${C.bd}`, borderRadius: "12px", background: C.s1, padding: "4px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "8px", color: C.dim, fontFamily: C.ff, fontSize: "11px", letterSpacing: "0.1em", fontWeight: 600, textTransform: "uppercase", padding: "5px 9px 6px", borderBottom: `1px solid ${C.bd}`, marginBottom: "4px" }}>
+                  <span>{group}</span>
+                  <span style={{ fontWeight: 400, opacity: 0.8 }}>{inGroup.length}</span>
+                </div>
                 {inGroup.map(p => {
                   const sel = p.name === selected;
                   return (
@@ -5759,7 +5764,7 @@ const Dashboard = ({ token, onLogout }) => {
   // "manual" = the server's saved order (drag to change, saved on drop). The other modes are
   // a temporary client-side view: never saved, and dragging is off while one is active.
   const [sortMode, setSortMode] = useState("manual");
-  // Projects page view: "list" (wide cards with tables) or "tiles" (360px squares).
+  // Projects page view: "list" (wide cards with tables) or "tiles" (TILE_SIZE squares).
   // Remembered per browser.
   const [viewMode, setViewMode] = useState(() => localStorage.getItem("freeholdy_view") === "tiles" ? "tiles" : "list");
   const chooseView = (v) => { setViewMode(v); localStorage.setItem("freeholdy_view", v); };
@@ -6308,7 +6313,7 @@ const Dashboard = ({ token, onLogout }) => {
                 ))}
               </div>
               <Err msg={orderErr} />
-              {/* The tile view: the same entries (same sorts) as 360px squares in a grid
+              {/* The tile view: the same entries (same sorts) as TILE_SIZE squares in a grid
                   whose column count follows the window width. Every grid cell is one tile;
                   a machine-sort heading spans a whole row. */}
               {tiles && (

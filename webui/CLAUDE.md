@@ -225,9 +225,10 @@ Things that require reading the whole file to understand:
   so it stays at the upper edge while the list scrolls. Its right end holds the **view toggle**:
   two icon buttons, list and tiles. `viewMode` is remembered in `localStorage["freeholdy_view"]`.
 - **The tile view** renders the same `entries` (so every sort, and the machine sort's headings)
-  as a CSS grid of `TILE_SIZE` squares: 308px, exactly 8 icon-only buttons wide
-  (`8 × TILE_BTN + 7 × TILE_GAP + 2 × TILE_PAD + 2px border`; a 9th action wraps). The
-  template is `repeat(auto-fill, minmax(min(100%, 308px), 308px))`, so the window width decides the column
+  as a CSS grid of `TILE_SIZE` squares: 344px, exactly `TILE_BTNS` = 9 icon-only buttons wide
+  (`9 × TILE_BTN + 8 × TILE_GAP + 2 × TILE_PAD + 2px border`; 9 is the most a card has, a
+  compose plugin project's; raise `TILE_BTNS` when an action is added). The
+  template is `repeat(auto-fill, minmax(min(100%, 344px), 344px))`, so the window width decides the column
   count and a phone gets one shrinking column. A machine heading is a grid item with
   `gridColumn: 1 / -1`.
   - **`ProjectCard view="tile"`** is the same component, with the same state, handlers and modals;
@@ -406,7 +407,8 @@ The UI assumes these endpoints and is the place this contract is exercised from 
   every project's volumes.
 - `GET /plugins` — each item carries `name`, `description`, `about` (Markdown from the plugin's
   `ABOUT.md`, empty when none), `deploy_mode`, `container_port`, `has_install`, `type`. `PluginPanel`
-  is a master-detail view: a ~25% name list on the left, a ~75% detail pane on the right that renders
+  is a master-detail view: a ~25% name list on the left (each catalog group in its own outlined
+  box, its header showing the group's plugin count), a ~75% detail pane on the right that renders
   `about` (falling back to `description`) via the tiny inline `Markdown` component, with a solid
   money-green **install** button (`Btn v="primary"`) in the pane's top-right. `system`-type plugins
   are filtered out.
